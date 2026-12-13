@@ -298,6 +298,11 @@ class SocialMixin:
             return
         self.db.set(f"qq_hush_{gid}", {"until": now + m * 60, "why": why[:30], "ts": now})
         log.info("群 %s：先安静 %d 分钟（%s），只回叫到她的", gid, m, why)
+        try:
+            from aigroup.eval.metrics import log_event
+            log_event(self.db, gid, "hush", why[:30], ts=now)       # 39.0 主指标里的“被嫌”从这里看
+        except Exception as e:  # noqa: BLE001
+            log.debug("记安静期事件没成：%s", e)
 
     def hushed(self, gid: int, now: float | None = None) -> str:
         d = self.db.get(f"qq_hush_{gid}") or {}

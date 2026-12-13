@@ -230,6 +230,27 @@ class RestraintMixin:
                 return f"这 {hrs:g} 小时主动额度用完（{n}/{lim}）"
         return ""
 
+    def budget_soft(self, gid: int, reason: str, *, p: float, thr: float, guess: str = "", now: float | None = None) -> str:
+        """39.0 软额度：只是这个时段的份额用完了（当天的总额度还没到），这一刻又很想说（p 比阈值高 budget_soft_margin，
+        或者多半在冲她说）：每个时段再放行 budget_soft_extra 句。当天的总额度（unprompted_per_day）照样是硬的。
+        返回放行的理由（写进门控日志）；不放行返回 ""。budget_mode=hard 时和 38.x 一样不放。"""
+        g = self.gk(gid)
+        if str(g.get("budget_mode", "soft")) != "soft" or not str(reason).startswith("这 "):
+            return ""
+        n = int(g.get("budget_soft_extra", 1) or 0)
+        strong = bool(guess) or p >= thr + float(g.get("budget_soft_margin", 0.2) or 0)
+        if n <= 0 or not strong:
+            return ""
+        now = now or time.time()
+        hrs = float(g.get("unprompted_window_hours", 4) or 4)
+        st = self._st(gid)
+        used = [x for x in st.__dict__.get("budget_soft", []) if now - x < hrs * 3600]
+        if len(used) >= n:
+            st.__dict__["budget_soft"] = used
+            return ""
+        st.__dict__["budget_soft"] = used + [now]
+        return f"额度软放行：{reason}，但这句很想说（{p:.2f} / 阈值 {thr:.2f}{'，多半冲她说的' if guess else ''}）"
+
     def ask_free_ok(self, gid: int, now: float | None = None) -> bool:
         """38.6 主动额度用完时，有人在问大家 / 接着她的话问她：每个时段（unprompted_window_hours）还能额外接 budget_ask_free 句。
         12-06～12-12 她因为额度没接的“你们觉得带鱼煎还是做汤”“哪个颜色好看”“有啥推荐的吗”都是这种。"""

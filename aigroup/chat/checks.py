@@ -27,6 +27,7 @@ import logging
 import re
 import time
 
+from aigroup.llm import schemas
 from aigroup.chat.address import CJK, COMMON2, TAG
 
 log = logging.getLogger("aigroup.group")
@@ -1184,7 +1185,8 @@ class ChecksMixin:
         prompt = critic_prompt(ctx, text, brief, read, v2=bool(self.gk(gid).get("critic_v2", True)), mine=mine, sore=sore)
         try:
             out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
-                                                             temperature=0.0, max_tokens=200), 8)
+                                                             temperature=0.0, max_tokens=200,
+                                                             schema=schemas.CRITIC if '"span"' in prompt else schemas.CRITIC_FIX), 8)
             d = json.loads(re.search(r"\{.*\}", out or "", re.S).group(0))
         except Exception:  # noqa: BLE001
             return ""

@@ -139,6 +139,8 @@ async def main():
     summ = {"ts": time.strftime("%Y-%m-%d %H:%M"), "n": len(out), "A": a.a, "B": a.b, "A_stat": stat("A"), "B_stat": stat("B")}
     if a.judge:
         summ["judge"] = {k: sum(1 for r in out if r.get("judge") == k) for k in ("A", "B", "平")}
+        from aigroup.eval.stats import summarize           # 39.0 符号检验 + 胜率区间：20 对分不出胜负，别下结论
+        summ["stats"] = summarize(summ["judge"]["B"], summ["judge"]["A"], summ["judge"]["平"], a="A", b="B")
     print(json.dumps(summ, ensure_ascii=False, indent=1))
     d = home / "data" / "replay_pairs"
     d.mkdir(exist_ok=True)

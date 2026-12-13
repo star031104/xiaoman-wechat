@@ -61,7 +61,10 @@ DROP_WHY = {"玩笑", "琐碎", "记错", "重复", "过期", "隐私", "不是�
 
 
 SCORE_COLS = {"src": "TEXT NOT NULL DEFAULT ''", "tags": "TEXT NOT NULL DEFAULT ''", "better": "TEXT NOT NULL DEFAULT ''",
-              "pick": "TEXT NOT NULL DEFAULT ''", "msg_id": "INTEGER"}
+              "pick": "TEXT NOT NULL DEFAULT ''", "msg_id": "INTEGER", "rubric": "TEXT NOT NULL DEFAULT ''"}
+# 39.0 打分口径的版本：标签表（SCORE_TAGS）、四条原则（chat/policy.py）、docs/记忆复核.md 的打分说明改了就加一版。
+# 每条分数记下是按哪一版打的；周报、小屋比均分时只拿同一版的比（口径变了，分数就不能直接比）。
+RUBRIC = "39.0"
 # 38.3 给她的话打分时用的毛病标签（docs/记忆复核.md 有说明）；和挑句子的 4 条原则对得上
 SCORE_TAGS = ("评人不接话", "自夸", "助手腔", "交报告", "太长", "连发", "读错人", "读错场面", "编", "硬接", "复读",
               "该说没说", "说教", "伤人", "答非所问", "八股", "好")
@@ -142,6 +145,37 @@ def good_examples(db, gid: int, lines: list[str], k: int = 2, now: float | None 
         turn = hashlib.sha1(f"{hour}-{key}".encode()).hexdigest()
         pool.append({"said": said, "ctx": ctx, "sim": round(sim, 3), "kind": kind, "_o": turn})
     pool.sort(key=lambda p: (-p["sim"], p["_o"]))
+    return [{k_: v for k_, v in p.items() if k_ != "_o"} for p in pool[:max(0, int(k))]]
+
+
+def contrast_examples(db, gid: int, lines: list[str], k: int = 2, now: float | None = None, min_age_hours: float = 48,
+                      mentioned: bool = False) -> list[dict]:
+    """39.0 对比例子：复核打了 ≤2 分、写了“更好的说法”的她的话，和眼下同一种局面（situation_of）的给 k 条。
+    以前只给“接得好的”（good_examples）；只看好的学不到差在哪，成对给（当时说的 → 更好的说法）才看得出差别。
+    最近 min_age_hours 小时的不给；同一小时内给的一样（提示词不变）。"""
+    import hashlib
+    now = now or time.time()
+    lines = [str(x) for x in lines if str(x).strip()]
+    kind = situation_of(lines, mentioned)
+    rows = db.conn.execute(
+        "SELECT s.said, s.context, s.tags, s.better FROM qq_human_score s JOIN qq_group_messages m ON m.id=s.msg_id "
+        "WHERE s.group_id=? AND s.src='claude-review' AND s.score<=2 AND s.better!='' AND m.ts<? ORDER BY m.ts DESC LIMIT 300",
+        (gid, now - min_age_hours * 3600)).fetchall()
+    pool, seen = [], set()
+    hour = int(now // 3600)
+    for r in rows:
+        said, better = str(r["said"] or "").strip(), str(r["better"] or "").strip()
+        key = plain(said)
+        if not said or said.startswith("[") or not 2 <= len(key) <= 60 or key in seen or plain(better) == key:
+            continue
+        ctx = [ln for ln in str(r["context"] or "").splitlines() if ln.strip() and not ln.startswith("她：")][-2:]
+        if not ctx or situation_of(ctx) != kind:
+            continue
+        seen.add(key)
+        tags = [t for t in str(r["tags"] or "").split("、") if t and t != "好"]
+        pool.append({"said": said, "better": better, "tags": tags, "ctx": ctx,
+                     "_o": hashlib.sha1(f"{hour}-{key}".encode()).hexdigest()})
+    pool.sort(key=lambda p: p["_o"])
     return [{k_: v for k_, v in p.items() if k_ != "_o"} for p in pool[:max(0, int(k))]]
 
 
@@ -682,10 +716,10 @@ class Applier:
         if self.dry:
             return self._log(op, True, "（试跑）")
         self.db.conn.execute(
-            "INSERT OR REPLACE INTO qq_human_score(trace, group_id, said, context, score, ts, src, tags, better, pick, msg_id) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO qq_human_score(trace, group_id, said, context, score, ts, src, tags, better, pick, msg_id, rubric) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (trace, self.gid, str(r["content"] or ""), "\n".join(ctx), sc, time.time(), "claude-review", "、".join(tags),
-             str(op.get("better") or "")[:120], pick, mid))
+             str(op.get("better") or "")[:120], pick, mid, RUBRIC))
         self._log(op, True, f"{sc} 分", f"score:{trace}", dict(old) if old else None, {"score": sc})
 
     # ---------- 38.6 群里的词：{"term", "meaning"} 记下 / 改意思；{"term", "drop": true} 现在记的意思不对，清掉 ----------

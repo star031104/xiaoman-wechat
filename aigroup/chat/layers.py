@@ -1,4 +1,4 @@
-"""GroupChat 的 32 个 Mixin 按“她怎么过一天”分成 7 层（35.0 起；37.0 把按版本号起名的六个文件改成按功能起名）。
+"""GroupChat 的 34 个 Mixin 按“她怎么过一天”分成 7 层（35.0 起；37.0 把按版本号起名的六个文件改成按功能起名）。
 
   看到   Senses     收消息、补历史、看图看视频听语音、点开链接、刷到的东西（ingest、feed、vision）
   时机   Timing     攒一批 → 读局面 → 算该不该说 → 冷场冒泡、等等再说、说多了收着
@@ -7,7 +7,7 @@
   身份   Identity   人设 v2、关系四档、按钮梗、情绪、想念（character）+ 她自己的经历（autobio）+ 人物慢慢长（grow）
   关系   Social     群友画像、熟悉度、关系网、像人指标（people、social、insight、humane）
   记忆   Recall     整理印象 / 记的事、带出处的摘要、说话风格（digest、episodes、style）
-  工具   Tools      联网查资料、研究员、看效果、每周评测（net、agent、feedback、eval）
+  工具   Tools      联网查资料、研究员、看效果、每周评测、影子对比、运维体检（net、agent、feedback、eval、shadow、ops）
 
 37.0 改名对照（只改名字，方法一个没动）：v33 → character、v35 → pacing、v352 → restraint、v36 → room、
 v362 → followups、v363 → empathy；对应的测试 test_v330 / v350 / v352 / v36 / v362 / v363 / v364 / v366 →
@@ -42,6 +42,8 @@ from aigroup.chat.slips import SlipsMixin
 from aigroup.chat.social import SocialMixin
 from aigroup.chat.speak import SpeakMixin
 from aigroup.chat.vision import VisionMixin
+from aigroup.eval.ops import OpsMixin
+from aigroup.eval.shadow import ShadowMixin
 from aigroup.eval.weekly import EvalMixin
 from aigroup.memory.autobio import AutobioMixin
 from aigroup.memory.digest import DigestMixin
@@ -76,8 +78,8 @@ class Recall(DigestMixin, EpisodesMixin, StyleMixin):
     """记忆：整理印象和记的事（digest）、带出处的摘要（episodes）、说话风格（style）。"""
 
 
-class Tools(NetMixin, AgentMixin, FeedbackMixin, EvalMixin):
-    """工具：联网（net）、研究员（agent）、看效果（feedback）、每周评测（eval）。"""
+class Tools(NetMixin, AgentMixin, FeedbackMixin, EvalMixin, ShadowMixin, OpsMixin):
+    """工具：联网（net）、研究员（agent）、看效果（feedback）、每周评测（eval）、换模型前的影子对比（shadow）和运维体检（ops）（39.0）。"""
 
 
 LAYERS = (Senses, Timing, Voice, Identity, Social, Recall, Tools)

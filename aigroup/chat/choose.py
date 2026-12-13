@@ -26,9 +26,11 @@ import json
 import logging
 import re
 
+from aigroup.chat import policy
 from aigroup.chat.checks import CRITIC_GUIDE, DROP, FAILURE_MODES, JOKE_OK, STYLE_IDX, critic_index
 from aigroup.chat.quality import HARD, check_bubbles
 from aigroup.chat.rulebook import hard_checks
+from aigroup.llm import schemas
 
 log = logging.getLogger("aigroup.group")
 tlog = logging.getLogger("aigroup.text.group")
@@ -39,12 +41,7 @@ HARD_QUALITY = ("说了幕后的事", "碰了雷区")       # quality 里不到 
 RULE_PEN = 6.0                   # 发前规则命中一条 = 和不说一样差（规则都来自确认过的事故）：没被叫到就不会发
 DROP_PEN = 8.0                   # “这句根本不该说”（〔不说〕那几条）
 
-PRINCIPLES = [
-    "接话题本身：接他说的那件事（问一个点、补一个点、吐槽这件事），不评价说话的人（“讲得挺顺”“你今天是主讲”“难得没跑题”“一回来就甩链接”“又发这种我点不开的”）",
-    "像群友，不像助手：问意见就直接给一个答案；不主动揽活（“要不要我帮你列 / 整理”）、不交报告（“先纠个前提”“核心是真的，官网确有公告”这种播报腔、没人问就报数字、一大段资料）、不说教；得意、嘴硬一句可以，连着来就烦",
-    "长短跟群友差不多：群友一条一般 {L} 个字；被认真问到可以长一点，但一条只说一件事",
-    "场面读对：谁说的、在问谁、在聊什么、刚发生了什么，都对得上",
-]
+PRINCIPLES = policy.judge_list()        # 39.0 四条原则只在 chat/policy.py 写一份（她写稿时看的说法也在那）
 
 
 def principles_text(group_len: int = 10) -> str:
@@ -191,7 +188,8 @@ class ChooseMixin:
         prompt = judge_prompt(ctx, texts, brief=brief, read=read, mine=mine, sore=sore, mentioned=mentioned, group_len=L)
         try:
             out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
-                                                             temperature=0.0, max_tokens=120 + 90 * len(texts)), 10)
+                                                             temperature=0.0, max_tokens=120 + 90 * len(texts),
+                                                             schema=schemas.JUDGE), 10)
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：挑选没成（只按规则挑）：%s", gid, e)
             return {}

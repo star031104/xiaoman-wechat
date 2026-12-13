@@ -31,6 +31,11 @@ class IdleMixin:
             self.evaluate_effects()
         except Exception as e:  # noqa: BLE001
             log.info("统计接话效果出错：%s", e)
+        if hasattr(self, "ops_tick"):                          # 39.0 运维体检：复核停了、接口坏了、余额不够 → 小屋横条
+            try:
+                await self.ops_tick()
+            except Exception as e:  # noqa: BLE001
+                log.info("运维体检出错：%s", e)
         if hasattr(self, "tool_reminders_tick"):               # 19.0 当面要的提醒：到点就发（免打扰、活跃时段都不管）
             try:
                 await self.tool_reminders_tick()

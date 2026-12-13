@@ -1,5 +1,24 @@
 # 更新记录
 
+## 39.0 — 重构：为接 GPT 做准备（候场 / 陪跑 / 结构化输出）、主流程拆段、主指标和金标准、运维体检
+
+- 大模型层：
+  - 能力表 `llm/models.py`（每个接口发什么参数、支不支持结构化输出 / 工具调用 / prompt_cache_key、价格）；走中转站的 GPT 写 `provider: openai`。
+  - 拼请求的纯函数 `llm/request.py`：DeepSeek 等接口的请求和以前逐字节一致（测试对着老代码比）。
+  - 每种 JSON 的结构 `llm/schemas.py`：OpenAI 接口用 `json_schema` + strict，不认就自动退回 `json_object`；其他接口不受影响。
+  - `prompt_cache_key`、软时限（`llm.deadline.<用途>`）、每个接口单独记账、最近一次成功 / 出错。
+  - **候场接口**：profile 标 `staged: true`；`llm.stage` = off / shadow（默认）/ live，小屋“大模型”页切换，不用重启。
+- 影子对比 `eval/shadow.py`：候场模型陪跑，同一份提示词也让它写一份，只存不发，每天有花费上限；
+  `scripts/compare.py`：交换顺序、两个裁判、符号检验，不到 100 对分出胜负不下结论。接入步骤见 `docs/GPT接入.md`。
+- 主流程拆段（行为不变）：`speak()`（圈复杂度 408）、`_after_wait()`（287）、`build_messages()`（138）拆成一段一个方法，
+  状态在 `chat/turn.py` 的 `Turn` / `Batch`；被打断时放回这一批的重复代码收成 `_requeue`；回话的四条原则只在 `chat/policy.py` 写一份。
+- 评测：主指标（主动开口被接住、之后 10 分钟没进安静期的比例，带区间）、符号检验（`eval/stats.py`）、金标准（`eval/gold.py`、`scripts/gold.py`，
+  冻结的时刻不参与门槛训练）、复核分数记口径版本。
+- 说话：软额度（`budget_mode: soft`：时段份额用完但很想说时每个时段再放一句，每天总数不变）；对比例子（`contrast_examples`，默认关）；
+  修了例子库开了也从不给的问题。
+- 运维：体检（复核超过 36 小时没成功、在用的接口出错、陪跑接口一直出错、DeepSeek 余额不足 → 小屋首页横条）；
+  小屋“大模型”页加“接口体检 · 换模型”；测试固定北京时间；GitHub Actions（测试、ruff、隐私扫描）。
+
 ## 38.7 — 例子库、同一个意思不说两遍、表情包要搭、冲她说的不被吞、小屋首页两块和“改判”、写锁不再长占
 
 - 例子库（good_examples，试验，默认关）：复核标了“好”的她的话，按局面（在问她 / 发了图 / 在吐槽 / 闲聊）取几条放进提示词，

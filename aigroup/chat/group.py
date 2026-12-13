@@ -143,6 +143,7 @@ class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools):    # 35
         self._episodes_init()
         self._meme_init()
         self._outbox_init()                                 # 24.0 统一的发送口：演练、静音、每天上限、发送账本
+        self._shadow_init()                                 # 39.0 影子对比、小事件、金标准的表
         from aigroup.net.where import Where
         self.where = Where(self.db, cfg.tz)                 # 4.4 群友在哪、那边天气
         from aigroup.eval.weekly import note_persona

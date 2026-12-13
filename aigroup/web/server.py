@@ -99,6 +99,8 @@ class GroupHome:
         r.add_post("/api/llm/test", self.llm_test)
         r.add_post("/api/llm/add", self.llm_add)
         r.add_post("/api/llm/remove", self.llm_remove)
+        r.add_get("/api/llm/health", self.llm_health)             # 39.0 外部接口体检、候场接口、陪跑对比、余额
+        r.add_post("/api/llm/stage", self.llm_stage)
         r.add_post("/api/restart", self.restart)
         r.add_get("/api/learned", self.learned)
         r.add_post("/api/learned/set", self.learned_set)
@@ -228,7 +230,9 @@ class GroupHome:
         return resp
 
     async def weekview(self, req):
-        """38.7 首页两块：今天 / 这 7 天没被叫到的时刻她为什么没说；这 7 天复核打的分（和前 7 天比）。"""
+        """38.7 首页两块：今天 / 这 7 天没被叫到的时刻她为什么没说；这 7 天复核打的分（和前 7 天比）。
+        39.0 加主指标：主动开口被接住、而且没让人嫌的比例（这 7 天 / 前 7 天）。"""
+        from aigroup.eval.metrics import main_metric
         from aigroup.eval.weekview import quality, silence
         gid = self._gid(req)
         now = self.brain.now().timestamp()
@@ -236,7 +240,9 @@ class GroupHome:
         prev = quality(self.db, gid, wk0 - 7 * 86400, wk0)
         return web.json_response({"today": silence(self.db, gid, day0, now), "week": silence(self.db, gid, wk0, now),
                                   "quality": quality(self.db, gid, wk0, now),
-                                  "prev": {"avg": prev["avg"], "scored": prev["scored"], "low": prev["low"]}})
+                                  "prev": {"avg": prev["avg"], "scored": prev["scored"], "low": prev["low"]},
+                                  "main": main_metric(self.db, gid, wk0, now),
+                                  "main_prev": main_metric(self.db, gid, wk0 - 7 * 86400, wk0)})
 
     async def audit_next(self, req):
         from aigroup.eval.audit import next_items
@@ -1565,6 +1571,32 @@ class GroupHome:
                               "pending": True})
         return web.json_response({"profiles": profs, "routes": dict(llm.get("routes") or {}),
                                   "stats": self.brain.llm.stats() if hasattr(self.brain.llm, "stats") else {}})
+
+    async def llm_health(self, req):
+        """39.0 “大模型”页：每个接口最近一次成功 / 出错、在不在冷却、今天花了多少；候场接口的状态；陪跑对比；DeepSeek 余额。"""
+        llm = self.brain.llm
+        gc = self.gc
+        return web.json_response({
+            "profiles": llm.health() if hasattr(llm, "health") else [],
+            "stage": getattr(llm, "stage", ""), "staged": llm.staged_names() if hasattr(llm, "staged_names") else [],
+            "routes": getattr(llm, "routes", {}),
+            "shadow": gc.shadow_summary(time.time() - 7 * 86400) if hasattr(gc, "shadow_summary") else {},
+            "balance": self.db.get("llm_balance") or {},
+            "today": llm.stats() if hasattr(llm, "stats") else {}})
+
+    async def llm_stage(self, req):
+        """39.0 切候场接口的状态：off 不用 / shadow 只陪跑对比 / live 上场（不用重启）。"""
+        d = await self._json(req)
+        llm = self.brain.llm
+        if not hasattr(llm, "set_stage"):
+            return web.json_response({"ok": False, "error": "这个版本不支持"})
+        try:
+            st = llm.set_stage(str(d.get("stage") or ""))
+        except ValueError as e:
+            return web.json_response({"ok": False, "error": str(e)})
+        msg = {"off": "候场的接口先不用了", "shadow": "候场的接口只陪跑：她照常用现在的模型说话，候场的写一份存着比",
+               "live": "候场的接口上场了：从下一句开始按路线先用它，出错自动换回备用"}[st]
+        return web.json_response({"ok": True, "stage": st, "routes": llm.routes, "message": msg})
 
     async def llm_models(self, req):
         from aigroup.llm.custom import chat_models, list_models

@@ -17,6 +17,8 @@ import logging
 import re
 import time
 
+from aigroup.llm import schemas
+
 log = logging.getLogger("aigroup.group")
 
 WINDOWS = ("now", "ok", "early", "never")
@@ -228,7 +230,7 @@ class ListenerMixin:
         for role in roles:
             try:
                 out = await self.brain.llm.chat([{"role": "user", "content": prompt}], role=role, temperature=0.0,
-                                                max_tokens=200)
+                                                max_tokens=200, schema=schemas.LISTENER)
                 votes.append(parse_listen(out))
             except Exception as e:  # noqa: BLE001
                 log.info("听者（%s）没判成：%s", role, e)

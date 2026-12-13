@@ -17,7 +17,11 @@ import time
 import httpx
 from openai import AsyncOpenAI
 
+from .models import caps_for, caps_of
+from .request import build_kwargs, schema_rejected
+
 log = logging.getLogger("aigroup.llm")
+STAGES = ("off", "shadow", "live")           # 39.0 候场接口（staged: true）的三种状态：不用 / 只陪跑对比 / 上场
 
 
 class Profile:
@@ -27,21 +31,27 @@ class Profile:
         self.model = c["model"]
         self.extra_body = dict(c.get("extra_body") or {})
         self.base_url = str(c.get("base_url") or "")
-        self.is_deepseek = "api.deepseek.com" in self.base_url.lower()        # 只认官方接口（魔搭、硅基上的 DeepSeek 参数不一样）
-        # 38.5 OpenAI 官方接口（GPT-6.x 是推理模型：用 max_completion_tokens、reasoning_effort，默认不传 temperature）
-        self.is_openai = "api.openai.com" in self.base_url.lower()
+        # 39.0 能力表（models.py）：是哪家、发什么参数、价格……都在这里一次算好；下面几个属性留着给老代码和测试用
+        self.caps = caps_for(c)
+        self.is_deepseek = self.caps.is_deepseek
+        self.is_openai = self.caps.is_openai           # 38.5 GPT-6.x 是推理模型：max_completion_tokens、reasoning_effort，默认不传 temperature
         self.reasoning_effort = c.get("reasoning_effort")
         # DeepSeek 的新模型默认开着“思考”：每次多出几十上百个推理 token、慢一倍，而且 temperature 不生效。
         # 计划 JSON 里已经有 think 字段，所以默认关掉（profile 里写 thinking: true 可以再打开）
         if self.is_deepseek and not c.get("thinking") and "thinking" not in self.extra_body:
             self.extra_body["thinking"] = {"type": "disabled"}
-        self.json_mode = bool(c.get("json_mode", self.is_deepseek or self.is_openai))      # 支持 response_format=json_object
-        self.tools = bool(c.get("tools", self.is_deepseek or self.is_openai))              # 19.0 支持工具调用（function calling）
+        self.json_mode = self.caps.json_object         # 支持 response_format=json_object
+        self.tools = self.caps.tools                   # 19.0 支持工具调用（function calling）
         # 每百万 token 的价格（命中缓存, 没命中, 输出），用来估算花费；DeepSeek flash 默认值见官方定价页
-        self.price = list(c.get("price") or ([0.003, 0.15, 0.6] if self.is_deepseek
-                                             else [0.1, 2.0, 10.0] if self.is_openai else [0, 0, 0]))
+        self.price = list(self.caps.price)
         self.temperature = c.get("temperature")
         self.max_tokens = c.get("max_tokens")
+        self.staged = bool(c.get("staged"))            # 39.0 候场：llm.stage=shadow 时只陪跑对比
+        self.timeout = float(c.get("timeout", 90) or 90)
+        self.schema_ok = True                          # 接口说不认 json_schema 就记下来，以后只用 json_object
+        self.last_ok = 0.0
+        self.last_err = 0.0
+        self.last_msg = ""
         http_client = None
         if c.get("use_proxy") and proxy:
             http_client = httpx.AsyncClient(proxy=proxy, timeout=c.get("timeout", 90))
@@ -65,6 +75,17 @@ class Profile:
             secs = 6 * 3600.0                 # 密钥不对：重试也没用，6 小时内别再撞
         self.cool_until = time.time() + secs
         log.warning("接口 %s 出错，冷却 %.0f 秒：%s", self.name, secs, msg[:200])
+
+
+def _mark(p, err: Exception | None):
+    """39.0 记这个接口最近一次成功 / 出错的时间（测试里的假 profile 也能记）。"""
+    try:
+        if err is None:
+            p.last_ok = time.time()
+        else:
+            p.last_err, p.last_msg = time.time(), str(err)[:300]
+    except Exception:  # noqa: BLE001
+        pass
 
 
 NO_LLM = "还没配置大模型接口：双击 scripts\\llm.bat，或者打开小屋（http://127.0.0.1:8768）的“大模型”页加一个，然后重启"
@@ -93,8 +114,16 @@ class LLM:
             self.routes[role] = keep           # 空了就按 night/memory → helper → chat 往回找
         if self.skipped:
             log.info("这些接口没填 Key，先不用：%s", "、".join(self.skipped))
+        # 39.0 候场：profile 写了 staged: true 的接口，llm.stage（小屋“大模型”页能切）是 live 才进路线；
+        # shadow（默认）时只拿来陪跑对比（eval/shadow.py），off 时完全不用。没有候场接口时这一段什么都不改。
+        self._base_routes = {k: list(v) for k, v in self.routes.items()}
+        self.stage = str(c.get("stage") or "shadow").lower()
+        self.stage = self.stage if self.stage in STAGES else "shadow"
+        self.deadlines = {str(k): float(v) for k, v in dict(c.get("deadline") or {}).items() if v}
+        self._apply_stage()
         log.info("大模型路线：%s", "；".join(f"{k}={'→'.join(v) or ('（同 helper）' if k in ('night', 'memory') else '（同 chat）' if k != 'vision' else '（不看图）')}" for k, v in self.routes.items()))
-        self.ready = bool(self.routes.get("chat"))
+        if self.staged_names():
+            log.info("候场的接口：%s（现在：%s）", "、".join(self.staged_names()), self.stage)
         if not self.ready:                     # 还没配接口：程序照样跑起来（小屋能打开、能加接口），只是她不说话
             log.warning(NO_LLM)
         # 聊天优先：后台的活（整理记忆、日记、独白……）一次只跑一个，而且他在聊天时先让一让
@@ -103,11 +132,83 @@ class LLM:
         self._fg_last = 0.0
         self.yield_seconds = float(c.get("background_yield_seconds", 25))
         self.retry_5xx = bool(c.get("retry_5xx", True))      # 35.2 P6 5xx 先等 2 秒重试一次
-        self.db = None                     # Brain 会把数据库挂上来，用来记每天的调用统计
+        self._db = None
+        self.db = None                     # Brain 会把数据库挂上来，用来记每天的调用统计（挂上时读小屋里切的候场状态）
         self.tz = cfg.get("tz")
         self._stats: dict = {}
         from .budget import Budget
         self.budget = Budget(cfg)                 # 每天的花费上限（llm.budget）
+
+    # ---------------- 39.0 候场接口：off / shadow / live ----------------
+    @property
+    def db(self):
+        return getattr(self, "_db", None)
+
+    @db.setter
+    def db(self, v):
+        self._db = v
+        if v is None:
+            return
+        try:
+            saved = v.get("llm_stage")
+        except Exception:  # noqa: BLE001
+            saved = None
+        if saved and str(saved) in STAGES and str(saved) != getattr(self, "stage", ""):
+            self.set_stage(str(saved), save=False)
+
+    def staged_names(self) -> list[str]:
+        """配置里标了 staged、而且填了 Key 的接口。"""
+        return [n for n, p in self.profiles.items() if getattr(p, "staged", False) and n not in self.skipped]
+
+    def _apply_stage(self):
+        base = getattr(self, "_base_routes", None) or {k: list(v) for k, v in self.routes.items()}
+        live = self.stage == "live"
+        self.routes = {k: [n for n in v if live or not getattr(self.profiles.get(n), "staged", False)]
+                       for k, v in base.items()}
+        self.ready = bool(self.routes.get("chat"))
+
+    def set_stage(self, stage: str, save: bool = True) -> str:
+        stage = str(stage or "").lower()
+        if stage not in STAGES:
+            raise ValueError(f"候场状态只能是 {'/'.join(STAGES)}")
+        self.stage = stage
+        self._apply_stage()
+        if save and self.db is not None:
+            self.db.set("llm_stage", stage)
+        log.info("候场接口（%s）切到 %s；现在 chat=%s", "、".join(self.staged_names()) or "无", stage,
+                 "→".join(self.routes.get("chat") or []))
+        return stage
+
+    def shadow_chain(self, role: str) -> list[Profile]:
+        """陪跑用的接口：这个用途（或它兜底的用途）配置的路线里标了 staged 的、没在冷却的。stage 不是 shadow 就是空。"""
+        if self.stage != "shadow":
+            return []
+        base = getattr(self, "_base_routes", {})
+        names = base.get(role) or (base.get("helper") if role in ("night", "memory") else None) \
+            or (base.get("gate") if role == "judge" else None) or base.get("chat") or []
+        return [self.profiles[n] for n in names if getattr(self.profiles[n], "staged", False)
+                and self.profiles[n].available()]
+
+    def health(self) -> list[dict]:
+        """39.0 小屋“外部接口”：每个接口最近一次成功 / 出错、在不在冷却、今天调了几次花了多少。"""
+        now = time.time()
+        st = (self.stats().get("profiles") or {}) if hasattr(self, "_stats") else {}
+        roles = {}
+        for k, v in (getattr(self, "_base_routes", None) or self.routes).items():
+            for n in v:
+                roles.setdefault(n, []).append(k)
+        out = []
+        for n, p in self.profiles.items():
+            d = st.get(n) or {}
+            out.append({"name": n, "model": p.model, "kind": caps_of(p).kind, "staged": bool(getattr(p, "staged", False)),
+                        "nokey": n in self.skipped, "roles": roles.get(n, []),
+                        "live": any(n in v for v in self.routes.values()),
+                        "cooling": max(0, round(p.cool_until - now)), "last_ok": getattr(p, "last_ok", 0.0) or None,
+                        "last_err": getattr(p, "last_err", 0.0) or None, "msg": getattr(p, "last_msg", "")[:160],
+                        "ok": int(d.get("ok", 0)), "fail": int(d.get("fail", 0)),
+                        "ms": round(float(d.get("ms", 0)) / max(1, int(d.get("ok", 0)))) if d.get("ok") else None,
+                        "usd": round(float(d.get("usd", 0) or 0), 4)})
+        return out
 
     @staticmethod
     def _has_key(name: str, c: dict, keys: dict) -> bool:
@@ -138,18 +239,23 @@ class LLM:
         return datetime.now(self.tz).strftime("%Y-%m-%d")          # 按配置时区（手机的 proot 里系统时间常是 UTC）
 
     def _record(self, role: str, profile: str | None, ok: bool, limited: bool = False, ms: float = 0.0,
-                fallback: bool = False, usage=None, price=None, peak: bool = True):
+                fallback: bool = False, usage=None, price=None, peak: bool = True, shadow: bool = False):
         day = self._today()
         st = self._stats.get(day)
         if st is None:
             st = (self.db.get(f"llm_stats_{day}") if self.db is not None else None) or {}
             self._stats = {day: st}
-        st["calls"] = st.get("calls", 0) + 1
-        st["ok"] = st.get("ok", 0) + (1 if ok else 0)
-        st["limited"] = st.get("limited", 0) + (1 if limited else 0)
-        st["fallback"] = st.get("fallback", 0) + (1 if fallback else 0)
-        kind = "fg" if role in self.FOREGROUND else "bg"
-        st[kind] = st.get(kind, 0) + 1
+        if shadow:                                   # 39.0 陪跑：不算进她的调用次数（小屋的数字不变），钱照样算进总账
+            st["shadow_calls"] = st.get("shadow_calls", 0) + 1
+            st["shadow_ok"] = st.get("shadow_ok", 0) + (1 if ok else 0)
+        else:
+            st["calls"] = st.get("calls", 0) + 1
+            st["ok"] = st.get("ok", 0) + (1 if ok else 0)
+            st["limited"] = st.get("limited", 0) + (1 if limited else 0)
+            st["fallback"] = st.get("fallback", 0) + (1 if fallback else 0)
+            kind = "fg" if role in self.FOREGROUND else "bg"
+            st[kind] = st.get(kind, 0) + 1
+        cost = 0.0
         if usage is not None:                                    # 缓存命中、输出 token、估算花费（美元）
             hit = int(getattr(usage, "prompt_cache_hit_tokens", 0) or 0)
             miss = int(getattr(usage, "prompt_cache_miss_tokens", 0) or 0)
@@ -164,12 +270,19 @@ class LLM:
             st["tok_out"] = st.get("tok_out", 0) + out
             if price:
                 peak = peak_factor(self.tz) if peak else 1.0
-                st["usd"] = round(st.get("usd", 0.0) + peak * (hit * price[0] + miss * price[1] + out * price[2]) / 1e6, 6)
+                cost = peak * (hit * price[0] + miss * price[1] + out * price[2]) / 1e6
+                st["usd"] = round(st.get("usd", 0.0) + cost, 6)
+                if shadow:
+                    st["shadow_usd"] = round(st.get("shadow_usd", 0.0) + cost, 6)
         if profile:
             pp = st.setdefault("profiles", {}).setdefault(profile, {"ok": 0, "fail": 0, "ms": 0.0})
             pp["ok" if ok else "fail"] += 1
             if ok:
                 pp["ms"] += ms
+            if usage is not None:                    # 39.0 每个接口自己的花费和 token：换模型时对着看
+                pp["usd"] = round(pp.get("usd", 0.0) + cost, 6)
+                pp["tok_in"] = pp.get("tok_in", 0) + hit + miss
+                pp["tok_out"] = pp.get("tok_out", 0) + out
         if self.db is not None:
             try:
                 self.db.set(f"llm_stats_{day}", st)
@@ -217,60 +330,65 @@ class LLM:
         ok = [p for p in chain if p.available()]
         return ok or chain           # 全在冷却就硬着头皮按顺序再试
 
-    def _kwargs(self, p: Profile, temperature, max_tokens, json_mode: bool = False):
-        if getattr(p, "is_openai", False):
-            want = p.max_tokens or max_tokens
-            if (getattr(p, "reasoning_effort", None) or "") not in ("", "none"):
-                want = max(int(want or 0), 1024)        # 推理 token 也算在里面，给少了会只想不说
-            kw = dict(model=p.model, max_completion_tokens=want)
-            if p.temperature is not None:
-                kw["temperature"] = p.temperature
-            if getattr(p, "reasoning_effort", None):
-                kw["reasoning_effort"] = getattr(p, "reasoning_effort", None)
-            if p.extra_body:
-                kw["extra_body"] = p.extra_body
-            if json_mode and p.json_mode:
-                kw["response_format"] = {"type": "json_object"}
-            return kw
-        kw = dict(model=p.model,
-                  temperature=p.temperature if p.temperature is not None else temperature,
-                  max_tokens=p.max_tokens or max_tokens)
-        if p.extra_body:
-            kw["extra_body"] = p.extra_body
-        if json_mode and p.json_mode:
-            kw["response_format"] = {"type": "json_object"}
-        return kw
+    def _kwargs(self, p: Profile, temperature, max_tokens, json_mode: bool = False, schema: dict | None = None,
+                cache_key: str | None = None):
+        """39.0 拼请求挪到 request.build_kwargs（纯函数）：DeepSeek 不变；OpenAI 多了 json_schema、prompt_cache_key。"""
+        return build_kwargs(caps_of(p), model=p.model, extra_body=p.extra_body, prof_temperature=p.temperature,
+                            prof_max_tokens=p.max_tokens, temperature=temperature, max_tokens=max_tokens,
+                            json_mode=json_mode, schema=schema if getattr(p, "schema_ok", True) else None,
+                            cache_key=cache_key)
 
     async def chat(self, messages: list[dict], helper: bool = False, role: str | None = None,
                    temperature: float | None = None, max_tokens: int | None = None, background: bool = False,
-                   json_mode: bool = False) -> str:
+                   json_mode: bool = False, schema: dict | None = None, cache_key: str | None = None,
+                   deadline: float | None = None) -> str:
+        """schema（39.0）：llm/schemas.py 里的结构；支持 json_schema 的接口（OpenAI）按结构写，其他接口照旧 json_object。
+        cache_key：OpenAI 的 prompt_cache_key（不给就用 xm-用途）。deadline：整条兜底链的软时限（秒），
+        只截前面的接口（慢了就换下一个），最后一个照它自己的超时；不给就看 llm.deadline.<用途>，都没有就不限。"""
         role = role or ("helper" if helper else "chat")
         self.budget.check(float(self.stats().get("usd", 0) or 0), self._today(), role in self.FOREGROUND and not background)
+        deadline = deadline if deadline is not None else (getattr(self, "deadlines", None) or {}).get(role)
+        args = (messages, role, temperature, max_tokens, json_mode, schema, cache_key or f"xm-{role}", deadline)
         if role in self.FOREGROUND and not background:
             self._fg_active += 1
             try:
-                return await self._chat(messages, role, temperature, max_tokens, json_mode)
+                return await self._chat(*args)
             finally:
                 self._fg_active -= 1
                 self._fg_last = time.time()
         async with self._bg_sem:
             await self._wait_turn(role)
-            return await self._chat(messages, role, temperature, max_tokens, json_mode)
+            return await self._chat(*args)
 
     async def _chat(self, messages: list[dict], role: str, temperature: float | None,
-                    max_tokens: int | None, json_mode: bool = False) -> str:
+                    max_tokens: int | None, json_mode: bool = False, schema: dict | None = None,
+                    cache_key: str | None = None, deadline: float | None = None) -> str:
         temperature = self.temperature if temperature is None else temperature
         max_tokens = max_tokens or self.max_tokens
         messages = self._with_note(messages)
         last: Exception | None = None
         # 后台的活（整理记忆、日记）不赶时间：首选模型限流时等几秒再试一次，尽量用好模型
         patient = role in ("memory", "night")
-        for p in self._chain(role):
-            for attempt in range(2 if (patient or json_mode or self.retry_5xx) else 1):
+        chain = self._chain(role)
+        t_start = time.time()
+        for i, p in enumerate(chain):
+            timeout = None
+            if deadline and i < len(chain) - 1:          # 39.0 软时限：前面的接口最多用到剩下的时间，最后一个不截
+                left = deadline - (time.time() - t_start)
+                if left < 1.5:
+                    log.info("%s 跳过：这次的时限（%.0f 秒）快用完了，直接用后面的", p.name, deadline)
+                    continue
+                timeout = min(float(getattr(p, "timeout", 90) or 90), left)
+            for attempt in range(3 if (patient or json_mode or self.retry_5xx) else 1):
+                if attempt == 2 and not (schema and not getattr(p, "schema_ok", True)):
+                    break                                # 第三次只留给“接口不认 json_schema，退回 json_object 再试”
+                kw: dict = {}
                 try:
                     t0 = time.time()
-                    resp = await p.client.chat.completions.create(
-                        messages=messages, **self._kwargs(p, temperature, max_tokens, json_mode))
+                    kw = self._kwargs(p, temperature, max_tokens, json_mode, schema=schema, cache_key=cache_key)
+                    if timeout:
+                        kw["timeout"] = timeout
+                    resp = await p.client.chat.completions.create(messages=messages, **kw)
                     text = strip_think(resp.choices[0].message.content or "")
                     if not text:
                         if attempt == 0 and json_mode:           # DeepSeek 的 JSON 模式偶尔返回空：再试一次
@@ -281,13 +399,20 @@ class LLM:
                     fb = bool(chain0 and p.name != chain0[0])
                     if fb:
                         log.info("这次由备用接口 %s 回答（%s）", p.name, role)
+                    _mark(p, None)
+                    self.__dict__.setdefault("last_used", {})[role] = p.name
                     self._record(role, p.name, True, ms=(time.time() - t0) * 1000, fallback=fb,
-                                 usage=getattr(resp, "usage", None), price=p.price, peak=getattr(p, "is_deepseek", True))
+                                 usage=getattr(resp, "usage", None), price=p.price, peak=caps_of(p).peak)
                     return text
                 except Exception as e:  # noqa: BLE001
                     last = e
                     busy = any(x in str(e) for x in ("429", "1305", "1302", "rate"))
                     self._record(role, p.name, False, limited=busy)
+                    _mark(p, e)
+                    if (kw.get("response_format") or {}).get("type") == "json_schema" and schema_rejected(e):
+                        p.schema_ok = False                    # 39.0 这个接口不认 json_schema：以后只用 json_object，马上再试
+                        log.warning("接口 %s 不认 json_schema，改用 json_object：%s", p.name, str(e)[:160])
+                        continue
                     if patient and attempt == 0 and busy:
                         await asyncio.sleep(6)
                         continue
@@ -295,10 +420,36 @@ class LLM:
                         await asyncio.sleep(2)                 # 35.2 P6 服务器那边一时忙（11-03 17:43 503 ×14）：等 2 秒再试一次再换备用
                         continue
                     bad_img = role == "vision" and "400" in str(e) and "image" in str(e).lower()
-                    if not (role in ("gate", "judge") and "空内容" in str(e)) and not bad_img:  # 问一个字没问出来、这张图本身不行，都不算接口坏了（别让聊天的模型冷却）
-                        p.cool(e)
+                    timed_out = timeout is not None and "timed out" in str(e).lower()
+                    if not (role in ("gate", "judge") and "空内容" in str(e)) and not bad_img and not timed_out:
+                        p.cool(e)       # 问一个字没问出来、这张图本身不行、被软时限截掉，都不算接口坏了（别让聊天的模型冷却）
                     break
         raise RuntimeError(f"所有 {role} 接口都失败了：{last}")
+
+    async def call_profile(self, p: Profile, messages: list[dict], role: str = "chat", temperature: float | None = None,
+                           max_tokens: int | None = None, json_mode: bool = False, schema: dict | None = None,
+                           cache_key: str | None = None) -> dict:
+        """39.0 陪跑用：只问这一个接口一次，不兜底、不重试、不让它冷却；返回 {text, ms, usd, error}。不进她的调用次数。"""
+        self.budget.check(float(self.stats().get("usd", 0) or 0), self._today(), False)
+        t0 = time.time()
+        before = float(self.stats().get("usd", 0) or 0)
+        try:
+            resp = await p.client.chat.completions.create(
+                messages=self._with_note(messages),
+                **self._kwargs(p, self.temperature if temperature is None else temperature, max_tokens or self.max_tokens,
+                               json_mode, schema=schema, cache_key=cache_key or f"xm-{role}"))
+            text = strip_think(resp.choices[0].message.content or "")
+            _mark(p, None)
+            self._record(role, p.name, True, ms=(time.time() - t0) * 1000, usage=getattr(resp, "usage", None),
+                         price=p.price, peak=caps_of(p).peak, shadow=True)
+            return {"text": text, "ms": round((time.time() - t0) * 1000),
+                    "usd": round(float(self.stats().get("usd", 0) or 0) - before, 6), "error": ""}
+        except Exception as e:  # noqa: BLE001
+            _mark(p, e)
+            if schema and getattr(p, "schema_ok", True) and schema_rejected(e):
+                p.schema_ok = False
+            self._record(role, p.name, False, shadow=True)
+            return {"text": "", "ms": round((time.time() - t0) * 1000), "usd": 0.0, "error": str(e)[:300]}
 
     # ---------------- 19.0 工具调用（查资料、设提醒） ----------------
     def tool_profiles(self, role: str = "helper") -> list[Profile]:
@@ -356,11 +507,13 @@ class LLM:
                                         "function": {"name": tc.function.name, "arguments": tc.function.arguments or "{}"}}
                                        for tc in m.tool_calls]
                 d["_finish"] = ch.finish_reason or ""
+                _mark(p, None)
                 self._record(role, p.name, True, ms=(time.time() - t0) * 1000,
                              usage=getattr(resp, "usage", None), price=p.price, peak=getattr(p, "is_deepseek", True))
                 return d
             except Exception as e:  # noqa: BLE001
                 last = e
+                _mark(p, e)
                 self._record(role, p.name, False, limited=any(x in str(e) for x in ("429", "rate")))
                 if "400" not in str(e):                   # 400 多半是我们自己的请求不对，别让接口冷却
                     p.cool(e)

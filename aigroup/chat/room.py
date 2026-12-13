@@ -23,6 +23,8 @@ import re
 import time
 from collections import Counter
 
+from aigroup.llm import schemas
+
 log = logging.getLogger("aigroup.room")
 
 MEDIA_ONLY = re.compile(r"^\s*(\[(图片|位置|视频|链接|分享|文件|小程序|卡片|聊天记录)[^\]]*\]\s*)+$")
@@ -132,7 +134,8 @@ class RoomMixin:
         try:
             out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": ROOM_PROMPT.format(ctx=self._room_ctx(gid), now=time.strftime("%H:%M:%S", time.localtime(now)),
                                                 name=self._my_name())}],
-                                                             role="judge", temperature=0.0, max_tokens=220), 8)
+                                                             role="judge", temperature=0.0, max_tokens=220,
+                                                             schema=schemas.ROOM), 8)
             d = json.loads(re.search(r"\{.*\}", out or "", re.S).group(0))
         except asyncio.CancelledError:
             raise

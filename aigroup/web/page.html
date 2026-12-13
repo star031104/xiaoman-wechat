@@ -788,6 +788,12 @@ body.on-home .alerts{display:none}
       <div class="card-b"><div class="minis mb" id="llmKpi"></div>
         <div class="tblwrap"><table class="dt" id="llmTable"></table></div></div>
     </div>
+    <div class="card c12">
+      <div class="card-h"><h3><span data-i="cpu"></span>接口体检 · 换模型</h3><span class="sp"></span><span class="hint" id="llmBal"></span></div>
+      <div class="card-b"><div id="llmStage" class="mb"></div>
+        <div class="tblwrap"><table class="dt" id="llmHealth"></table></div>
+        <div id="llmShadow" class="small muted" style="margin-top:8px"></div></div>
+    </div>
     <div class="card c6">
       <div class="card-h"><h3><span data-i="route"></span>每种活用哪个模型</h3><span class="sp"></span><span class="hint">按顺序试，前一个出错就换下一个</span></div>
       <div class="card-b" id="routes"></div>
@@ -1808,9 +1814,26 @@ async function loadLLM(){
       <td>${s.ok||0}</td><td>${s.fail?`<span style="color:var(--bad)">${s.fail}</span>`:0}</td><td>${s.ok?(s.ms/s.ok/1000).toFixed(1)+" 秒":"—"}</td>
       <td>${p.custom?`<button class="btn ghost sm danger" data-rm="${esc(p.name)}">删掉</button>`:""}</td></tr>`}).join("");
   $("llmTable").querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{if(!confirm(`删掉 ${b.dataset.rm}？`))return;const x=await api("/api/llm/remove",{name:b.dataset.rm});toast(x.message);loadLLM()});
+  loadLLMHealth();
   const RN={chat:"群里说话",helper:"其它小活",memory:"整理印象 / 画像",night:"排她的一天",vision:"看图"};
   $("routes").innerHTML=(((r.routes||{}).chat||[]).length?"":'<div class="small" style="color:var(--warn,#c60);margin-bottom:8px">还没有大模型接口，她现在不会说话：在右边填你的接口地址和 Key，测连通、选模型、加进去，再点“重启生效”</div>')+Object.entries(r.routes).map(([k,v])=>`<div class="route"><b>${esc(k)}</b><span class="muted small" style="min-width:96px">${esc(RN[k]||"")}</span>${(v||[]).map((n,i)=>`${i?'<span class="arrow">→</span>':""}<span class="tag ${i?"":"ok"}">${esc(n)}</span>`).join("")}</div>`).join("");
 }
+/* 39.0 接口体检、候场接口（off / shadow / live）、陪跑对比、DeepSeek 余额 */
+async function loadLLMHealth(){let h;try{h=await api("/api/llm/health")}catch(e){return}
+  const b=h.balance||{},SN={off:"不用",shadow:"陪跑对比",live:"上场"},pc=x=>Math.round(100*(x||0))+"%";
+  $("llmBal").textContent=b.cny!=null?`DeepSeek 余额 ¥${b.cny}（${fmtTime(b.ts)} 查的）`:"";
+  $("llmStage").innerHTML=(h.staged||[]).length?`<div class="small">候场的接口：<b>${h.staged.map(esc).join("、")}</b>　现在：<b>${SN[h.stage]||esc(h.stage)}</b>　${["off","shadow","live"].map(s=>`<button class="btn sm${s===h.stage?" pri":""}" type="button" data-stage="${s}">${SN[s]}</button>`).join(" ")}</div>`
+    :`<div class="small muted">没有候场的接口。想换模型（比如 GPT）：在 config.llm.yaml 里给它标 staged: true、填好 Key、重启——它会先陪跑对比、不发到群里，比够了再在这里点“上场”。</div>`;
+  $("llmStage").querySelectorAll("[data-stage]").forEach(x=>x.onclick=async()=>{if(x.dataset.stage==="live"&&!confirm("让候场的接口上场？从下一句开始她先用它说话（出错会自动换回备用的）"))return;
+    try{const r=await api("/api/llm/stage",{stage:x.dataset.stage});toast(r.message||r.error)}catch(e){toast("出错了："+e.message)}loadLLMHealth()});
+  $("llmHealth").innerHTML=`<tr><th>接口</th><th style="text-align:left">模型</th><th>状态</th><th>最近成功</th><th style="text-align:left">最近出错</th><th>今天 成功 / 失败</th><th>今天花费</th></tr>`+(h.profiles||[]).map(p=>{
+    const st=p.nokey?'<span class="tag">没填 Key</span>':p.live?'<span class="tag ok">在用</span>':p.staged?'<span class="tag wait">候场</span>':'<span class="tag">没用上</span>';
+    const bad=p.last_err&&(!p.last_ok||p.last_err>p.last_ok);
+    const err=p.last_err?`<span style="${bad?"color:var(--bad)":""}">${fmtTime(p.last_err)} ${bad?esc((p.msg||"").slice(0,70)):""}</span>`:"—";
+    return `<tr><td>${esc(p.name)}</td><td class="l mono">${esc(p.model||"")}</td><td>${st}${p.cooling?` <span class="tag wait">冷却 ${p.cooling} 秒</span>`:""}</td><td>${p.last_ok?fmtTime(p.last_ok):"—"}</td><td class="l">${err}</td><td>${p.ok} / ${p.fail?`<span style="color:var(--bad)">${p.fail}</span>`:0}</td><td>${p.usd?"$"+p.usd.toFixed(3):"—"}</td></tr>`}).join("");
+  const s=h.shadow||{},v=s.verdicts||{};
+  $("llmShadow").innerHTML=s.n?`这 7 天陪跑 ${s.n} 次：能解析 ${pc(s.parse_ok)}，和现在的模型“说 / 不说”一致 ${s.same_act!=null?pc(s.same_act):"—"}，用时中位 ${s.ms_p50?(s.ms_p50/1000).toFixed(1)+" 秒":"—"}（慢的一成 ${s.ms_p90?(s.ms_p90/1000).toFixed(1)+" 秒":"—"}），花了 $${s.usd}；判过的：候场的好 ${v.shadow||0}、现在的好 ${v.main||0}、差不多 ${v.tie||0}（在服务器上跑 scripts/compare.py 判，够 100 对分出胜负再看）`
+    :((h.staged||[]).length&&h.stage==="shadow"?"还没有陪跑记录（候场的接口填了 Key 才会陪跑）":"")}
 $("lget").onclick=async()=>{const b=$("lget");b.disabled=true;$("lmsg").textContent="连接中…";
   try{const r=await api("/api/llm/models",{url:$("lu").value,key:$("lk").value});
     if(!r.ok){$("lmsg").innerHTML=`<span style="color:var(--bad)">连不上：${esc(r.error||"没有拿到模型列表")}</span>`}
@@ -1912,11 +1935,12 @@ async function loadWeekview(force){if(!S||!S.groups||!S.groups.length||!$("whyBo
   const bars=d=>{const m=Math.max(1,...d.reasons.map(x=>x[1]));return d.reasons.length?d.reasons.map(([k,n])=>`<div class="whyrow"><span>${esc(k)}</span><i><u style="width:${Math.round(100*n/m)}%"></u></i><b class="num">${n}</b></div>`).join(""):'<div class="meta">没有该说没说的时刻</div>'};
   const t=WV.today,w=WV.week;$("whyMeta").textContent=`今天 ${t.moments} 个能接话的时刻，说了 ${t.spoke} 次`;
   $("whyBody").innerHTML=(t.moments?bars(t):'<div class="meta">今天群里还没有能接话的时刻</div>')+`<details class="whymore"><summary>这 7 天：${w.moments} 个时刻，说了 ${w.spoke} 次</summary>${bars(w)}</details>`;
-  const q=WV.quality,p=WV.prev||{};
-  if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML='<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
+  const q=WV.quality,p=WV.prev||{},mm=WV.main||{},mp=WV.main_prev||{},pc=x=>Math.round(100*x)+"%";
+  const mline=mm.done?`<div class="small mb"><b>主指标</b>：她主动说的 ${mm.done} 句里，被接住、之后也没让人嫌的 ${mm.good} 句 <b class="num">${pc(mm.rate)}</b>（95% 区间 ${pc(mm.ci[0])}～${pc(mm.ci[1])}）${mp.done?` · 前 7 天 ${pc(mp.rate)}（${mp.done} 句）`:""}${mm.disliked?` · 有 ${mm.disliked} 句之后进了安静期`:""}</div>`:"";
+  if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML=mline+'<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
   const d=p.avg!=null?q.avg-p.avg:null;$("weekMeta").textContent=`这 7 天 ${q.scored} 句打了分`+(q.said>q.scored?`，${q.said-q.scored} 句还没打`:"");
   const line=x=>`<li><b class="num">${x.score}</b><span>${esc(x.said)}${x.tags&&x.score<=2?`<em>${esc(x.tags)}</em>`:""}${x.better&&x.score<=2?`<small>更好：${esc(x.better)}</small>`:""}</span></li>`;
-  $("weekBody").innerHTML=`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?"":d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
+  $("weekBody").innerHTML=mline+`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?"":d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
     +(q.tags.length?`<div class="small muted">最常见的毛病：${q.tags.map(([k,n])=>esc(k)+" "+n).join("、")}</div>`:"")
     +`<ul class="weeksaid">${q.best.map(line).join("")}${q.worst.map(line).join("")}</ul>`}
 async function loadAudit(){if(!S||!S.groups.length||!$("auditBox"))return;const g=LSEL||S.groups[0].id;let r;

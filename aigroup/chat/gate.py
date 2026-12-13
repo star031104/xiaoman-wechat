@@ -167,18 +167,22 @@ def labeled_rows(db, since: float = 0.0) -> list[tuple[dict, float, float]]:
     """(特征, 标签, 权重)：她主动说了的 → 接话效果 ≥0.6 记 1、否则 0；大模型自己选了不说的 → 0（权重 0.5）。
     质检拦下、解析失败、发送失败的不算（那不是“该不该开口”的问题）。"""
     out = []
+    from aigroup.eval.gold import gold_ids
+    gold = gold_ids(db)                       # 39.0 金标准里的时刻只考试、不训练
     try:
         rows = db.conn.execute(
-            "SELECT g.feats, g.spoke, g.llm_skip, e.score, t.outcome FROM qq_gate_log g "
+            "SELECT g.id, g.feats, g.spoke, g.llm_skip, e.score, t.outcome FROM qq_gate_log g "
             "LEFT JOIN qq_reply_effect e ON e.gate_id=g.id AND e.done=1 "
             "LEFT JOIN qq_trace t ON t.gate_id=g.id "
             "WHERE g.mentioned=0 AND g.passed=1 AND g.ts>?", (since,)).fetchall()
     except Exception:  # noqa: BLE001        # 还没有 qq_trace 表
         rows = db.conn.execute(
-            "SELECT g.feats, g.spoke, g.llm_skip, e.score, NULL outcome FROM qq_gate_log g "
+            "SELECT g.id, g.feats, g.spoke, g.llm_skip, e.score, NULL outcome FROM qq_gate_log g "
             "LEFT JOIN qq_reply_effect e ON e.gate_id=g.id AND e.done=1 "
             "WHERE g.mentioned=0 AND g.passed=1 AND g.ts>?", (since,)).fetchall()
     for r in rows:
+        if gold and int(r["id"]) in gold:
+            continue
         try:
             f = json.loads(r["feats"] or "{}")
         except ValueError:
@@ -197,6 +201,8 @@ def labeled_rows(db, since: float = 0.0) -> list[tuple[dict, float, float]]:
     except Exception:  # noqa: BLE001
         extra = []
     for r in extra:
+        if gold and int(r["id"]) in gold:
+            continue
         try:
             f = json.loads(r["feats"] or "{}")
         except ValueError:

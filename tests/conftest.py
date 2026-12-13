@@ -9,6 +9,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["AIGROUP_CHANNEL"] = "wechat"           # 这套测试测的是微信群
+os.environ["TZ"] = "Asia/Shanghai"                 # 39.0 和线上一样按北京时间算（以前在 UTC 的机器上 test_plan_fires_once 会挂）
+if hasattr(__import__("time"), "tzset"):
+    __import__("time").tzset()
 
 from aigroup.chat.group import GroupChat  # noqa: E402
 
