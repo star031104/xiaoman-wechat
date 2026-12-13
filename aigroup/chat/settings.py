@@ -337,6 +337,7 @@ DEFAULTS = {
     "chat_fail_reply": True,         # P6 所有聊天接口都失败、被叫到的：回一句短的，别像没听见
     "unprompted_window_hours": 4,    # P8 主动开口额度按时段摊：这么多小时里最多用掉一天额度的 unprompted_window_share
     "unprompted_window_share": 0.34,
+    "budget_ask_free": 1,            # 38.6 主动额度用完时，有人在问大家 / 问她：每个时段还能额外接这么多句；0 = 不接
     # ---- 36.0 11-04～11-08 日报 + 复盘（局面判断 / 先站队 / 冷场 / 合规） ----
     "social_read": "on",             # A1 每批先用便宜模型看局面：嫌她 → 安静；两人一问一答没提她 → 不插；吐槽 / 追问 → 提示做法（off 关）
     "social_read_speak": "shadow",   # A1 被纠正 / 有她没答的追问时没过门槛也放行：shadow 只记录，on 放行
@@ -555,6 +556,7 @@ KNOBS = {
     "waited_once": ("接话一轮只免一次冷却", "bool", None, None, None, "对方接着说话时她可以马上接一句，再来就照常等冷却（36.2）"),
     "room_rules": ("局面判断规则兜底", "bool", None, None, None, "她刚说完就被回“？”算嫌她、说“很久以前的事”算纠正、带“哈哈”算在笑（36.4）"),
     "venting_one_reply": ("有人吐槽只接一句", "bool", None, None, None, "没人叫她时 3 分钟里只接一句，先听他说（36.2）"),
+    "budget_ask_free": ("额度用完时有人问大家还接几句", "int", 0, 5, 1, "“你们觉得……”“有啥推荐的吗”这种；每个时段额外接这么多句，0 = 不接（38.6）"),
     "proactive_wait_reply": ("先回完再说别的", "bool", None, None, None, "有人刚问她还没回：提醒、天气、刷到的先不说（36.2）"),
     "feed_need_talk": ("只分享群里聊过的项目", "bool", None, None, None, "刷到的新闻，群里最近两周没人提过这个项目就不分享（36.2）"),
     "birthday_card": ("生日发贺卡", "bool", None, None, None, "祝完生日再发一张画的贺卡（要配画图接口）"),

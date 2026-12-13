@@ -28,14 +28,18 @@ class Profile:
         self.extra_body = dict(c.get("extra_body") or {})
         self.base_url = str(c.get("base_url") or "")
         self.is_deepseek = "api.deepseek.com" in self.base_url.lower()        # 只认官方接口（魔搭、硅基上的 DeepSeek 参数不一样）
+        # 38.5 OpenAI 官方接口（GPT-6.x 是推理模型：用 max_completion_tokens、reasoning_effort，默认不传 temperature）
+        self.is_openai = "api.openai.com" in self.base_url.lower()
+        self.reasoning_effort = c.get("reasoning_effort")
         # DeepSeek 的新模型默认开着“思考”：每次多出几十上百个推理 token、慢一倍，而且 temperature 不生效。
         # 计划 JSON 里已经有 think 字段，所以默认关掉（profile 里写 thinking: true 可以再打开）
         if self.is_deepseek and not c.get("thinking") and "thinking" not in self.extra_body:
             self.extra_body["thinking"] = {"type": "disabled"}
-        self.json_mode = bool(c.get("json_mode", self.is_deepseek))      # 支持 response_format=json_object
-        self.tools = bool(c.get("tools", self.is_deepseek))              # 19.0 支持工具调用（function calling）
+        self.json_mode = bool(c.get("json_mode", self.is_deepseek or self.is_openai))      # 支持 response_format=json_object
+        self.tools = bool(c.get("tools", self.is_deepseek or self.is_openai))              # 19.0 支持工具调用（function calling）
         # 每百万 token 的价格（命中缓存, 没命中, 输出），用来估算花费；DeepSeek flash 默认值见官方定价页
-        self.price = list(c.get("price") or ([0.003, 0.15, 0.6] if self.is_deepseek else [0, 0, 0]))
+        self.price = list(c.get("price") or ([0.003, 0.15, 0.6] if self.is_deepseek
+                                             else [0.1, 2.0, 10.0] if self.is_openai else [0, 0, 0]))
         self.temperature = c.get("temperature")
         self.max_tokens = c.get("max_tokens")
         http_client = None
@@ -113,7 +117,7 @@ class LLM:
         url = str(c.get("base_url") or "")
         return any(h in url for h in ("127.0.0.1", "localhost", "0.0.0.0", "::1", "192.168.", "10.0."))
 
-    FOREGROUND = ("chat", "vision", "gate")         # gate：13.0 拿不准时问一个字（要快，不排队）
+    FOREGROUND = ("chat", "vision", "gate", "judge")  # gate：13.0 拿不准时问一个字（要快，不排队）；judge：38.5 读局面 / 挑句子 / 自检
     pronoun_note = ""                      # 角色 / 用户不是默认性别时，Brain 会设成一句代词说明
 
     def _with_note(self, messages: list[dict]) -> list[dict]:
@@ -134,7 +138,7 @@ class LLM:
         return datetime.now(self.tz).strftime("%Y-%m-%d")          # 按配置时区（手机的 proot 里系统时间常是 UTC）
 
     def _record(self, role: str, profile: str | None, ok: bool, limited: bool = False, ms: float = 0.0,
-                fallback: bool = False, usage=None, price=None):
+                fallback: bool = False, usage=None, price=None, peak: bool = True):
         day = self._today()
         st = self._stats.get(day)
         if st is None:
@@ -150,13 +154,16 @@ class LLM:
             hit = int(getattr(usage, "prompt_cache_hit_tokens", 0) or 0)
             miss = int(getattr(usage, "prompt_cache_miss_tokens", 0) or 0)
             if not hit and not miss:
-                miss = int(getattr(usage, "prompt_tokens", 0) or 0)
+                pt = int(getattr(usage, "prompt_tokens", 0) or 0)
+                det = getattr(usage, "prompt_tokens_details", None)
+                hit = min(pt, int(getattr(det, "cached_tokens", 0) or 0)) if det is not None else 0
+                miss = pt - hit
             out = int(getattr(usage, "completion_tokens", 0) or 0)
             st["tok_hit"] = st.get("tok_hit", 0) + hit
             st["tok_miss"] = st.get("tok_miss", 0) + miss
             st["tok_out"] = st.get("tok_out", 0) + out
             if price:
-                peak = peak_factor(self.tz)
+                peak = peak_factor(self.tz) if peak else 1.0
                 st["usd"] = round(st.get("usd", 0.0) + peak * (hit * price[0] + miss * price[1] + out * price[2]) / 1e6, 6)
         if profile:
             pp = st.setdefault("profiles", {}).setdefault(profile, {"ok": 0, "fail": 0, "ms": 0.0})
@@ -205,12 +212,26 @@ class LLM:
             raise RuntimeError(NO_LLM)
         # night（日记/日程/周信）、memory（整理记忆）没单独配置时，用 helper 的设置
         names = self.routes.get(role) or (self.routes.get("helper") if role in ("night", "memory") else None) \
-            or self.routes.get("chat") or []
+            or (self.routes.get("gate") if role == "judge" else None) or self.routes.get("chat") or []
         chain = [self.profiles[n] for n in names]
         ok = [p for p in chain if p.available()]
         return ok or chain           # 全在冷却就硬着头皮按顺序再试
 
     def _kwargs(self, p: Profile, temperature, max_tokens, json_mode: bool = False):
+        if getattr(p, "is_openai", False):
+            want = p.max_tokens or max_tokens
+            if (getattr(p, "reasoning_effort", None) or "") not in ("", "none"):
+                want = max(int(want or 0), 1024)        # 推理 token 也算在里面，给少了会只想不说
+            kw = dict(model=p.model, max_completion_tokens=want)
+            if p.temperature is not None:
+                kw["temperature"] = p.temperature
+            if getattr(p, "reasoning_effort", None):
+                kw["reasoning_effort"] = getattr(p, "reasoning_effort", None)
+            if p.extra_body:
+                kw["extra_body"] = p.extra_body
+            if json_mode and p.json_mode:
+                kw["response_format"] = {"type": "json_object"}
+            return kw
         kw = dict(model=p.model,
                   temperature=p.temperature if p.temperature is not None else temperature,
                   max_tokens=p.max_tokens or max_tokens)
@@ -261,7 +282,7 @@ class LLM:
                     if fb:
                         log.info("这次由备用接口 %s 回答（%s）", p.name, role)
                     self._record(role, p.name, True, ms=(time.time() - t0) * 1000, fallback=fb,
-                                 usage=getattr(resp, "usage", None), price=p.price)
+                                 usage=getattr(resp, "usage", None), price=p.price, peak=getattr(p, "is_deepseek", True))
                     return text
                 except Exception as e:  # noqa: BLE001
                     last = e
@@ -274,7 +295,7 @@ class LLM:
                         await asyncio.sleep(2)                 # 35.2 P6 服务器那边一时忙（11-03 17:43 503 ×14）：等 2 秒再试一次再换备用
                         continue
                     bad_img = role == "vision" and "400" in str(e) and "image" in str(e).lower()
-                    if not (role == "gate" and "空内容" in str(e)) and not bad_img:  # 问一个字没问出来、这张图本身不行，都不算接口坏了（别让聊天的模型冷却）
+                    if not (role in ("gate", "judge") and "空内容" in str(e)) and not bad_img:  # 问一个字没问出来、这张图本身不行，都不算接口坏了（别让聊天的模型冷却）
                         p.cool(e)
                     break
         raise RuntimeError(f"所有 {role} 接口都失败了：{last}")
@@ -305,12 +326,19 @@ class LLM:
                 extra["thinking"] = {"type": "enabled" if thinking else "disabled"}
                 if thinking and effort:
                     extra["reasoning_effort"] = effort
-            kw = dict(model=p.model, messages=messages, max_tokens=max_tokens)
+            if getattr(p, "is_openai", False):
+                msgs = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+                kw = dict(model=p.model, messages=msgs, max_completion_tokens=max(max_tokens, 1024))
+                eff = (effort or "medium") if thinking else getattr(p, "reasoning_effort", None)
+                if eff:
+                    kw["reasoning_effort"] = eff
+            else:
+                kw = dict(model=p.model, messages=messages, max_tokens=max_tokens)
             if tools:
                 kw["tools"] = tools
                 if tool_choice:
                     kw["tool_choice"] = tool_choice
-            if not thinking:
+            if not thinking and not getattr(p, "is_openai", False):
                 kw["temperature"] = 0.3
             if extra:
                 kw["extra_body"] = extra
@@ -329,7 +357,7 @@ class LLM:
                                        for tc in m.tool_calls]
                 d["_finish"] = ch.finish_reason or ""
                 self._record(role, p.name, True, ms=(time.time() - t0) * 1000,
-                             usage=getattr(resp, "usage", None), price=p.price)
+                             usage=getattr(resp, "usage", None), price=p.price, peak=getattr(p, "is_deepseek", True))
                 return d
             except Exception as e:  # noqa: BLE001
                 last = e

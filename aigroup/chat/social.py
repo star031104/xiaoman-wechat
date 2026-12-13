@@ -303,7 +303,7 @@ class SocialMixin:
         d = self.db.get(f"qq_hush_{gid}") or {}
         return str(d.get("why") or "有人嫌话多") if float(d.get("until") or 0) > (now or time.time()) else ""
 
-    def huh_signal(self, gid: int, uid: int, text: str, now: float | None = None) -> bool:
+    def huh_signal(self, gid: int, uid: int, text: str, now: float | None = None, raw: str = "") -> bool:
         """群友在她说完 60 秒内回了“？”“你为什么……”：记一次；10 分钟里两次（或者一句就是“你为什么要回答两次”这种）→ 安静。"""
         if not self.gk(gid).get("hush_minutes", 10):
             return False
@@ -322,6 +322,9 @@ class SocialMixin:
             return False
         if not st.last_reply_ts or now - st.last_reply_ts > (180 if quiet else 60):
             return False
+        if (not quiet and not echo and hasattr(self, "_weak_huh_for_her") and hasattr(self, "_rows")
+                and not self._weak_huh_for_her(self._rows(gid, 12), int(uid or 0), str(raw or ""), t, now, recorded=False)):
+            return False                    # 38.6 回别人的、别人插过话以后的、他自己上一句后半截的“？”：不是嫌她
         sig = [x for x in st.__dict__.setdefault("huh", []) if now - x < 600] + [now]
         st.huh = sig
         if len(sig) >= 2 or quiet or echo:

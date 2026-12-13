@@ -39,6 +39,9 @@ STOP_RX = re.compile(r"别(再)?提(了|.{1,6}了)|别说了|别问了|闭嘴|�
 
 
 # 20.0 拿不准时问出来的动作：名字 → (什么时候选, 对应 say / wait / skip, 给她的一句做法)
+# 38.6 主动额度用完时，这一批里像是有人在问（问大家 / 问她）才去看一眼局面，省得每批都多问一次模型
+ASK_HINT = re.compile(r"[？?]|吗|呢|你们|大家|家人们|有(没有)?人|谁|推荐|怎么样|咋样|哪个")
+
 JUDGE_ACTS = {
     "不说": ("两个人在说只跟他们有关的私事 / 正事（约时间、对工作），或者你确实没什么可接的", "skip", ""),
     "等": ("话还没说完、在等别人回", "wait", ""),
@@ -408,13 +411,17 @@ class SpeakMixin:
                             and not self.HUH.search(str(t[2])) for t in texts[-2:])
                 if hr and not mentioned and not realq:
                     ok, why = False, hr                       # 没 @ 她、多半冲她说的“闭嘴 / 催命鬼”：不接（11-07、11-08）
-                    if hasattr(self, "hush") and not self.hushed(gid, now):
-                        self.hush(gid, hr[:30], now=now)
+                    if hasattr(self, "hush") and not self.hushed(gid, now) and not hr.startswith("可能"):
+                        self.hush(gid, hr[:30], now=now)      # 38.6 “？”“何意味”这类弱信号只这一轮不接，不进安静期
+                elif hr and hr.startswith("可能"):
+                    rnote += "（38.6）他刚回了个“？”这类的话：多半没看懂、或者觉得你答偏了，换个说法一句话说清，别回嘴"
                 elif hr:
                     rnote += ("（36.0）他刚嫌你 / 叫你少说：只回一句认了（“行我闭麦”“好，不催了”），不回嘴、不解释、不逗他；"
                               "他还问了正经问题就认一句再答")
             her_recent = now - float(st.last_reply_ts or 0) < 300
-            if (ok and not mentioned) or her_recent or (not ok and why.startswith("不太想插话")):
+            quota_ask = (not ok and not mentioned and "额度用完" in why and bool(self.gk(gid).get("budget_ask_free", 1))
+                         and any(ASK_HINT.search(str(t[2] or "")) for t in texts[-3:]))     # 38.6 额度用完时有人在问：看一眼局面
+            if (ok and not mentioned) or her_recent or (not ok and why.startswith("不太想插话")) or quota_ask:
                 try:
                     room = await self.read_room(gid, now)
                 except asyncio.CancelledError:
@@ -429,6 +436,9 @@ class SpeakMixin:
                 rnote += rn
                 if not ok and not mentioned and why.startswith("不太想插话") and self.room_speak_ok(gid, room):
                     ok, why = True, "局面：被纠正 / 有你没答的追问，放行（36.0）"
+                if (quota_ask and not ok and not rs and (room.get("ask_all") or room.get("open_ask"))
+                        and hasattr(self, "ask_free_ok") and self.ask_free_ok(gid, now)):
+                    ok, why = True, "局面：有人在问大家 / 在问你，额度用完也接一句（38.6）"
             if ok and not mentioned and not guess and not corrected and not asked:
                 mg = self.media_gate(gid, texts, now) or self.cold_gate(gid, p, thr, now)
                 if mg:

@@ -211,10 +211,23 @@ class Where:
         await asyncio.gather(*(self.weather(a, b) for a, b in spots), return_exceptions=True)   # 29.0 同时查，同一个地方只查一次
 
 
-def said_where(text: str) -> tuple[str, str] | None:
-    """群友自己说“我在珠海出差”“到成都了”“回老家了”：返回（城市, 为什么）。"""
+# 38.6 “X 到成都了”里的 X 不是他自己（“我朋友来深圳了”“巡回赛来深圳了”）：不记成他在那
+NOT_SELF = re.compile(r"(朋友|同学|同事|室友|对象|爸|妈|哥|姐|弟|妹|老师|老板|领导|他们?|她们?|你们?|比赛|赛|演唱会|活动|快递|外卖)$")
+SELF_LEAD = re.compile(r"(^|[\s，,。！!？?~～…]|我|人|刚|刚刚|已经|终于|才|又|也|都|就|昨天|今天|现在|明天|早上|中午|下午|晚上|上周|这周|下周)$")
+FILLER = re.compile(r"^(哈+|嗯+|啊+|哦+|好的?|行|对|是的?|草|6+|[？?。！!…~～]+|\[[^\]]*\])$")
+
+
+def said_where(text: str, before: str = "") -> tuple[str, str] | None:
+    """群友自己说“我在珠海出差”“到成都了”“回老家了”：返回（城市, 为什么）。
+    before：他 30 秒内的上一句（这一句没主语、上一句是个短名词时，主语多半是上一句）。"""
     m = SAY_RE.search(text or "")
     if not m:
+        return None
+    pre = (text or "")[:m.start()]
+    if NOT_SELF.search(pre):
+        return None
+    b = str(before or "").strip()
+    if not pre.strip() and b and len(b) <= 6 and not FILLER.match(b) and not SELF_LEAD.search(b) and not SAY_RE.search(b):
         return None
     city, why = m.group(1), m.group(2)
     if city in NOT_CITY or any(x in city for x in ("这", "那", "哪", "什么", "一下", "家里", "公司")):

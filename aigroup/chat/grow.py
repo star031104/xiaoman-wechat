@@ -1077,7 +1077,14 @@ class GrowMixin:
         if wh is None or not self._gk(gid).get("weather", True):
             return
         from aigroup.net.where import said_where
-        got = said_where(text)
+        before = ""
+        try:                                 # 38.6 他 30 秒内的上一句（“巡回赛”/“来深圳了”拆成两条发：来的是巡回赛，不是他）
+            prev = [r for r in self._rows(gid, 5) if r["role"] == "user" and int(r["user_id"] or 0) == int(uid)
+                    and str(r["content"] or "").strip() != str(text or "").strip() and time.time() - float(r["ts"]) <= 30]
+            before = str(prev[-1]["content"] or "").strip() if prev else ""
+        except Exception:  # noqa: BLE001
+            before = ""
+        got = said_where(text, before)
         if got and self._allow(f"where_{uid}", 3):
             self._spawn(wh.set(uid, got[0], got[1], "", "said"))
 
@@ -1115,7 +1122,8 @@ class GrowMixin:
             d = w[target]
             when = "今天" if target == "today" else "明天"
             why = (f"{r['name']}这几天在{p['city']}{p['why'] or ''}，那边{when}{a}（{d['text']} {d['min']}~{d['max']}°C）。"
-                   f"像朋友那样提醒他一句（想 @ 他就写 [@{r['name']}]），一两句，别像天气预报")
+                   f"像朋友那样提醒他一句（想 @ 他就写 [@{r['name']}]），一两句，别像天气预报；"
+                   "只说这一件事，别顺带接群里正在聊的别的话题")       # 38.6 12-13“记得带伞……自己造方法，哦牛批”拼成了一条
             async with st.lock:
                 try:
                     await self.speak(gid, mentioned=False, owner_spoke=False, trigger=None, who=r["name"], why=why)

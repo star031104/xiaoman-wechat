@@ -10,7 +10,7 @@ import re
 import time
 from datetime import datetime
 
-from aigroup.chat.plan import KINDS, lenient_json
+from aigroup.chat.plan import KINDS, lenient_json, strip_label
 from aigroup.core.config import chan_name
 from aigroup.core.safety import SPOTLIGHT_NOTE, clean_member_text, quote_member
 from aigroup.memory.people import profile_line
@@ -625,9 +625,12 @@ class PromptMixin:
         v2p = bool(hasattr(self, "v2") and self.v2(gid))        # 38.3 v2 的“怎么回”在 character.py，这里不再重复
         if plan:
             # 38.3 多写几句挑一句：另外几种要换个接法，不是同一句换几个字（会有人按“接话题不评人、像群友、长短、场面”挑）
-            alt = ((',\n    "alt": [["另一种接法：' + ('接内容（问一个点 / 补一个点）' if ncand >= 2 else '') + '"]'
-                    + (', ["再一种：接梗或者接情绪；或者最短的那种，几个字"]' if ncand >= 3 else '') + ']'
-                    + f'（写 {ncand - 1} 种，和 say 的接法不一样；在答事实问题时每种都带上关键事实，只是说法、长短不同）')
+            # 38.6 示例里不放“另一种接法：”“最短的那种”这种带冒号的说明：模型会当成标签抄进句子（12-10“最短：你人别看了”）
+            alt = ((',\n    "alt": [["第二种说法的原话"]' + (', ["第三种说法的原话"]' if ncand >= 3 else '') + ']'
+                    + f'（写 {ncand - 1} 种，接法和 say 不一样：say 要是接内容（问一个点 / 补一个点），这里就接梗或者接情绪'
+                    + ('，再来一种最短的、几个字的' if ncand >= 3 else '')
+                    + '；在答事实问题时每种都带上关键事实，只是说法、长短不同。'
+                      '数组里只写要发出去的原话：不写“最短：”“换个说法：”这种标签，也不写“贴张表情包”这种打算）')
                    if ncand > 1 else "")
             wy = ('\n    "wy": "（act 是 say 时写）把你最想说的那句先用文言写一遍，只写意思，二十字以内，别管语气",'
                   if self.gk(gid).get("wenyan_cand", False) else "")
@@ -929,7 +932,8 @@ class PromptMixin:
         act = str(d.get("act") or "").lower()
 
         def as_list(v):
-            return [str(x) for x in v if str(x).strip()] if isinstance(v, list) else ([str(v)] if v and str(v).strip() else [])
+            xs = [str(x) for x in v] if isinstance(v, list) else ([str(v)] if v else [])
+            return [y for y in (strip_label(x) for x in xs) if y.strip()]      # 38.6 “最短：……”这类写稿标签去掉
         say = as_list(d.get("say"))
         if act not in ("say", "skip", "react"):
             act = "say" if say else "skip"

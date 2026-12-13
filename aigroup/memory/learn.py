@@ -177,7 +177,8 @@ class Learner:
         """计数越过 4/8/25/100 的词：两路推断，判断是不是真黑话。"""
         rows = [r for r in self.db.conn.execute(
             "SELECT * FROM qq_jargon WHERE group_id=? AND status!='no' AND checked_at<100 ORDER BY count DESC",
-            (gid,)).fetchall() if due_checkpoint(r["count"], r["checked_at"])][:limit]
+            (gid,)).fetchall() if due_checkpoint(r["count"], r["checked_at"])
+            and not str((r["src"] if "src" in r.keys() else "") or "").startswith("review")][:limit]      # 38.6 复核定过的不再猜
         if not rows:
             return 0
         terms = [r["term"] for r in rows]
@@ -227,13 +228,20 @@ class Learner:
             "AND (is_jargon IN (1, 2) OR status='ok') ORDER BY count DESC", (gid,)).fetchall()
         low = (text or "").lower()
 
+        def has(term: str) -> bool:
+            # 38.6 纯英文 / 数字的词按整词算：两三个字母的队名、选手名以前会在链接、代码、别的单词里误中（pages 里的 ag）
+            t = term.lower()
+            if t.isascii():
+                return re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", low) is not None
+            return t in low
+
         def by(r):
             try:
                 d = json.loads(r["by_user"] or "{}")
             except (ValueError, TypeError):
                 d = {}
             return d if isinstance(d, dict) else {}
-        return [{"term": r["term"], "meaning": r["meaning"], "by": by(r)} for r in rows if r["term"].lower() in low
+        return [{"term": r["term"], "meaning": r["meaning"], "by": by(r)} for r in rows if has(r["term"])
                 and (r["status"] == "ok" or r["is_jargon"] == 2         # 26.0 查过的网络梗：一个人用也算
                      or (len(json.loads(r["users"] or "[]")) >= MIN_USERS and not self._is_name(r["term"])))][:k]
 

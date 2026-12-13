@@ -107,7 +107,7 @@ class MemeMixin:
         out = {}
         for t in terms:
             r = self.db.conn.execute("SELECT meaning FROM qq_jargon WHERE group_id=? AND term=? AND meaning!='' "
-                                     "AND (src IN ('web', 'web-weekly') OR status='ok')", (gid, t)).fetchone()
+                                     "AND (src IN ('web', 'web-weekly', 'review') OR status='ok')", (gid, t)).fetchone()
             if r:
                 out[t] = str(r["meaning"])
         return out
@@ -171,8 +171,10 @@ class MemeMixin:
         row = self.db.conn.execute("SELECT meaning, src, updated FROM qq_jargon WHERE group_id=? AND term=?",
                                    (gid, term)).fetchone()
         now = time.time()
-        if row and row["src"] in ("web", "web-weekly") and row["meaning"]:
+        if row and row["src"] in ("web", "web-weekly", "review") and row["meaning"]:
             return str(row["meaning"])
+        if row and row["src"] == "review-none":          # 38.6 复核时说过网上查来的意思在这个群里不对：不再查
+            return ""
         if row and row["src"] == "web-none" and now - float(row["updated"] or 0) < 7 * 86400:
             return ""
         key = f"meme_n_{self.brain.now():%Y-%m-%d}"

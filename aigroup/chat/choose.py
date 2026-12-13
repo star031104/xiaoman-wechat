@@ -40,7 +40,7 @@ RULE_PEN = 6.0                   # 发前规则命中一条 = 和不说一样差
 DROP_PEN = 8.0                   # “这句根本不该说”（〔不说〕那几条）
 
 PRINCIPLES = [
-    "接话题本身：接他说的那件事（问一个点、补一个点、吐槽这件事），不评价说话的人（“讲得挺顺”“你今天是主讲”“难得没跑题”）",
+    "接话题本身：接他说的那件事（问一个点、补一个点、吐槽这件事），不评价说话的人（“讲得挺顺”“你今天是主讲”“难得没跑题”“一回来就甩链接”“又发这种我点不开的”）",
     "像群友，不像助手：问意见就直接给一个答案；不主动揽活（“要不要我帮你列 / 整理”）、不交报告（“先纠个前提”、一大段资料）、不说教；得意、嘴硬一句可以，连着来就烦",
     "长短跟群友差不多：群友一条一般 {L} 个字；被认真问到可以长一点，但一条只说一件事",
     "场面读对：谁说的、在问谁、在聊什么、刚发生了什么，都对得上",
@@ -169,7 +169,7 @@ class ChooseMixin:
             return ""
         prompt = wenyan_prompt(self.brain.persona.name, wy, str(self.gk(gid).get("wenyan_style") or ""), target)
         try:
-            out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="gate",
+            out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
                                                              temperature=0.8, max_tokens=80), 6)
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：文言转白话没成：%s", gid, e)
@@ -190,7 +190,7 @@ class ChooseMixin:
         L = self.group_len(gid) if hasattr(self, "group_len") else 10
         prompt = judge_prompt(ctx, texts, brief=brief, read=read, mine=mine, sore=sore, mentioned=mentioned, group_len=L)
         try:
-            out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="gate",
+            out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
                                                              temperature=0.0, max_tokens=120 + 90 * len(texts)), 10)
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：挑选没成（只按规则挑）：%s", gid, e)

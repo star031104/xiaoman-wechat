@@ -1,5 +1,30 @@
 # 更新记录
 
+## 38.6 — 内部格式不再漏进群、“？”不再误当嫌她、有人问大家时额度外接一句、群里的词由复核来定
+
+没有新增规则，都是补已有规则的说明、修漏的地方（见 docs/说话规则.md 第九节）。
+- 漏格式：JSON 被截断时只取 say 自己那个数组里的字符串（plan.lenient_json）；句子开头的写稿标签解析时去掉（plan.strip_label），
+  没去干净的、把打算写成话的算“格式残留”（底线，不能用）。提示词里 alt 的示例不再带冒号说明。
+- 毛病清单补句（序号不变）：第 1、6、9、20、21 条。说法族加“不懂 / 超纲”，和别的族一样一天一次。
+- 被嫌的弱信号（单个问号这类）：只这一轮不接，不进安静期；回复 / @ 别人的、她说完以后别人先说过话的、他自己 30 秒内上一句的后半截，
+  都不算冲她（room._weak_huh_for_her，hush_reply_guard 和 huh_signal 共用）。明说的照旧进安静期。
+- 局面判断多一项 ask_all（有人在问大家、还没人答）。主动额度用完时，有人在问大家 / 接着她的话问她：每个时段额外接 budget_ask_free 句（默认 1，0 = 关）。
+- 微信“不支持展示”的分享当没看见：没人问就不点评，提示词写明别抱怨打不开。
+- 天气提醒只说这一件事；“X 到某地了”里 X 不是他自己的，不记成他在那（net/where.said_where）。
+- 记忆复核：操作单多一项 jargon——群里的人名、队名、缩写、黑话由复核按聊天里看得出来的定意思，定过的白天不再猜、不再上网查，undo 能退回；
+  给她的话打分对轮次时往后多找 25 秒（后面跟了表情包的那轮以前对不上）。
+- 群里的词带给她时，纯英文 / 数字的词按整词算（learn.jargon_in），不会在链接、代码、别的单词里误中。
+- 回归集多三种写法：no_hush（不该进安静期）、hard（底线要硬拦）、llm_only（只有模型认得出，交给 release_gate --llm）；并入 50 条用例，共 153 条。
+- 测试 tests/test_v386.py 12 个。
+
+## 38.5 — 能接 GPT（OpenAI 官方接口），读局面 / 挑句子 / 自检单独一个用途
+
+- llm/client.py 认 OpenAI 官方接口：max_completion_tokens（开推理时至少 1024）、reasoning_effort、不传 temperature；json_mode 和工具调用默认开；默认价格 $0.1 / $2 / $10 每百万 token。
+- 用量统计认 OpenAI 的 prompt_tokens_details.cached_tokens；高峰翻倍只算 DeepSeek。
+- 工具调用走 OpenAI 时去掉消息里的 reasoning_content；思考模式换成 reasoning_effort。
+- 新用途 judge：读局面（room）、挑句子（choose）、统一自检（checks）从 gate 拆出来，可以单独配模型；没配时用 gate 的路线。
+- 配置示例：profile 写 base_url: https://api.openai.com/v1、use_proxy: true，routes 里放在 DeepSeek 前面；没填 Key 会自动跳过。
+
 ## 38.4 — 别跟着自己的腔调学；文言转白话、人设第一人称两个试验（默认关）
 
 - 八股词表补 4 种“江湖腔”整句架子（还是 1 条“八股”规则，每种扣一次）：比较腔（比之前的都稳）、记账腔（这话我记下了）、

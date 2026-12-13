@@ -230,6 +230,23 @@ class RestraintMixin:
                 return f"这 {hrs:g} 小时主动额度用完（{n}/{lim}）"
         return ""
 
+    def ask_free_ok(self, gid: int, now: float | None = None) -> bool:
+        """38.6 主动额度用完时，有人在问大家 / 接着她的话问她：每个时段（unprompted_window_hours）还能额外接 budget_ask_free 句。
+        12-06～12-12 她因为额度没接的“你们觉得带鱼煎还是做汤”“哪个颜色好看”“有啥推荐的吗”都是这种。"""
+        g = self.gk(gid)
+        n = int(g.get("budget_ask_free", 1) or 0)
+        if n <= 0:
+            return False
+        now = now or time.time()
+        hrs = float(g.get("unprompted_window_hours", 4) or 4)
+        st = self._st(gid)
+        used = [x for x in st.__dict__.get("ask_free", []) if now - x < hrs * 3600]
+        st.__dict__["ask_free"] = used
+        if len(used) >= n:
+            return False
+        used.append(now)
+        return True
+
     # ---------------- 发前检查（规则） ----------------
     def _price_src(self, gid: int, text: str, web: str) -> str:
         src = (web or "") + "\n" + " ".join(str(r["content"] or "") for r in self._rows(gid, 30))

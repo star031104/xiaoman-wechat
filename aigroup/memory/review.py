@@ -86,8 +86,12 @@ def her_turns(db, gid: int, rows: list) -> list[dict]:
             continue
         ts = float(r["ts"])
         tr = None
-        for t in db.conn.execute("SELECT trace, sent, quality FROM qq_trace WHERE group_id=? AND ts BETWEEN ? AND ? "
-                                 "AND outcome='say' ORDER BY ts DESC", (gid, ts - 180, ts + 5)).fetchall():
+        # 38.6 这一轮的记录是整轮发完才写的：后面还跟着一张表情包时，它比文字那条晚 6 秒多，以前只往后找 5 秒，
+        # 文字那条就对不上轮次（分数记成 msg:编号，小屋“打分”待办里一直剩着）。表情包那条不占轮次。
+        sticker = str(r["content"] or "").startswith("[表情包")
+        for t in [] if sticker else db.conn.execute(
+                "SELECT trace, sent, quality FROM qq_trace WHERE group_id=? AND ts BETWEEN ? AND ? "
+                "AND outcome='say' ORDER BY ts DESC", (gid, ts - 180, ts + 30)).fetchall():
             try:
                 sent = json.loads(t["sent"] or "[]")
             except ValueError:
@@ -235,6 +239,15 @@ def export(db, gid: int, tz, *, from_id: int | None = None, to_id: int | None = 
                            "ocr": str(r["ocr"] or "")[:120]})
     except Exception:  # noqa: BLE001
         images = []
+    jargon = []
+    try:                                                    # 38.6 这批聊天里出现过、已经记了意思的词：看一眼意思对不对
+        blob = " ".join(str(r["content"] or "") for r in rows if r["role"] == "user")
+        for r in db.conn.execute("SELECT term, meaning, src, count FROM qq_jargon WHERE group_id=? AND meaning!='' "
+                                 "AND status!='no' ORDER BY count DESC", (gid,)).fetchall():
+            if r["term"] and r["term"] in blob:
+                jargon.append({"term": r["term"], "meaning": r["meaning"], "src": r["src"] or "", "count": r["count"]})
+    except Exception:  # noqa: BLE001
+        jargon = []
     last = int(rows[-1]["id"]) if rows else mark
     more = bool(rows) and db.conn.execute("SELECT COUNT(*) FROM qq_group_messages WHERE group_id=? AND id>? AND id<=?",
                                           (gid, last, hi)).fetchone()[0] > 0
@@ -243,7 +256,7 @@ def export(db, gid: int, tz, *, from_id: int | None = None, to_id: int | None = 
             "members": {str(k): v for k, v in members(db, gid, self_id).items()},
             "context": [m(r, True) for r in before], "messages": [m(r) for r in rows],
             "facts": facts, "profiles": {str(k): v for k, v in profs.items()}, "notes": notes, "plans": plans,
-            "images": images, "her_turns": her_turns(db, gid, rows)}
+            "images": images, "her_turns": her_turns(db, gid, rows), "jargon": jargon[:80]}
 
 
 # ======================= 写入 =======================
@@ -608,6 +621,36 @@ class Applier:
              str(op.get("better") or "")[:120], pick, mid))
         self._log(op, True, f"{sc} 分", f"score:{trace}", dict(old) if old else None, {"score": sc})
 
+    # ---------- 38.6 群里的词：{"term", "meaning"} 记下 / 改意思；{"term", "drop": true} 现在记的意思不对，清掉 ----------
+    def jargon(self, op: dict):
+        term = str(op.get("term") or "").strip()
+        meaning = str(op.get("meaning") or "").strip()
+        drop = bool(op.get("drop"))
+        if not 1 <= len(term) <= 16:
+            return self._log(op, False, "term 要 1~16 个字")
+        if not drop and not 2 <= len(meaning) <= 60:
+            return self._log(op, False, "meaning 要 2~60 个字（drop 的不用写）")
+        if not self.db.conn.execute("SELECT 1 FROM qq_group_messages WHERE group_id=? AND role='user' AND content LIKE ? LIMIT 1",
+                                    (self.gid, f"%{term}%")).fetchone():
+            return self._log(op, False, "群友没说过这个词")
+        ensure_columns(self.db.conn, "qq_jargon", {"src": "TEXT NOT NULL DEFAULT ''"})
+        old = self.db.conn.execute("SELECT id, meaning, src, is_jargon, status FROM qq_jargon WHERE group_id=? AND term=?",
+                                   (self.gid, term)).fetchone()
+        if drop and not old:
+            return self._log(op, False, "没记过这个词")
+        if self.dry:
+            return self._log(op, True, "（试跑）")
+        now = time.time()
+        if drop:
+            self.db.conn.execute("UPDATE qq_jargon SET meaning='', src='review-none', updated=? WHERE id=?", (now, old["id"]))
+        elif old:
+            self.db.conn.execute("UPDATE qq_jargon SET meaning=?, src='review', is_jargon=1, status='ok', updated=? WHERE id=?",
+                                 (meaning, now, old["id"]))
+        else:
+            self.db.conn.execute("INSERT INTO qq_jargon(group_id, term, count, meaning, examples, is_jargon, status, src, created, "
+                                 "updated) VALUES (?,?,?,?,?,?,?,?,?,?)", (self.gid, term, 1, meaning, "[]", 1, "ok", "review", now, now))
+        self._log(op, True, "清掉" if drop else f"→ {meaning}", f"jargon:{term}", dict(old) if old else None, {"meaning": meaning})
+
     # ---------- 一张操作单 ----------
     def run(self, sheet: dict) -> dict:
         if int(sheet.get("gid") or self.gid) != self.gid:
@@ -628,6 +671,11 @@ class Applier:
                 self._log(op, False, f"出错：{e}")
         for uid, fields in (sheet.get("profiles") or {}).items():
             self.profile(uid, fields, replace=bool(sheet.get("profiles_replace")))
+        for op in sheet.get("jargon") or []:
+            try:
+                self.jargon(op)
+            except Exception as e:  # noqa: BLE001
+                self._log(op, False, f"出错：{e}")
         for op in sheet.get("scores") or []:
             try:
                 self.score(op)
@@ -714,6 +762,14 @@ def undo(db, run_id: int) -> int:
                             (js, note, note, uid, gid))
             db.conn.execute("UPDATE qq_people SET profile=? WHERE user_id=?", (js, uid))
             n += 1
+        elif target.startswith("jargon:"):
+            if before:
+                db.conn.execute("UPDATE qq_jargon SET meaning=?, src=?, is_jargon=?, status=? WHERE id=?",
+                                (before.get("meaning") or "", before.get("src") or "", before.get("is_jargon"),
+                                 before.get("status") or "new", int(before["id"])))
+            else:
+                db.conn.execute("DELETE FROM qq_jargon WHERE group_id=? AND term=?", (gid, target[7:]))
+            n += 1
     db.conn.execute("UPDATE qq_mem_runs SET undone=1 WHERE id=?", (int(run_id),))
     if run["from_id"]:
         cur = int(db.get(MARK.format(gid)) or 0)
@@ -782,6 +838,9 @@ def render_text(data: dict) -> str:
             for c in pk.get("cands") or []:
                 mark = "→" if c.get("k") == pk.get("chosen") else "  "
                 out.append(f"    {mark} {c.get('text')}（{'底线' if c.get('hard') else c.get('total')}）")
+    if data.get("jargon"):
+        out.append("## 群里的词（这批聊天里出现过、已经记了意思的；来源 review = 复核定的，web = 网上查的，空 = 白天猜的）")
+        out += [f"- {j['term']}（{j['src'] or '猜的'}，出现 {j['count']} 次）：{j['meaning']}" for j in data["jargon"]]
     if data.get("images"):
         out.append("## 看图（这批消息里的图：描述对不对、有没有编字 / 认错人 / 该算敏感没算）")
         for im in data["images"]:

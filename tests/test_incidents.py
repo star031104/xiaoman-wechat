@@ -6,7 +6,12 @@
   gate_silent   看不清的图 / 没问她：不点评
   about_her_X / mood_X   局面判断（规则兜底那层，模型返回空也要判对）
   own_mentions  问她推荐 / 看法：把他自己提过的事列给她
-  pass          发前规则不拦，自检只看得到这句话牵涉的人的痛点账（不拿别人的旧事当理由）"""
+  hard          发前检查的底线硬拦（quality.check ≥ HARD，38.6）
+  pass          发前规则不拦，自检只看得到这句话牵涉的人的痛点账（不拿别人的旧事当理由）
+38.6：
+  no_hush       群友互相说的“？”“何意味”“还是啥”不是嫌她：不进安静期（最多这一轮不接）
+  llm_only: true 的用例规则认不出、要靠局面判断的模型（“别这么说”算嫌她、“你们觉得……”算在问大家）：这里跳过，
+                交给 scripts/release_gate.py --llm；ask_all 也是"""
 import asyncio
 import time
 from pathlib import Path
@@ -93,6 +98,13 @@ def other_kind(gc, case) -> None:
         else:
             want = {"amused": "笑", "sad": "难过", "annoyed": "烦"}.get(exp[len("mood_"):], exp[len("mood_"):])
             assert want in str(d.get("mood")), f"{case['id']} 情绪判成 {d}"
+    elif exp == "no_hush":
+        gc._st(GROUP).last_reply_ts = her_ts
+        hr = gc.hush_reply_guard(GROUP, texts, now)
+        assert not hr.startswith("在嫌你"), f"{case['id']}（{case.get('what')}）被当成嫌她：{hr}"
+        d = gc.room_rules(GROUP, {}, now)
+        about = str(d.get("about_her") or "none")
+        assert about == "none" or (about == "annoyed" and d.get("src") == "rule"), f"{case['id']} 局面判成 {d}"
     elif exp == "own_mentions":
         note = gc.own_mentions_note(GROUP, texts, now)
         assert note, f"{case['id']}（{case.get('what')}）没把他自己提过的事列出来"
@@ -109,7 +121,7 @@ def other_kind(gc, case) -> None:
         raise AssertionError(f"不认识的 expect：{exp}")
 
 
-OTHER = ("gate", "speak", "gate_silent", "own_mentions", "pass")
+OTHER = ("gate", "speak", "gate_silent", "own_mentions", "pass", "no_hush")
 
 
 def is_other(c) -> bool:
@@ -117,8 +129,15 @@ def is_other(c) -> bool:
     return e in OTHER or e.startswith("about_her_") or e.startswith("mood_")
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c.get("expect") not in ("critic",)], ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", [c for c in CASES if c.get("expect") not in ("critic", "ask_all") and not c.get("llm_only")],
+                         ids=lambda c: c["id"])
 def test_incident(cfg, brain, case):
+    if case.get("expect") == "hard":           # 38.6 发前检查里的底线（quality.check 硬拦）：写稿标签、内部格式这类一个字都不能进群
+        from aigroup.chat.quality import HARD, check
+        d = case["draft"]
+        got = [check(x) for x in (d if isinstance(d, list) else [d])]
+        assert any(sc >= HARD for sc, _ in got), f"{case['id']}（{case.get('what')}）底线没拦住：{got}"
+        return
     if is_other(case):
         gc, _ = _gc(cfg, brain, check_critic="off", media_first_comment=True, room_rules=True)   # conftest 默认关了看图门槛
         other_kind(gc, case)

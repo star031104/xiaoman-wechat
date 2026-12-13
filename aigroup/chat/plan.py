@@ -238,13 +238,27 @@ def lenient_json(text: str):
                 return d
         except ValueError:
             continue
-    # 被截断了：至少把 act 和 say 里完整的字符串救回来
+    # 被截断了：至少把 act 和 say 里完整的字符串救回来。
+    # 38.6 只取 say 那个数组自己的字符串（到它的 ] 为止）：以前连后面 alt、sticker、move、看图说明里的字符串也当成要发的话，
+    # 12-11 把“……大笑 接梗 一张讲南北人快乐差异的段子截图……”整串发进了群
     act = re.search(r'"act(?:ion)?"\s*:\s*"(\w+)"', body)
-    say = re.search(r'"say"\s*:\s*\[(.*)', body, flags=re.S)
+    say = re.search(r'"say"\s*:\s*\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)*)', body)
     if act:
-        items = re.findall(r'"((?:[^"\\]|\\.)*)"\s*[,\]]', say.group(1)) if say else []
+        items = re.findall(r'"((?:[^"\\]|\\.)*)"', say.group(1)) if say else []
         return {"act": act.group(1), "say": [json.loads(f'"{x}"') for x in items], "_partial": True}
     return None
+
+
+# 38.6 写稿时的标签不能带出去：提示词里举过“另一种接法：……”“最短的那种”，模型有时把标签原样写进句子
+# （12-10 发出“最短：你人别看了”；候选里还有“换个说法：……”“凑热闹：……”“挑一个菜问：……”）
+DRAFT_LABEL = re.compile(r"^\s*[\[（(【]?\s*(?:最短(?:的(?:那种)?)?|再一种|另一种(?:接法|说法)?|换个说法|换种说法|"
+                         r"第[一二三]种(?:接法|说法)?|接内容|接梗|接情绪|接住|凑热闹|捧场|短的|长一点的|挑一个.{0,6}?问)"
+                         r"\s*[\]）)】]?\s*[：:]\s*")
+
+
+def strip_label(s: str) -> str:
+    """去掉句子开头的写稿标签（“最短：你人别看了” → “你人别看了”）；别的不动。"""
+    return DRAFT_LABEL.sub("", str(s or ""), count=1)
 
 
 KINDS = ("I1", "I2", "S1", "S2")

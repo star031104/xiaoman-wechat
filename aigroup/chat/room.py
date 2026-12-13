@@ -26,7 +26,7 @@ from collections import Counter
 log = logging.getLogger("aigroup.room")
 
 MEDIA_ONLY = re.compile(r"^\s*(\[(图片|位置|视频|链接|分享|文件|小程序|卡片|聊天记录)[^\]]*\]\s*)+$")
-MEDIA_UNCLEAR = re.compile(r"看不清|缩略图|模糊|没下完|没加载出来|只看了封面")
+MEDIA_UNCLEAR = re.compile(r"看不清|缩略图|模糊|没下完|没加载出来|只看了封面|不支持展示")     # 38.6 微信显示不了的分享也是没看见
 OPT_OUT = re.compile(r"(小满|你)\s*(别|不要|少)\s*(理|@|艾特|搭理|回)我|别\s*@\s*我了?")
 OPT_IN = re.compile(r"(小满|你)\s*(可以|能)?\s*(理|@|搭理)我了?$|小满理我")
 # 冲着她、不看她刚说没说都算嫌她的（“催命鬼又来了”离她上一句 23 分钟）
@@ -46,15 +46,19 @@ ROOM_PROMPT = """你在旁边看一个微信朋友群（熟人小群）。群里
 3. venting：有没有人在吐槽、抱怨、发牢骚（作业、通勤、室友、打呼噜……）？有写那个人，没有写 ""
 4. about_her：有没有人在说{name}本人？hush（叫她闭嘴 / 别说了 / 嫌她话多、嫌她吵、说她“太皮”“催命鬼”，哪怕拆成几条短消息发）/
    annoyed（嫌她答非所问、看不懂她在说啥、她刚说完就只回一个“？”、“这 ai 学了些啥”）/
-   correct（指出她说错了，包括说她提的是“很久以前的事”、在翻旧账）/ praise（夸她）/ none
+   correct（指出她说错了，包括说她提的是“很久以前的事”、在翻旧账；或者对她刚说的话反问、质疑，比如“绝对值压吗”“你确定？”）/ praise（夸她）/ none
+   群友用“回复你的”对她说“别这么说”“我要告老师了”，哪怕带着玩笑，也是让她别往下说了 → annoyed。
+   “？”“何意味”“啥意思”接在别人发的链接、图、别人的话后面，问的是那个东西、那个人，不是嫌她 → none。
 5. open_ask：有没有群友接着{name}的话问了她问题、她还没答？有写那句原话，没有写 ""
-注意：群友之间互损、开玩笑不算嫌她；只有冲着{name}的才算。about_her、open_ask、venting 只看最近 3 分钟里的消息（更早的已经过去了）。
+6. ask_all：最近 3 分钟有没有群友在问大家、还没人答（“你们觉得哪个好看”“有啥推荐的吗”“有人懂吗”“家人们有兴趣吗”）？有写那句原话；
+   问的是某一个人、已经有人答了、只是感叹（“这谁顶得住”），都写 ""
+注意：群友之间互损、开玩笑不算嫌她；只有冲着{name}的才算。about_her、open_ask、ask_all、venting 只看最近 3 分钟里的消息（更早的已经过去了）。
 
 # 聊天记录（现在 {now}）
 {ctx}
 
-6. mood：最后说话的那个群友此刻什么情绪：笑（在乐、在自嘲、说“哈哈”）/ 得意 / 烦 / 难过 / 平常；mood_who 写他的称呼
-只输出 JSON：{{"to_whom": "", "pair": "", "venting": "", "about_her": "none", "open_ask": "", "mood": "平常", "mood_who": "", "why": "一句话"}}"""
+7. mood：最后说话的那个群友此刻什么情绪：笑（在乐、在自嘲、说“哈哈”）/ 得意 / 烦 / 难过 / 平常；mood_who 写他的称呼
+只输出 JSON：{{"to_whom": "", "pair": "", "venting": "", "about_her": "none", "open_ask": "", "ask_all": "", "mood": "平常", "mood_who": "", "why": "一句话"}}"""
 
 
 def is_media_only(text: str) -> bool:
@@ -128,7 +132,7 @@ class RoomMixin:
         try:
             out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": ROOM_PROMPT.format(ctx=self._room_ctx(gid), now=time.strftime("%H:%M:%S", time.localtime(now)),
                                                 name=self._my_name())}],
-                                                             role="gate", temperature=0.0, max_tokens=220), 8)
+                                                             role="judge", temperature=0.0, max_tokens=220), 8)
             d = json.loads(re.search(r"\{.*\}", out or "", re.S).group(0))
         except asyncio.CancelledError:
             raise
@@ -136,7 +140,7 @@ class RoomMixin:
             return {}
         if not isinstance(d, dict):
             return {}
-        d = {k: str(d.get(k) or "").strip()[:60] for k in ("to_whom", "pair", "venting", "about_her", "open_ask", "mood", "mood_who", "why")}
+        d = {k: str(d.get(k) or "").strip()[:60] for k in ("to_whom", "pair", "venting", "about_her", "open_ask", "ask_all", "mood", "mood_who", "why")}
         d = self.room_rules(gid, d, now)
         st.__dict__["room"] = {"last": last, "d": d, "ts": now}
         self.check_log(gid, "social_read", str(g.get("social_read", "on")), "", json.dumps(d, ensure_ascii=False))
@@ -217,6 +221,8 @@ class RoomMixin:
             note += self.mood_note(d)                     # 36.3 先读情绪（“哈哈被迫下班了”→ 别说“最气人”）
         if d.get("open_ask") and on:
             note += f"（36.0）群友接着你的话问过你「{d['open_ask'][:40]}」，你还没答：先答这一句，别回嘴、别翻旧账"
+        elif d.get("ask_all") and on and not skip:
+            note += f"（38.6）有人在问大家「{d['ask_all'][:40]}」：你也是群里的一员，直接给你的答案，一句就够，别反问、别替别人答"
         if about == "correct" and on:
             note += "（36.0）有人在指出你说错了：第一句先认（错了就说错了），别反问、别挑他字眼"
         return skip, note
@@ -232,19 +238,61 @@ class RoomMixin:
 
     # ================= 被嫌的那句本身叫了她 =================
     def hush_reply_guard(self, gid: int, texts: list, now: float | None = None) -> str:
-        """这一批里冲她来的是“闭嘴 / 嫌她”（拆开发也算）：返回原因 → 不回嘴。正经问了问题（带问号、不是嫌她）照答。"""
+        """这一批里冲她来的是“闭嘴 / 嫌她”（拆开发也算）：返回原因 → 不回嘴。正经问了问题（带问号、不是嫌她）照答。
+        38.6 分强弱：明说的（闭嘴、话多、催命鬼）原因以“在嫌你”开头，调用的地方会进安静期；
+        只是“？”“何意味”“X 啥”这类弱信号，原因以“可能在嫌你”开头——这一轮不接，但不进安静期，
+        而且要真是冲她的才算（_weak_huh_for_her）。11-22 群友一句“还是啥”让她安静了 12 分钟，其实那是他自己上一句“团建吗”的后半截。"""
         if not self.gk(gid).get("hush_no_retort", True) or not texts:
             return ""
         now = now or time.time()
         rows = self._rows(gid, 12)
         fresh = now - float(self._st(gid).last_reply_ts or 0) <= 90          # 她刚说完：“？”“你在说啥”才算嫌她
+        weak = ""
         for t in texts[-4:]:
-            uid, body = int(t[1] or 0), re.sub(r"\[[^\]]*\]", "", str(t[2] or "")).strip()
+            uid, raw = int(t[1] or 0), str(t[2] or "")
+            body = re.sub(r"\[[^\]]*\]", "", raw).strip()
             joined = joined_short(rows, uid, now) or body
             for s in (body, joined):
-                if s and (self.QUIET.search(s) or HUH_STRONG.search(s) or (fresh and len(s) <= 12 and self.HUH.search(s))):
+                if s and (self.QUIET.search(s) or HUH_STRONG.search(s)):
                     return f"在嫌你 / 叫你闭嘴（「{s[:12]}」），不回嘴"
-        return ""
+            if weak or not fresh:
+                continue
+            s = next((x for x in (body, joined) if x and len(x) <= 12 and self.HUH.search(x)), "")
+            if s and self._weak_huh_for_her(rows, uid, raw, body, now):
+                weak = f"可能在嫌你（「{s[:12]}」），这一轮先不接"
+        return weak
+
+    def _weak_huh_for_her(self, rows: list, uid: int, raw: str, body: str, now: float, recorded: bool = True) -> bool:
+        """38.6 弱信号（“？”“何意味”“X 啥”）是不是冲她：回复 / @ 别人的不算；她说完以后别人先插过话的不算（多半是回那个人）；
+        是他自己 30 秒内上一句的后半截（“团建吗”“还是啥”）也不算。rows 是最近的聊天（旧 → 新）；
+        recorded=False 表示这条还没记进库（ingest 里先判再记）。分不清的照旧算冲她。"""
+        def to_other(x: str) -> bool:
+            return (x.startswith("[回复") and not x.startswith("[回复你")) or bool(re.search(r"@(?!你)\S|\[@", x))
+
+        def plain(x) -> str:
+            return re.sub(r"\[[^\]]*\]", "", str(x or "")).strip()
+        if to_other(raw or ""):
+            return False
+        me_i, me_ts = len(rows), now
+        if recorded:
+            found = [i for i, r in enumerate(rows) if r["role"] == "user" and int(r["user_id"] or 0) == uid
+                     and plain(r["content"]) == body]
+            if not found:
+                return True
+            me_i, me_ts = found[-1], float(rows[found[-1]]["ts"])
+            if to_other(str(rows[me_i]["content"] or "")):
+                return False
+        her = [i for i, r in enumerate(rows[:me_i]) if r["role"] == "assistant"]
+        if not her:
+            return True
+        if any(r["role"] == "user" and int(r["user_id"] or 0) != uid for r in rows[her[-1] + 1:me_i]):
+            return False
+        prev = next((r for r in reversed(rows[:me_i]) if r["role"] == "user" and int(r["user_id"] or 0) == uid), None)
+        if prev is not None and me_ts - float(prev["ts"]) <= 30:
+            pt = plain(prev["content"])
+            if pt and not self.HUH.search(pt) and not self.HUH.search(pt + body):
+                return False
+        return True
 
     # ================= A4 冷场 =================
     def cold_streak(self, gid: int, now: float | None = None, hours: float = 6) -> int:

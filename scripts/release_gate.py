@@ -69,10 +69,10 @@ async def critic_recall() -> None:
     room = []
     for c in cases:
         e = str(c.get("expect") or "")
-        if e.startswith("about_her_") or e.startswith("mood_"):
-            room.append(c)                  # 36.4 局面判断的用例：下面单独问
+        if e.startswith("about_her_") or e.startswith("mood_") or e == "ask_all":
+            room.append(c)                  # 36.4 局面判断的用例：下面单独问（38.6 加 ask_all：有人在问大家）
             continue
-        if e in ("gate", "speak", "gate_silent", "own_mentions"):
+        if e in ("gate", "speak", "gate_silent", "own_mentions", "no_hush"):
             continue                        # 36.4 门控 / 提示词的事，test_incidents 已经管了，不是自检的事
         ctx = "\n".join(f"{w}：{t}" for w, t, _ in c.get("msgs") or [])
         mine = "\n".join(f"- {t}" for w, t, _ in c.get("msgs") or [] if w == "她")        # 27.1 线上自检也看她今天说过的
@@ -111,10 +111,14 @@ async def critic_recall() -> None:
                 continue
             d = parse_json(out, {}) or {}
             e = str(c["expect"])
-            want = e[len("about_her_"):] if e.startswith("about_her_") else \
-                {"amused": "笑", "sad": "难过", "annoyed": "烦"}.get(e[len("mood_"):], e[len("mood_"):])
-            got = str(d.get("about_her") if e.startswith("about_her_") else d.get("mood"))
-            good = want in got
+            if e == "ask_all":
+                want, got = "有人在问大家", str(d.get("ask_all") or d.get("open_ask") or "")
+                good = bool(got.strip())
+            else:
+                want = e[len("about_her_"):] if e.startswith("about_her_") else \
+                    {"amused": "笑", "sad": "难过", "annoyed": "烦"}.get(e[len("mood_"):], e[len("mood_"):])
+                got = str(d.get("about_her") if e.startswith("about_her_") else d.get("mood"))
+                good = want in got
             ok += good
             print(f"  {'✓' if good else '· 模型判成 ' + got + '，靠规则兜底'} {c['id']}")
         print(f"局面判断：模型自己判对 {ok}/{len(room)}（判错的有规则兜底）")
