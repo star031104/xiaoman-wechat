@@ -70,9 +70,19 @@ def test_overlay_text_needs_font(monkeypatch):
     monkeypatch.setattr(overlay, "find_font", lambda prefer="": None)
     assert overlay.overlay_text(_png(), "生日快乐") is None          # 没字体：调用方发原图
     import glob
-    fonts = glob.glob("/usr/share/fonts/**/*.tt[fc]", recursive=True)
+
+    from PIL import ImageFont
+
+    def opens(f):
+        try:
+            ImageFont.truetype(f, 20)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+    # 39.0 挑一个 Pillow 打得开的（GitHub 的机器上第一个找到的字体打不开，这个测试在 CI 上挂过）
+    fonts = [f for f in sorted(glob.glob("/usr/share/fonts/**/*.tt[fc]", recursive=True))[:40] if opens(f)]
     if not fonts:
-        pytest.skip("这台机器没有字体")
+        pytest.skip("这台机器没有能用的字体")
     monkeypatch.setattr(overlay, "find_font", lambda prefer="": fonts[0])
     out = overlay.overlay_text(_png(400, 300), "生日快乐呀")
     from PIL import Image
