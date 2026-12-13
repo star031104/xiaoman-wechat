@@ -81,6 +81,7 @@ DEFAULTS = {
     "agent_deep_thinking": True,   # 深查打开思考模式（更准、慢一倍）
     "agent_filler": True,          # 被叫到、要查一会儿时先说一句（8 秒还没查完才说；每个群 10 分钟最多一次；3 分钟里已说 2 条就不说）。38.3 重新打开（36.0 关的）
     "sports_data": True,
+    "sticker_text_max": 8,         # 38.7 文字后面再跟表情包：只在这句是短反应时（不超过这么多字、不是问句、只有一条）；0 = 不限
     "sticker_auto_prob": 0.2,      # 34.0 没写表情包时，短的、不是问句的话按意思配一张的概率
     "sticker_describe_n": 8,       # 34.0 每次整理时给几张表情包看图补“意思”
     "ocr": True,                   # 34.0 截图先过 OCR，引用图上的字只认 OCR           # 34.1 查资料时先拿赛事数据接口的赛程比分（aigroup/net/sports.py）
@@ -101,6 +102,7 @@ DEFAULTS = {
     "tier_close_calls": 20,        # 30 天里叫她 / 回她多少次算熟人
     "longing": True,               # 想念值：他冒头先阴阳一句；一整天不见白天 @ 他一次
     "longing_hours": 6,            # 醒着的几个小时不见算想念满
+    "longing_every_days": 7,       # 38.7 一整天不见时主动找他：隔这么多天才再找一次（0 = 每天都可以）
     "buttons": True,               # 按钮梗：人机 → 炸毛、话痨 → 委屈、记小本本 → 真记
     "v33_emotions": True,          # 情绪写成动作
     # ---- 35.0（见 aigroup/chat/v35.py、aigroup/memory/episodes.py）----
@@ -267,6 +269,7 @@ DEFAULTS = {
     "check_self_echo": "on",         # 31.2 同一个答案 2 分钟内又说一遍（没被叫到直接不说）
     "check_old_backlog": "on",       # 31.2 掉线回来后回的是半小时以前的旧话（夸、起哄）：只看不回
     "self_echo_seconds": 120,        # 31.2 “刚说过”的窗口
+    "self_echo_minutes": 10,         # 38.7 这么多分钟内，一半的词相同也算说过了（同一个意思隔几分钟再说一遍）
     "quoted_challenge": True,        # 31.2 引着她原话质疑（“[回复你的「…」] ？”）也算纠正，不管隔了多久
     "hush_echo": True,               # 31.2 群友 1 分钟内原样复读她的话：当嫌她，先安静会儿
     "research_said_today": True,     # 31.2 查资料时把她今天说过的相关判断 / 比分给研究员对着看
@@ -337,6 +340,10 @@ DEFAULTS = {
     "chat_fail_reply": True,         # P6 所有聊天接口都失败、被叫到的：回一句短的，别像没听见
     "unprompted_window_hours": 4,    # P8 主动开口额度按时段摊：这么多小时里最多用掉一天额度的 unprompted_window_share
     "unprompted_window_share": 0.34,
+    "good_examples": 0,              # 38.7 例子库（试验，默认关）：复核标了“好”的她的话里，和眼下同一种局面的那几次放进提示词；给几条
+                                     # 12-13 配对回放 20 个时刻：不给的赢 4、给 2 条的赢 2、平 14，没看出好处；标“好”的才 18 句，攒多了再比
+    "cooldown_to_her": True,         # 38.7 她刚答完、对方紧接着冲她说：冷却中也接一句（一轮一次）
+    "admit_one_bubble": True,        # 38.7 被纠正认一句就一句，不再跟第二个气泡
     "budget_ask_free": 1,            # 38.6 主动额度用完时，有人在问大家 / 问她：每个时段还能额外接这么多句；0 = 不接
     # ---- 36.0 11-04～11-08 日报 + 复盘（局面判断 / 先站队 / 冷场 / 合规） ----
     "social_read": "on",             # A1 每批先用便宜模型看局面：嫌她 → 安静；两人一问一答没提她 → 不插；吐槽 / 追问 → 提示做法（off 关）
@@ -399,7 +406,7 @@ KNOBS = {
     "persona_version": ("人设版本", "str", None, None, None, "v2 = 33.0 新人设（只拦底线、偏心老大、按钮梗）；v1 = 旧人设，点一下就能切回去"),
     "fav_name": ("她叫你什么", "str", None, None, None, "偏心对象（把她拉进群的人）在她嘴里的叫法"),
     "chat_temperature": ("说话的随机度", "float", 0.5, 1.5, 0.05, "v2 主回复的温度；高一点更活，太高会乱说"),
-    "longing": ("想念老大", "bool", None, None, None, "他隔很久冒头她先阴阳一句；一整天不见白天 @ 他一次（连续 3 次没理就歇 7 天）"),
+    "longing": ("想念老大", "bool", None, None, None, "他隔很久冒头她先阴阳一句；一整天不见会 @ 他一次、带一件具体的事，一周最多一次（连续 3 次没理就歇 7 天）"),
     "buttons": ("按钮梗", "bool", None, None, None, "被叫人机炸毛、被嫌话痨委屈、“记小本本”真记"),
     "sleep_hours": ("睡觉时段", "str", None, None, None, "这段时间被叫只回半句梦话；老大叫她能醒半小时；留空 = 不睡"),
     "merge_adaptive": ("攒一批再回", "bool", None, None, None, "被叫到等 1 秒、平时 2 秒、群里热闹等 5 秒再一起看，一批最多 8 秒；关掉 = 固定等 2 秒"),
@@ -556,6 +563,11 @@ KNOBS = {
     "waited_once": ("接话一轮只免一次冷却", "bool", None, None, None, "对方接着说话时她可以马上接一句，再来就照常等冷却（36.2）"),
     "room_rules": ("局面判断规则兜底", "bool", None, None, None, "她刚说完就被回“？”算嫌她、说“很久以前的事”算纠正、带“哈哈”算在笑（36.4）"),
     "venting_one_reply": ("有人吐槽只接一句", "bool", None, None, None, "没人叫她时 3 分钟里只接一句，先听他说（36.2）"),
+    "good_examples": ("例子库给几条", "int", 0, 5, 1, "复核标了“好”的她的话里，和眼下同一种局面（在问她 / 发了图 / 在吐槽 / 闲聊）的那几次放进提示词（只看接法，不照搬）；0 = 不给"),
+    "sticker_text_max": ("文字后面跟表情包：这句最多几个字", "int", 0, 40, 1, "只有短反应（“离谱”“笑死”）后面才跟一张；正经话后面不跟。0 = 不限"),
+    "longing_every_days": ("想念最多几天找他一次", "int", 0, 30, 1, "0 = 每天都可以"),
+    "self_echo_minutes": ("同一个意思多久内不再说", "int", 0, 60, 1, "2 分钟内照旧；到这么多分钟内，一半的词相同也算说过了"),
+    "cooldown_to_her": ("刚答完对方又冲她说时不等冷却", "bool", None, None, None, "一轮只一次，只回一句"),
     "budget_ask_free": ("额度用完时有人问大家还接几句", "int", 0, 5, 1, "“你们觉得……”“有啥推荐的吗”这种；每个时段额外接这么多句，0 = 不接（38.6）"),
     "proactive_wait_reply": ("先回完再说别的", "bool", None, None, None, "有人刚问她还没回：提醒、天气、刷到的先不说（36.2）"),
     "feed_need_talk": ("只分享群里聊过的项目", "bool", None, None, None, "刷到的新闻，群里最近两周没人提过这个项目就不分享（36.2）"),

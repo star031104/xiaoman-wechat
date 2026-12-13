@@ -282,5 +282,5 @@ class Stickers:
         if not m:
             return ""
         return ("# 你存的表情包（想发就在 JSON 里写 \"sticker\": 情绪，或者一句想表达的意思，会按意思挑一张；一次最多一张，"
-                "跟在文字后面。只想接一下、捧个场、缓和气氛、收尾时，只发一张也行）\n"
+                "话已经说清楚了就别再跟一张。这一下本来就是个反应（笑、无语、捧场、收尾）才写，多数时候只发表情、不带字）\n"
                 + "、".join(f"{r['emotion']}（{r.get('meaning') or r['usage'] or r['descr']}）" for r in m))

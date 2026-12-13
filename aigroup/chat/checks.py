@@ -117,6 +117,25 @@ def content_terms(text: str, extra_stop: set | None = None) -> set[str]:
     return out
 
 
+def common_segments(text: str, common: set[str]) -> tuple[int, int]:
+    """common（两个字的词）在 text 里连成几段、最长一段几个字：“子孙”“诗经”是两段；“一片”“片红”是一段 3 个字。英文词一个算一段。"""
+    segs, longest = 0, 0
+    for run in CJK.findall(TAG.sub("", text or "")):
+        i = 0
+        while i < len(run) - 1:
+            if run[i:i + 2] not in common:
+                i += 1
+                continue
+            j = i
+            while j < len(run) - 1 and run[j:j + 2] in common:
+                j += 1
+            segs += 1
+            longest = max(longest, j - i + 1)
+            i = j
+    low = TAG.sub("", text or "").lower()
+    return segs + sum(1 for w in common if w.isascii() and w in low), longest
+
+
 def self_claims(text: str) -> list[str]:
     """她这句里说自己经历 / 生活的小句。"""
     out = []
@@ -757,11 +776,29 @@ class ChecksMixin:
                 n = sum(1 for x in lines if rx.search(x))
                 if n >= (3 if fam.startswith("记仇") and hasattr(self, "v2") and self.v2(gid) else 1):   # 33.0 小本本是按钮梗
                     return f"「{fam}」这一类说法你今天已经用过 {n} 次了（换个词也算同一个梗）：别再用，说正事或者不说"
+        # 38.7 人设里列的口头禅是她自己的（不算学群友）：一天每句最多一次；别人刚说完她紧跟着说同一句算学舌
+        tl = t.lower()
+        last3 = " ".join(str(r["content"] or "") for r in [x for x in self._rows(gid, 6) if x["role"] == "user"][-3:]).lower()
+        for cp in self._persona_catchphrases():
+            if cp.lower() not in tl:
+                continue
+            n = sum(1 for x in lines if cp.lower() in str(x).lower())
+            if n >= 1:
+                return f"口头禅「{cp}」你今天已经说过 {n} 次了：一天一次就够，换个说法，或者不说"
+            if cp.lower() in last3:
+                return f"「{cp}」别人刚说过，你紧跟着再说一遍像学舌：换个说法"
         for g in sorted(mine):
             n = sum(1 for x in lines if g in x)
             if n >= 2 and g not in users:
                 return f"「{g}」你今天已经说了 {n} 次了，再说就成口头禅了：换个说法，或者不说"
         return ""
+
+    def _persona_catchphrases(self) -> list[str]:
+        for p in (self.v2_persona() if hasattr(self, "v2_persona") else None, self.brain.persona):
+            cps = [str(c).strip() for c in (getattr(p, "catchphrases", None) or []) if len(str(c).strip()) >= 2]
+            if cps:
+                return cps[:8]
+        return []
 
     def _seen_missing(self, gid: int, text: str, now: float) -> str:
         """30.2 群友刚说“原文在这 / 看这个”，可她这边没收到东西，她却说“我看了”（10-27 23:17“原文我看了”）。"""
@@ -940,14 +977,40 @@ class ChecksMixin:
         if not win:
             return ""
         terms = content_terms(text) - self._name_terms(gid)
-        if len(terms) < 3:
+        # 38.7 “同一个意思说两三遍”多数隔了几分钟（12-06 同一场比赛 13 分钟里说了 3 次）：2 分钟以外、self_echo_minutes 以内的也比，
+        # 门槛高一点（一半的词相同）；短句凑不出 3 个词的，按字的二元组比（“X 是啥”连问两遍）
+        win2 = max(win, float(self.gk(gid).get("self_echo_minutes", 10) or 0) * 60)
+        short = "".join(CJK.findall(TAG.sub("", text or "")))
+        sg = {short[i:i + 2] for i in range(len(short) - 1)}
+        if len(terms) < 3 and len(sg) < 3:
             return ""
         rows = self.db.conn.execute("SELECT ts, content FROM qq_group_messages WHERE group_id=? AND role='assistant' AND ts>? "
-                                    "ORDER BY id DESC LIMIT 4", (gid, now - win)).fetchall()
+                                    "ORDER BY id DESC LIMIT 8", (gid, now - win2)).fetchall()
         for r in rows:
             old = str(r["content"] or "")
+            if old.startswith("[表情包"):
+                continue
+            near = now - float(r["ts"]) <= win
+            if not near and mentioned:
+                continue                               # 被叫到：隔了几分钟再答一遍是在答他，只有刚说完（2 分钟内）才算
             common = terms & content_terms(old)
-            if len(common) >= 3 and len(common) >= 0.35 * len(terms):
+            oc = "".join(CJK.findall(TAG.sub("", old)))
+            og = {oc[i:i + 2] for i in range(len(oc) - 1)}
+            same_short = len(terms) < 3 and len(sg & og) >= 3 and len(sg & og) >= 0.6 * len(sg)
+            again = False
+            if len(common) >= 2:
+                # 她上次说完以后群友没提过的那几个词，这次又出现两段以上（或一整段 4 个字以上）：别人没接这个点，她自己又说一遍
+                us = self.db.conn.execute(
+                    "SELECT ts, content FROM qq_group_messages WHERE group_id=? AND role='user' AND ts>? ORDER BY id",
+                    (gid, float(r["ts"]))).fetchall()
+                since = " ".join(str(u["content"] or "") for u in us).lower()
+                segs, _ = common_segments(text, {w for w in common if w not in since})
+                # 她刚说完一分半钟内有人问了问题（多半在追问她）就不算：答追问难免要再提那几个词。一整段相同的（“生日快乐”）也不算
+                her_last = float(rows[0]["ts"])
+                chased = any(ASK_RX.search(TAG.sub("", str(u["content"] or ""))) and 0 <= float(u["ts"]) - her_last <= 90
+                             for u in us[-2:])
+                again = segs >= 2 and not chased
+            if (len(common) >= 3 and len(common) >= (0.35 if near else 0.5) * len(terms)) or same_short or again:
                 ago = max(1, int(now - float(r["ts"])))
                 head = "" if mentioned or not self.gk(gid).get("drop_not_rewrite", True) else DROP
                 return (f"{head}这个意思你 {ago} 秒前刚说过（「{old[:24]}」）：别再说一遍；他追问就补一点新的东西，"

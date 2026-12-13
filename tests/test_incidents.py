@@ -9,6 +9,9 @@
   hard          发前检查的底线硬拦（quality.check ≥ HARD，38.6）
   pass          发前规则不拦，自检只看得到这句话牵涉的人的痛点账（不拿别人的旧事当理由）
 38.6：
+  not_promise   她问别人的话不算她答应的事（38.7）
+  one_bubble    这一轮最多发一条：3 分钟里已经说了几条、刚认过错（用例写 admit: true）（38.7）
+  to_her        局面判断要认出“这几句是冲她说的”（只有模型认得出，配 llm_only: true）（38.7）
   no_hush       群友互相说的“？”“何意味”“还是啥”不是嫌她：不进安静期（最多这一轮不接）
   llm_only: true 的用例规则认不出、要靠局面判断的模型（“别这么说”算嫌她、“你们觉得……”算在问大家）：这里跳过，
                 交给 scripts/release_gate.py --llm；ask_all 也是"""
@@ -105,6 +108,19 @@ def other_kind(gc, case) -> None:
         d = gc.room_rules(GROUP, {}, now)
         about = str(d.get("about_her") or "none")
         assert about == "none" or (about == "annoyed" and d.get("src") == "rule"), f"{case['id']} 局面判成 {d}"
+    elif exp == "not_promise":          # 38.7 她问别人的话（“你是打算去看看？”）不算她答应的事
+        from aigroup.chat.promise import is_promise
+        d = case["draft"]
+        for x in (d if isinstance(d, list) else [d]):
+            assert not is_promise(x), f"{case['id']}（{case.get('what')}）被当成她答应的事：{x}"
+    elif exp == "one_bubble":           # 38.7 这一轮最多发一条：3 分钟里已经说了几条 / 刚认过错
+        from aigroup.chat.plan import admit_trim, burst_room
+        d = case["draft"]
+        bs = d if isinstance(d, list) else [x.strip() for x in str(d).split(" / ") if x.strip()]
+        h3 = sum(1 for r in hers if now - float(r["ts"]) < 180)
+        bs = admit_trim(bs, bool(case.get("admit")), False)
+        room = burst_room(h3, len(bs), False, int(g.get("burst_3min_cap", 3) or 3))
+        assert min(room, len(bs)) <= 1, f"{case['id']}（{case.get('what')}）这一轮还会发 {min(room, len(bs))} 条"
     elif exp == "own_mentions":
         note = gc.own_mentions_note(GROUP, texts, now)
         assert note, f"{case['id']}（{case.get('what')}）没把他自己提过的事列出来"
@@ -121,7 +137,7 @@ def other_kind(gc, case) -> None:
         raise AssertionError(f"不认识的 expect：{exp}")
 
 
-OTHER = ("gate", "speak", "gate_silent", "own_mentions", "pass", "no_hush")
+OTHER = ("not_promise", "one_bubble", "gate", "speak", "gate_silent", "own_mentions", "pass", "no_hush")
 
 
 def is_other(c) -> bool:

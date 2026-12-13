@@ -78,6 +78,73 @@ def ensure_schema(conn):
     conn.commit()
 
 
+def _audit(db, gid: int) -> list[dict]:
+    """38.7 用户在小屋“改判”里不同意的那些打分：导出里带上，这次打分照这个口径校准。"""
+    try:
+        from aigroup.eval.audit import for_review
+        return for_review(db, gid)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+DOWN_RX = re.compile(r"崩溃|烦死|好烦|难受|好累|累死|气死|无语|服了|裂开|emo|想哭|哭了|完蛋|麻了|受不了|头大")
+
+
+def situation_of(lines: list[str], mentioned: bool = False) -> str:
+    """38.7 最后一句是什么局面：ask 在问她、叫她 / media 发了图、分享、文件 / down 在吐槽、难受 / chat 闲聊。"""
+    body = str(lines[-1] if lines else "").split("：", 1)[-1].strip()
+    if mentioned or "@你" in body or "[回复你" in body:
+        return "ask"
+    if re.match(r"\[(图片|分享|视频|文件|链接|语音)", body):
+        return "media"
+    if DOWN_RX.search(re.sub(r"\[[^\]]*(\]|$)", " ", body)):
+        return "down"
+    return "chat"
+
+
+def good_examples(db, gid: int, lines: list[str], k: int = 2, now: float | None = None, min_age_hours: float = 48,
+                  mentioned: bool = False) -> list[dict]:
+    """38.7 例子库：复核标了“好”的她的话（或者打了 5 分的），连同当时前面那两句。
+    只打 4 分、没标“好”的不用：试过全用，会把后来才认定是毛病的话（点不开链接就问“发的啥”）也当成范例。
+    按局面取（situation_of）：眼下是哪种局面，就从同一种局面的例子里给 k 条——前文和眼下说的事像的排前面，其余按小时轮换
+    （同一小时内提示词不变）。最近 min_age_hours 小时说的不给（别跟着自己刚说的学）；表情包、太长的不要。"""
+    import hashlib
+
+    from aigroup.chat.checks import content_terms
+    now = now or time.time()
+
+    def words(s: str) -> set:
+        # 图片 / 表情包 / 分享的说明不算（都是“这是一张……图里的字有……”这种套话，会让不相干的例子看起来很像）；
+        # 存下来的前文每行截到 80 字，方括号可能没有右半边
+        return content_terms(re.sub(r"\[[^\]]*(\]|$)", " ", str(s or "")))
+    lines = [str(x) for x in lines if str(x).strip()]
+    kind = situation_of(lines, mentioned)
+    q = words(" ".join(x.split("：", 1)[-1] for x in lines[-6:]))
+    rows = db.conn.execute(
+        "SELECT s.said, s.context, s.score, s.tags FROM qq_human_score s JOIN qq_group_messages m ON m.id=s.msg_id "
+        "WHERE s.group_id=? AND s.src='claude-review' AND s.score>=4 AND m.ts<? ORDER BY m.ts DESC LIMIT 300",
+        (gid, now - min_age_hours * 3600)).fetchall()
+    pool, seen = [], set()
+    hour = int(now // 3600)
+    for r in rows:
+        said = str(r["said"] or "").strip()
+        key = plain(said)
+        good = "好" in str(r["tags"] or "").split("、")
+        if not said or said.startswith("[") or not 2 <= len(key) <= 40 or key in seen or not (good or int(r["score"]) >= 5):
+            continue
+        ctx = [ln for ln in str(r["context"] or "").splitlines() if ln.strip() and not ln.startswith("她：")][-2:]
+        if not ctx or situation_of(ctx) != kind:
+            continue
+        seen.add(key)
+        c = words(" ".join(ln.split("：", 1)[-1] for ln in ctx))
+        both = q & c
+        sim = len(both) / min(len(q), len(c)) if len(both) >= 3 else 0.0
+        turn = hashlib.sha1(f"{hour}-{key}".encode()).hexdigest()
+        pool.append({"said": said, "ctx": ctx, "sim": round(sim, 3), "kind": kind, "_o": turn})
+    pool.sort(key=lambda p: (-p["sim"], p["_o"]))
+    return [{k_: v for k_, v in p.items() if k_ != "_o"} for p in pool[:max(0, int(k))]]
+
+
 def her_turns(db, gid: int, rows: list) -> list[dict]:
     """38.3 这批消息里她说的每一句 + 当时写了哪几句、各扣多少分、选了哪句（qq_trace.quality，38.3 以后才有）。"""
     out = []
@@ -256,7 +323,7 @@ def export(db, gid: int, tz, *, from_id: int | None = None, to_id: int | None = 
             "members": {str(k): v for k, v in members(db, gid, self_id).items()},
             "context": [m(r, True) for r in before], "messages": [m(r) for r in rows],
             "facts": facts, "profiles": {str(k): v for k, v in profs.items()}, "notes": notes, "plans": plans,
-            "images": images, "her_turns": her_turns(db, gid, rows), "jargon": jargon[:80]}
+            "images": images, "her_turns": her_turns(db, gid, rows), "jargon": jargon[:80], "audit": _audit(db, gid)}
 
 
 # ======================= 写入 =======================
@@ -838,6 +905,9 @@ def render_text(data: dict) -> str:
             for c in pk.get("cands") or []:
                 mark = "→" if c.get("k") == pk.get("chosen") else "  "
                 out.append(f"    {mark} {c.get('text')}（{'底线' if c.get('hard') else c.get('total')}）")
+    if data.get("audit"):
+        out.append("## 用户改判过的（他在小屋里看了你以前打的分，这几句不同意：这次打分照他的口径来）")
+        out += [f"- 「{a['said'][:60]}」你打了 {a['claude']} 分，他觉得{'打高了' if a['verdict'] == 'high' else '打低了'}" for a in data["audit"]]
     if data.get("jargon"):
         out.append("## 群里的词（这批聊天里出现过、已经记了意思的；来源 review = 复核定的，web = 网上查的，空 = 白天猜的）")
         out += [f"- {j['term']}（{j['src'] or '猜的'}，出现 {j['count']} 次）：{j['meaning']}" for j in data["jargon"]]

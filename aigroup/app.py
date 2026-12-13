@@ -195,6 +195,14 @@ async def run(cfg):
                 tray.set()
     bg.append(asyncio.create_task(watch_tray()))
 
+    async def db_pulse():                          # 38.7 每 2 秒把没提交的写入提交掉；每 10 分钟把 wal 并回库里
+        n = 0
+        while True:
+            await asyncio.sleep(2)
+            n += 1
+            brain.db.settle(checkpoint=(n % 300 == 0))
+    bg.append(asyncio.create_task(db_pulse()))
+
     last_daily = 0.0
     try:
         while True:

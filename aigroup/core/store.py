@@ -18,8 +18,26 @@ class Store:
             self.conn.execute("PRAGMA journal_mode=WAL")
         except sqlite3.DatabaseError:
             pass
+        try:        # 38.7 wal 文件并回库以后截到 8MB 以内（以前一路涨到 39MB，比库本身还大）
+            self.conn.execute("PRAGMA journal_size_limit=8388608")
+        except sqlite3.DatabaseError:
+            pass
         self.conn.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
         self.conn.commit()
+
+    def settle(self, checkpoint: bool = False) -> bool:
+        """38.7 把还开着的写事务提交掉：有的写入后面没跟 commit，写锁会一直占到下一次提交（群里没人说话时能占几个小时），
+        外面的脚本（每天的复核、标注）就写不进来，只能停服务。checkpoint=True 时顺手把 wal 并回库里。返回这次有没有提交东西。"""
+        did = False
+        try:
+            if self.conn.in_transaction:
+                self.conn.commit()
+                did = True
+            if checkpoint:
+                self.conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        except sqlite3.Error:
+            pass
+        return did
 
     def get(self, key: str, default: Any = None) -> Any:
         row = self.conn.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()

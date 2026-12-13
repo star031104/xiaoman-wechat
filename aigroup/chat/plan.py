@@ -115,6 +115,11 @@ def asks_her(text: str) -> str:
     return "weak" if body and len(body) <= 15 and re.search(r"啥|什么|哪(个|里|儿|家|款|支)|谁|咋|几(点|个|号|块)", body) else ""
 
 
+def admit_trim(bubbles: list, admitted: bool, mentioned: bool) -> list:
+    """38.7 刚认过错（2 分钟内）、又没人叫她：这一轮只发第一条。"""
+    return list(bubbles[:1]) if admitted and not mentioned and len(bubbles) > 1 else bubbles
+
+
 def burst_room(her_3min: int, n: int, mentioned: bool, cap: int = 3) -> int:
     """31.2 发之前再数一遍：她最近 3 分钟已经发了 her_3min 条，这次要发 n 条，合起来别超过 cap 条（3 分钟 ≥4 条算刷屏）。
     决定开口时数的是那一刻的，从想到发要几十秒，中间她可能已经发了别的（10-29 15:33 回放必拦、线上却发了）。

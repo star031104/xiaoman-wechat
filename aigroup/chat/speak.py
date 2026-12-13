@@ -16,6 +16,7 @@ from difflib import SequenceMatcher
 from aigroup.chat.gate import likelihood, talk_factor, threshold_ex
 from aigroup.chat.mood import Mood, turn_memory
 from aigroup.chat.plan import (
+    admit_trim,
     AT_RE,
     EMOJI_ONLY_RE,
     REACT_RE,
@@ -402,6 +403,7 @@ class SpeakMixin:
                     ok, why = False, bl                           # 35.2 P8 门控日志里看得到“额度用完”
         # ---- 36.0 局面判断（A1）/ 被嫌那句不回嘴 / 冷场和图（A4）/ 别理我、聊久了（B7） ----
         rnote = ""
+        room: dict = {}
         if texts and not quiet and hasattr(self, "read_room"):
             if ok and not mentioned and all(self.opted_out(gid, t[1]) for t in texts):
                 ok, why = False, "他说过别理他（36.0）"
@@ -439,8 +441,20 @@ class SpeakMixin:
                 if (quota_ask and not ok and not rs and (room.get("ask_all") or room.get("open_ask"))
                         and hasattr(self, "ask_free_ok") and self.ask_free_ok(gid, now)):
                     ok, why = True, "局面：有人在问大家 / 在问你，额度用完也接一句（38.6）"
+                if (not ok and not mentioned and why == "冷却中" and not rs and not hush and self.room_to_her(room)
+                        and self.gk(gid).get("cooldown_to_her", True) and now - float(st.last_reply_ts or 0) < 90
+                        and burst < int(self.gk(gid).get("burst_max", 4) or 4)
+                        and now - float(st.__dict__.get("to_her_free_ts") or 0)
+                        > float(self.gk(gid).get("waited_gap_seconds", 180) or 0)):
+                    # 38.7 她刚答完，对方紧接着冲她说（推荐完他回“不要这么火的”）：冷却中也接一句，一轮只一次
+                    # （11-20 这句被冷却吞了，冷却过了也没补，18 分钟后别人替她答的）
+                    st.__dict__["to_her_free_ts"] = now
+                    ok, why = True, "局面：接着你刚说的话在跟你说，冷却中也接一句（38.7）"
+                    rnote += "（38.7）他在接你刚说的那句：就回这一件事，一句"
             if ok and not mentioned and not guess and not corrected and not asked:
-                mg = self.media_gate(gid, texts, now) or self.cold_gate(gid, p, thr, now)
+                # 38.7 局面判断说这几句是冲她说的（隔了很久才有人回她那句）：冷场那道闸不拦
+                # （11-16 52 分钟后有人接她的话，被“连着没人接，先收着”拦了两次）
+                mg = self.media_gate(gid, texts, now) or ("" if self.room_to_her(room) else self.cold_gate(gid, p, thr, now))
                 if mg:
                     ok, why = False, mg
             if ok and (mentioned or guess):
@@ -898,6 +912,13 @@ class SpeakMixin:
             if self.stickers.match(gid, " ".join(bubbles) + " " + lu, 0.35):
                 sticker = "auto:" + " ".join(bubbles) + " " + lu
                 log.info("群 %s：按意思配了一张表情包", gid)
+        stx = int(self.gk(gid).get("sticker_text_max", 8) or 0)
+        if sticker and bubbles and stx:
+            # 38.7 文字后面再跟表情包，只在这句本身就是个短反应时（“离谱”“笑死”）；一句正经话 + 一张表情包，复核里都标成了“连发”
+            body = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", "".join(bubbles))
+            if len(bubbles) > 1 or len(body) > stx or any(("?" in x or "？" in x) for x in bubbles):
+                log.info("群 %s：这句不是短反应，表情包不跟了", gid)
+                sticker = ""
         # 30.0 别人刚发表情包时也可以回表情包（只抽一次，发的时候照这个来）
         sticker_ok = bool(sticker) and (not last_is_sticker or random.random() < float(self.gk(gid).get("sticker_on_sticker", 0.5)))
         if (bubbles and sticker_ok and not mentioned and not must and why is None and self.gk(gid).get("cold_sticker", True)
@@ -940,6 +961,9 @@ class SpeakMixin:
                 if not mentioned:
                     log.info("群 %s：写稿时他又说了（%s），这句不发，接着看新的", gid, lt)
                     return skip("late", "写稿时又来了话")
+        if self.gk(gid).get("admit_one_bubble", True):
+            # 38.7 “被纠正，认一句”就一句：这条路不过刷屏刹车，后面再跟一个气泡就成了两分钟 5 条（11-23）
+            bubbles = admit_trim(bubbles, time.time() - float(st.__dict__.get("admit_ts") or 0) <= 120, bool(mentioned))
         if bubbles and self.gk(gid).get("burst_send_check", True) and time.time() - float(st.__dict__.get("admit_ts") or 0) > 120:
             # 31.2 发之前再数一遍她最近 3 分钟发了几条（含“我去看看”这种先回的）：合起来别超过 3 条。
             # 想的那几十秒里她可能已经发了别的；先回一句 + 两条答案也会凑成 3 条以上（10-29 一问三条、9 分钟 7 条）
@@ -948,8 +972,8 @@ class SpeakMixin:
             # 35.2 表情包按一条算：房间不够先丢它
             room = burst_room(h3, len(bubbles) + (1 if sticker_ok and self.gk(gid).get("sticker_in_bubbles", True) else 0),
                               bool(mentioned or must),
-                              self.v33_burst_cap(gid, owner_spoke) if hasattr(self, "v33_burst_cap")
-                              else int(self.gk(gid).get("burst_3min_cap", 3) or 3))     # 33.0 对老大可以多发几条
+                              self.v33_burst_cap(gid, owner_spoke and bool(mentioned or must)) if hasattr(self, "v33_burst_cap")
+                              else int(self.gk(gid).get("burst_3min_cap", 3) or 3))     # 33.0 对老大可以多发几条；38.7 只在他叫到她时
             if sticker_ok and self.gk(gid).get("sticker_in_bubbles", True) and room < len(bubbles) + 1:
                 sticker_ok = False
                 room = min(room, len(bubbles))
@@ -987,6 +1011,7 @@ class SpeakMixin:
             target_uid = int(row["user_id"]) if row else None
         name_to_qq = {v: int(k) for k, v in self.names(gid).items()}
         cps = float(self.gk(gid).get("typing_chars_per_sec", 6))
+        t_send = time.time()
         sent_ids: list = []
         sent_txt: list[str] = []
         interrupted = False
@@ -1067,6 +1092,7 @@ class SpeakMixin:
                 sent_txt.append(fb)
             except Exception as e:  # noqa: BLE001
                 log.warning("群消息没发出去：%s", e)
+        tm["send"] = round(time.time() - t_send, 1)        # 38.7 装作打字 + 发出去（以前没记：一次回复中位 9 秒，有 4 秒多在这）
         if sent_ids:
             self._after_sent(gid, st, sent_ids, sent_txt, target_uid=target_uid, tgt_row=tgt_row, query=query,
                              mentioned=mentioned, gate_id=gate_id, kind=kind, plan=plan)

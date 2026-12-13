@@ -859,9 +859,7 @@ class PromptMixin:
         fb = self.focus_block(gid, focus)
         users_now = self._recent_text(gid, 6, users_only=True)
         dayb = self.day_block(gid, users_now) if hasattr(self, "day_block") else ""          # 24.0 提到哪天就回查那天
-        last_user = next((str(r["content"] or "") for r in reversed(self._rows(gid, 6)) if r["role"] == "user"), "")
-        hx = (self.human_examples_block(gid, last_user) if hasattr(self, "human_examples_block") and not why
-              and drop != "examples" else "")                                                # 24.0 真人接法参考
+        hx = self.good_examples_block(gid, mentioned) if not why and drop != "examples" else ""   # 38.7 例子库：这种局面她以前接得好的几次
         if hasattr(self, "note_shown"):                   # 25.0 给她看的原句记下来，发前查有没有照抄
             shown = []
             for blk in (hx, recall):
@@ -895,6 +893,23 @@ class PromptMixin:
         ] if x)
         self.note_prompt_size(gid, system, user)
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    def good_examples_block(self, gid: int, mentioned: bool = False) -> str:
+        """38.7 例子库：复核标了“好”的她的话里，和眼下同一种局面的那几次（good_examples 条，0 = 不给）。"""
+        k = int(self.gk(gid).get("good_examples", 0) or 0)
+        if k <= 0:
+            return ""
+        from aigroup.memory.review import good_examples
+        try:
+            lines = [str(r["content"] or "") for r in self._rows(gid, 8) if r["role"] == "user"]
+            exs = good_examples(self.db, gid, lines, k=k, mentioned=bool(mentioned))
+        except Exception:  # noqa: BLE001
+            return ""
+        if not exs:
+            return ""
+        return ("# 这种时候你以前接得好的几次（看接法：接的是话里的东西、短、带一点自己的角度。那些事早过去了，别提，也别照搬里面的词）\n"
+                + "\n".join("- 有人说：" + " / ".join("「" + re.sub(r"\s+", " ", c.split("：", 1)[-1])[:50] + "」" for c in e["ctx"])
+                            + f" → 你：「{e['said']}」" for e in exs))
 
     def note_prompt_size(self, gid: int, system: str, user: str):
         """32.0 提示词各块多大：system / user 总字数、“群里的人”多少字、被预算截掉多少。存 kv prompt_size_{gid}（变了才写），小屋“今天”里看。"""

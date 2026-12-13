@@ -69,10 +69,10 @@ async def critic_recall() -> None:
     room = []
     for c in cases:
         e = str(c.get("expect") or "")
-        if e.startswith("about_her_") or e.startswith("mood_") or e == "ask_all":
+        if e.startswith("about_her_") or e.startswith("mood_") or e in ("ask_all", "to_her"):
             room.append(c)                  # 36.4 局面判断的用例：下面单独问（38.6 加 ask_all：有人在问大家）
             continue
-        if e in ("gate", "speak", "gate_silent", "own_mentions", "no_hush"):
+        if e in ("gate", "speak", "gate_silent", "own_mentions", "no_hush", "not_promise", "one_bubble"):
             continue                        # 36.4 门控 / 提示词的事，test_incidents 已经管了，不是自检的事
         ctx = "\n".join(f"{w}：{t}" for w, t, _ in c.get("msgs") or [])
         mine = "\n".join(f"- {t}" for w, t, _ in c.get("msgs") or [] if w == "她")        # 27.1 线上自检也看她今天说过的
@@ -114,6 +114,9 @@ async def critic_recall() -> None:
             if e == "ask_all":
                 want, got = "有人在问大家", str(d.get("ask_all") or d.get("open_ask") or "")
                 good = bool(got.strip())
+            elif e == "to_her":             # 38.7 这几句是冲她说的
+                want, got = "她", str(d.get("to_whom") or "")
+                good = got.strip() in ("她", "你", "小满")
             else:
                 want = e[len("about_her_"):] if e.startswith("about_her_") else \
                     {"amused": "笑", "sad": "难过", "annoyed": "烦"}.get(e[len("mood_"):], e[len("mood_"):])

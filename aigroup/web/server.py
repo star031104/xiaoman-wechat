@@ -67,6 +67,9 @@ class GroupHome:
         r.add_get("/tokens.css", self.tokens_css)
         r.add_get("/avatar/{kind}", self.avatar)
         r.add_get("/api/insight", self.insight)               # 17.0 只读：关系网、相处经验（每晚算好存着的）
+        r.add_get("/api/weekview", self.weekview)             # 38.7 首页：她为什么没说话、她这周说得怎么样
+        r.add_get("/api/audit/next", self.audit_next)         # 38.7 每周抽 30 句：复核打的分你同不同意
+        r.add_post("/api/audit/answer", self.audit_answer)
         r.add_get("/api/agent", self.agent_view)               # 19.0 她查过什么：每次查了几轮、多久、简报
         r.add_get("/api/humane", self.humane)                 # 19.1 像人的几个指标
         r.add_get("/api/blind", self.blind_new)               # 20.0 盲测
@@ -219,8 +222,34 @@ class GroupHome:
 
     # ---------------- 页面 ----------------
     async def page(self, req):
-        return web.Response(text=PAGE.read_text(encoding="utf-8"), content_type="text/html",
+        resp = web.Response(text=PAGE.read_text(encoding="utf-8"), content_type="text/html",
                             headers={"Cache-Control": "no-store"})
+        resp.enable_compression()                          # 38.7 页面 200KB，压一下再发（手机上快不少）
+        return resp
+
+    async def weekview(self, req):
+        """38.7 首页两块：今天 / 这 7 天没被叫到的时刻她为什么没说；这 7 天复核打的分（和前 7 天比）。"""
+        from aigroup.eval.weekview import quality, silence
+        gid = self._gid(req)
+        now = self.brain.now().timestamp()
+        day0, wk0 = self._day_start(0), now - 7 * 86400
+        prev = quality(self.db, gid, wk0 - 7 * 86400, wk0)
+        return web.json_response({"today": silence(self.db, gid, day0, now), "week": silence(self.db, gid, wk0, now),
+                                  "quality": quality(self.db, gid, wk0, now),
+                                  "prev": {"avg": prev["avg"], "scored": prev["scored"], "low": prev["low"]}})
+
+    async def audit_next(self, req):
+        from aigroup.eval.audit import next_items
+        return web.json_response(next_items(self.db, self._gid(req), self.brain.now()))
+
+    async def audit_answer(self, req):
+        d = await self._json(req)
+        from aigroup.eval.audit import answer, stats
+        gid = self._gid(req, d)
+        ok = answer(self.db, gid, str(d.get("trace") or ""), str(d.get("verdict") or ""))
+        if not ok:
+            return web.json_response({"ok": False, "error": "参数不对"}, status=400)
+        return web.json_response({"ok": True, "stats": stats(self.db, gid, self.brain.now())})
 
     async def tokens_css(self, req):
         return web.Response(text=TOKENS.read_text(encoding="utf-8"), content_type="text/css",

@@ -59,7 +59,17 @@ def is_promise(text: str) -> bool:
     t = TAG.sub("", text or "").strip()
     if not t or _NOT_PROMISE.search(t):
         return False
-    return bool(PROMISE_RX.search(t))
+    ends = "，,。！!？?；;\n"
+    for m in PROMISE_RX.finditer(t):
+        # 38.7 只看这一小句：主语是“你”，或者是在问对方（“这宣讲会，你是打算去看看？”），都不是她答应的事
+        start = max(t.rfind(c, 0, m.start()) for c in ends) + 1
+        nxt = [i for i in (t.find(c, m.end()) for c in ends) if i >= 0]
+        end = min(nxt) if nxt else len(t)
+        seg, tail = t[start:m.end()], t[m.end():end + 1]
+        if "我" not in seg and ("你" in t[start:m.start()] or re.search(r"[？?]|吗", tail)):
+            continue
+        return True
+    return False
 
 
 def is_bare_promise(text: str) -> bool:

@@ -169,6 +169,15 @@ mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
 .tm .cells i{width:5px;height:10px;border-radius:2px;background:var(--line-2)}
 .tm .cells i.on{background:var(--c)}
 .tmore{display:flex;justify-content:center;padding-top:10px}
+.downbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:var(--bad);color:#fff;font-size:14px}
+.downbar b{font-weight:700}.downbar span{flex:1;min-width:180px}.downbar .btn{background:#fff;color:var(--bad);border-color:#fff}
+.whyrow{display:grid;grid-template-columns:7.5em 1fr 3em;gap:8px;align-items:center;font-size:13px;padding:3px 0}
+.whyrow i{display:block;height:8px;border-radius:4px;background:var(--grid)}.whyrow u{display:block;height:8px;border-radius:4px;background:var(--accent)}
+.whyrow b{text-align:right;font-weight:600}.whymore{margin-top:8px;font-size:13px}.whymore summary{cursor:pointer;color:var(--ink-3)}
+.weeknum{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;margin-bottom:6px}.weeknum b{font-size:22px}.weeknum span{font-size:13px;color:var(--ink-3);margin-right:10px}
+.weeksaid{list-style:none;margin:8px 0 0;padding:0}.weeksaid li{display:grid;grid-template-columns:1.6em 1fr;gap:6px;padding:4px 0;font-size:13px;border-top:1px solid var(--line)}
+.weeksaid em{font-style:normal;color:var(--bad);margin-left:6px}.weeksaid small{display:block;color:var(--ink-3)}
+.aud{padding:12px 0;border-top:1px solid var(--line)}.aud:first-child{border-top:0}.audsaid{margin:6px 0;font-size:15px}
 :root{--t0:var(--accent);--t1:color-mix(in srgb,var(--accent) 45%,var(--surface-3));--t2:var(--accent-2);--t3:var(--ink-3)}
 .chk{display:inline-flex;gap:8px;align-items:center;font-size:var(--fs-meta);color:var(--ink-2);cursor:pointer}
 
@@ -371,6 +380,7 @@ body.on-home .alerts{display:none}
 </header>
 
 <main id="main">
+<div class="downbar" id="downBar" role="alert" hidden></div>
 <div class="alerts" id="alerts" role="status" aria-live="polite"></div>
 <!-- ================= 首页 ================= -->
 <section class="page on" id="p-home">
@@ -397,6 +407,8 @@ body.on-home .alerts{display:none}
       <div class="stats" id="kpis"></div>
       <div class="w w2" id="recentCard"><h3>她最近说的<span class="sp"></span><button class="btn sm ghost" data-go="chat" style="color:var(--ink-3)">去群聊</button></h3><ul class="said3" id="recentHer"></ul></div>
       <div class="w w2" id="fcW"><h3>7 天预报<span class="sp"></span><span class="meta">条形 = 群里多热，橙线 = 她说了多少</span></h3><div class="fc" id="fc"><div class="meta">在算…</div></div></div>
+      <div class="w w2" id="whyW"><h3>她为什么没说话<span class="sp"></span><span class="meta" id="whyMeta"></span></h3><div id="whyBody"><div class="meta">在算…</div></div></div>
+      <div class="w w2" id="weekW"><h3>她这周说得怎么样<span class="sp"></span><span class="meta" id="weekMeta"></span></h3><div id="weekBody"><div class="meta">在算…</div></div></div>
       <div class="w w4" id="groupsCard" hidden><h3>她待的群</h3><div class="groups" id="groups"></div></div>
     </div>
   </div>
@@ -634,10 +646,14 @@ body.on-home .alerts{display:none}
 <!-- ================= 学到的 ================= -->
 <section class="page" id="p-learn">
   <div class="subnav"><div class="seg qseg" id="qseg">
-      <button data-q="labCard" class="on">该不该说<b id="qnLab"></b></button><button data-q="spotCard">抽查<b id="qnSpot"></b></button><button data-q="calibCard">打分<b id="qnCalib"></b></button><button data-q="pairCard">挑一句<b id="qnPair"></b></button><button data-q="blindCard">盲测</button></div>
+      <button data-q="auditCard" class="on">改判<b id="qnAudit"></b></button><button data-q="labCard">该不该说<b id="qnLab"></b></button><button data-q="spotCard">抽查<b id="qnSpot"></b></button><button data-q="calibCard">打分<b id="qnCalib"></b></button><button data-q="pairCard">挑一句<b id="qnPair"></b></button><button data-q="blindCard">盲测</button></div>
     <div class="seg" id="lseg"></div><span class="sp"></span>
     <span class="meta" id="learnOff" hidden>“跟着群里学说话”在设置里关着</span><span class="meta" id="qHint">一次做一件，做完点上面换下一件</span></div>
   <div class="grid">
+    <div class="card c12 qcard" id="auditCard">
+      <div class="card-h"><h3><span data-i="star"></span>改判：复核打的分对不对</h3><span class="sp"></span><span class="hint" id="auditStat"></span></div>
+      <div class="card-b"><div class="small muted" style="margin-bottom:8px">她每句话的分是每天傍晚的复核（Claude）打的，你只要每周抽 30 句看一眼：同意点“差不多”，不同意点“打高了 / 打低了”。你点的会带进第二天的复核，让它照你的口径来。别的几个队列（该不该说、抽查、打分、挑一句）复核每天都在做，想自己判也还能判。</div><div id="auditBox"></div></div>
+    </div>
     <div class="card c12 qcard" id="labCard">
       <div class="card-h"><h3><span data-i="quote"></span>这一刻她该不该接话</h3><span class="sp"></span>
         <div class="seg" id="labMode"><button data-m="one" class="on">一条条判</button><button data-m="batch">一屏 10 条</button></div></div>
@@ -877,7 +893,7 @@ $("theme").onclick=()=>{const dark=document.documentElement.dataset.theme?docume
 let cur="home",KALL=false;
 let LFPREF_ALL=false;
 const WB=["chat","ppl","learn","knobs","llm","log","data"];
-const SETP=["knobs","llm","log"];let HERSEG="life",QSEL="labCard";
+const SETP=["knobs","llm","log"];let HERSEG="life",QSEL="auditCard";
 function go(p,to){if(p==="her"){p="life";HERSEG="me"}if(!$("p-"+p))p="home";cur=p;if(!S&&p!=="home")loadState();const wb=WB.includes(p);
   document.querySelectorAll("#tabs button[data-p],#tabbar button[data-p]").forEach(b=>{const on=b.dataset.p===p||(b.dataset.p==="knobs"&&SETP.includes(p));
     b.classList.toggle("on",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
@@ -888,7 +904,7 @@ function go(p,to){if(p==="her"){p="life";HERSEG="me"}if(!$("p-"+p))p="home";cur=
   menu(false);
   const tgt=to&&$(to);if(tgt)setTimeout(()=>tgt.scrollIntoView({behavior:"smooth",block:"start"}),300);else window.scrollTo({top:0});
   try{history.replaceState(null,"","#"+p)}catch(e){}
-  ({home:loadState,life:loadHerAll,chat:loadChat,ppl:loadPeople,learn:loadLearnQ,data:loadData,knobs:loadKnobs,llm:loadLLM,log:loadLog}[p]||(()=>{}))();}
+  ({home:()=>{loadState().then(()=>loadWeekview())},life:loadHerAll,chat:loadChat,ppl:loadPeople,learn:loadLearnQ,data:loadData,knobs:loadKnobs,llm:loadLLM,log:loadLog}[p]||(()=>{}))();}
 document.querySelectorAll("#tabs button[data-p],#tabbar button[data-p],#setSeg button[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p));
 /* “她”：她的日子 / 人设和兴趣 / 她学到的 */
 function showHer(h){HERSEG=h;document.querySelectorAll("#herSeg button").forEach(b=>b.classList.toggle("on",b.dataset.h===h));
@@ -900,7 +916,7 @@ function loadHerAll(){loadLife();showHer(HERSEG)}
 function showQ(q){if(!$(q))q="labCard";QSEL=q;document.querySelectorAll("#qseg button").forEach(b=>b.classList.toggle("on",b.dataset.q===q));
   document.querySelectorAll("#p-learn .qcard").forEach(c=>c.classList.toggle("qoff",c.id!==q))}
 document.querySelectorAll("#qseg button").forEach(b=>b.onclick=()=>showQ(b.dataset.q));
-function loadLearnQ(){showQ(QSEL);loadLearn().then(()=>loadTodo(true)).catch(()=>{})}
+function loadLearnQ(){showQ(QSEL);loadAudit();loadLearn().then(()=>loadTodo(true)).catch(()=>{})}
 async function loadData(){await loadState();loadLearn();loadEval()}
 $("refresh").onclick=()=>{menu(false);go(cur)};
 document.addEventListener("click",e=>{const t=e.target.closest("[data-go]");if(t){e.preventDefault();if(t.dataset.q)QSEL=t.dataset.q;go(t.dataset.go,t.dataset.to)}});
@@ -976,6 +992,7 @@ function renderPlan(el,text,live=true){const L=planLines(text);if(!L.length){el.
     return `<li class="${cls}"><span class="t">${x.a?esc(x.a+"–"+x.b):"·"}</span><span>${esc(x.t)}</span></li>`}).join("")}
 async function loadState(){
   try{S=await api("/api/state")}catch(e){$("sub").textContent="连不上：服务没在运行？";return}
+  paintDown();
   const p=S.persona;setAvatar(p);$("name").textContent=p.name;document.title=`${p.name} · 小屋`;
   const st=S.quiet?"sleep":S.busy?"busy":S.qq.ready?"on":"";
   $("ava").className="ava"+(st?" "+st:"");
@@ -1181,16 +1198,16 @@ function paintHerHero(){if(!S)return;const p=S.persona||{};$("herName").textCont
 let TODO=null,TODOT=0;
 async function loadTodo(force){if(!S||!S.groups.length)return;const now=Date.now();if(!force&&TODO&&now-TODOT<300000){paintTodo();return}
   const g=LSEL||S.groups[0].id;TODOT=now;
-  const R=await Promise.allSettled([api(`/api/label/batch?gid=${g}&n=10`),api(`/api/spot?gid=${g}`),api(`/api/calib/next?gid=${g}`),api(`/api/pairs/next?gid=${g}`)]);
+  const R=await Promise.allSettled([api(`/api/label/batch?gid=${g}&n=10`),api(`/api/spot?gid=${g}`),api(`/api/calib/next?gid=${g}`),api(`/api/pairs/next?gid=${g}`),api(`/api/audit/next?gid=${g}`)]);
   const v=i=>R[i].status==="fulfilled"?R[i].value||{}:{};
-  TODO={lab:(v(0).items||[]).length,spot:(v(1).says||[]).length+(v(1).memes||[]).length,calib:(v(2).items||[]).length,pair:v(3).pair?1:0};paintTodo()}
-function paintTodo(){if(!TODO)return;const t=TODO,n=t.lab+t.spot+t.calib+t.pair;
+  TODO={lab:(v(0).items||[]).length,spot:(v(1).says||[]).length+(v(1).memes||[]).length,calib:(v(2).items||[]).length,pair:v(3).pair?1:0,audit:v(4).left||0};paintTodo()}
+function paintTodo(){if(!TODO)return;const t=TODO,n=t.audit||0;   /* 38.7 角标只数“改判”：别的几个队列每天的复核在做 */
   ["todoBadge","todoBadge2"].forEach(id=>$(id).textContent=n?String(n):"");
-  [["qnLab",t.lab],["qnSpot",t.spot],["qnCalib",t.calib],["qnPair",t.pair]].forEach(([id,x])=>{$(id).textContent=x||"";$(id).parentElement.classList.toggle("zero",!x)});
-  $("todoHint").textContent=n?`大概 ${Math.max(1,Math.round((t.lab*15+t.spot*10+t.calib*15+t.pair*15)/60))} 分钟`:"";
-  const B=[["labCard",t.lab,"判一判该不该说"],["spotCard",t.spot,"抽查她昨天的话"],["calibCard",t.calib,"给她的话打分"],["pairCard",t.pair,"帮她挑一句"]].filter(x=>x[1]);
+  [["qnAudit",t.audit],["qnLab",t.lab],["qnSpot",t.spot],["qnCalib",t.calib],["qnPair",t.pair]].forEach(([id,x])=>{$(id).textContent=x||"";$(id).parentElement.classList.toggle("zero",!x)});
+  $("todoHint").textContent=n?`大概 ${Math.max(1,Math.round(n*10/60))} 分钟`:"";
+  const B=[["auditCard",t.audit,"看看复核打的分对不对"]].filter(x=>x[1]);
   $("todoRow").innerHTML=B.length?B.slice(0,3).map((x,i)=>`<button type="button" class="${i===0?"go":""}" data-go="learn" data-q="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join("")
-    :'<div class="none">今天没有要你判的，都做完了。</div>'}
+    :'<div class="none">这周要你看的都看完了。</div>'}
 function paintFc(){const R=(TD&&TD.trend)||[];if(!R.length){$("fc").innerHTML='<div class="meta">还没数据</div>';return}
   const tot=d=>(d.msgs||0)+(d.her||0),mx=Math.max(1,...R.map(tot));
   $("fc").innerHTML=R.map((d,i)=>{const T=tot(d),k=T>=50?"sun":T>=15?"cloud":T>0?"fog":"moon",hi=d.her_share!=null&&d.her_share>0.3;
@@ -1883,9 +1900,37 @@ function setAdmin(){document.body.classList.add("admin");document.querySelectorA
 let ADM=true;
 if(/^\/(yuki|qq|wx)\//.test(location.pathname)){$("hub").hidden=false;$("hub").innerHTML=icon("home")}
 
+/* ============ 38.7 掉线横条 / 首页：为什么没说话、这周说得怎么样 / 待办：改判 ============ */
+let WV=null,WVT=0;
+function paintDown(){const el=$("downBar");if(!el||!S)return;const W=S.wechat||{},wx=S.channel==="wechat";
+  const down=!S.qq.ready||(wx&&W.not_logged_in);el.hidden=!down;if(!down)return;
+  el.innerHTML=wx&&W.not_logged_in?'<b>微信掉登录了</b><span>她现在收不到、也发不了消息。打开微信窗口点“登录”，再在她的手机微信上确认。</span><a class="btn sm" href="../wechat/" target="_blank" rel="noopener">打开微信窗口</a>'
+    :`<b>${wx?"微信":"QQ"}没接上</b><span>正在自己连回来；几分钟还没好就看“设置 → 日志”。</span>`}
+async function loadWeekview(force){if(!S||!S.groups||!S.groups.length||!$("whyBody"))return;const now=Date.now();if(!force&&WV&&now-WVT<300000)return;
+  const g=HSEL!=="all"?HSEL:S.groups[0].id;WVT=now;
+  try{WV=await api(`/api/weekview?gid=${g}`)}catch(e){WV=null;$("whyBody").innerHTML=$("weekBody").innerHTML='<div class="meta">没取到</div>';return}
+  const bars=d=>{const m=Math.max(1,...d.reasons.map(x=>x[1]));return d.reasons.length?d.reasons.map(([k,n])=>`<div class="whyrow"><span>${esc(k)}</span><i><u style="width:${Math.round(100*n/m)}%"></u></i><b class="num">${n}</b></div>`).join(""):'<div class="meta">没有该说没说的时刻</div>'};
+  const t=WV.today,w=WV.week;$("whyMeta").textContent=`今天 ${t.moments} 个能接话的时刻，说了 ${t.spoke} 次`;
+  $("whyBody").innerHTML=(t.moments?bars(t):'<div class="meta">今天群里还没有能接话的时刻</div>')+`<details class="whymore"><summary>这 7 天：${w.moments} 个时刻，说了 ${w.spoke} 次</summary>${bars(w)}</details>`;
+  const q=WV.quality,p=WV.prev||{};
+  if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML='<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
+  const d=p.avg!=null?q.avg-p.avg:null;$("weekMeta").textContent=`这 7 天 ${q.scored} 句打了分`+(q.said>q.scored?`，${q.said-q.scored} 句还没打`:"");
+  const line=x=>`<li><b class="num">${x.score}</b><span>${esc(x.said)}${x.tags&&x.score<=2?`<em>${esc(x.tags)}</em>`:""}${x.better&&x.score<=2?`<small>更好：${esc(x.better)}</small>`:""}</span></li>`;
+  $("weekBody").innerHTML=`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?"":d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
+    +(q.tags.length?`<div class="small muted">最常见的毛病：${q.tags.map(([k,n])=>esc(k)+" "+n).join("、")}</div>`:"")
+    +`<ul class="weeksaid">${q.best.map(line).join("")}${q.worst.map(line).join("")}</ul>`}
+async function loadAudit(){if(!S||!S.groups.length||!$("auditBox"))return;const g=LSEL||S.groups[0].id;let r;
+  try{r=await api(`/api/audit/next?gid=${g}`)}catch(e){$("auditBox").innerHTML='<div class="empty">没取到</div>';return}
+  const st=r.stats||{};$("auditStat").textContent=`这周 ${st.done_week||0} / ${st.quota||30}`+(st.n?` · 你和复核一致 ${Math.round(100*st.agree)}%（共 ${st.n} 句${st.high?`，打高了 ${st.high}`:""}${st.low?`，打低了 ${st.low}`:""}）`:"");
+  $("auditBox").innerHTML=(r.items||[]).length?r.items.map(x=>`<div class="aud" data-t="${esc(x.trace)}"><div class="small muted">${esc(x.when)}<br>${x.context.map(esc).join("<br>")}</div><div class="audsaid">她：${esc(x.said)}</div><div class="small">复核打了 <b>${x.score} 分</b>${x.tags?" · "+esc(x.tags):""}${x.better?` · 它觉得更好的说法：${esc(x.better)}`:""}</div><div class="form2"><button type="button" class="btn sm pri" data-v="ok">差不多</button><button type="button" class="btn sm" data-v="high">打高了</button><button type="button" class="btn sm" data-v="low">打低了</button></div></div>`).join("")
+    :`<div class="empty">${(st.done_week||0)>=(st.quota||30)?"这周的 30 句看完了，下周再来。":"现在没有要看的：最近 7 天打过分的都看过了。"}</div>`}
+$("auditBox").addEventListener("click",async e=>{const b=e.target.closest("button[data-v]");if(!b)return;const box=b.closest(".aud");box.querySelectorAll("button").forEach(x=>x.disabled=true);
+  try{await api("/api/audit/answer",{gid:LSEL||S.groups[0].id,trace:box.dataset.t,verdict:b.dataset.v});box.remove();TODOT=0;loadTodo(true);if(!$("auditBox").querySelector(".aud"))loadAudit()}
+  catch(err){toast("出错了："+err.message);box.querySelectorAll("button").forEach(x=>x.disabled=false)}});
+
 /* ============ 定时刷新 ============ */
 setInterval(()=>{if(document.hidden)return;
-  if(cur==="home")loadState();
+  if(cur==="home")loadState().then(()=>loadWeekview());
   else if(cur==="data")loadState();
   else if(cur==="log"&&$("lauto").checked)loadLog()},20000);
 setInterval(()=>{if(!document.hidden&&cur==="chat"&&!CH.q&&GSEL)fetchMsgs(true).catch(()=>{})},5000);

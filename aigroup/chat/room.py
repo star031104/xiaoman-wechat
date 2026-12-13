@@ -146,6 +146,11 @@ class RoomMixin:
         self.check_log(gid, "social_read", str(g.get("social_read", "on")), "", json.dumps(d, ensure_ascii=False))
         return d
 
+    def room_to_her(self, d: dict | None) -> bool:
+        """38.7 局面判断说最后这几条是在跟她说。"""
+        who = str((d or {}).get("to_whom") or "").strip()
+        return bool(who) and (who in ("她", "你") or who == str(self.brain.persona.name))
+
     def room_rules(self, gid: int, d: dict, now: float | None = None) -> dict:
         """36.4 模型判完再用规则补几种它常漏的（只往“更该注意”的方向改，不把模型判出来的改没）：
         - 她刚说完 30 秒内，有人只回一个“？”/“。。。” → about_her=annoyed（11-11 阿杰 6 秒后一个“？”，模型判 none）
