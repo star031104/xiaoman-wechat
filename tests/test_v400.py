@@ -632,3 +632,22 @@ def test_empty_skip_never_drops_reminders_or_promises(cfg, brain):
     assert asyncio.run(gc.speak(GROUP, mentioned=False, owner_spoke=False, trigger=None, who="小王",
                                 why="他让你 5 点提醒他交表，现在到点了", must=True))
     assert "该交表了" in _sent(ob)                                            # 她自己要说的事：裁判说“没带新东西”也照说
+
+
+# ---------------- 演练里发现的两处 ----------------
+def test_area_word_is_not_a_price():
+    """“住老城那一块”的“一块”是地方，不是一块钱：以前会被当成没出处的价格，把整句一票否决。"""
+    from aigroup.chat.restraint import price_mentions, unsourced_prices
+    assert price_mentions("两天一夜照老城那一块住就行，这一块吃的也多，可以一块去") == []
+    assert price_mentions("就一块钱，1 块也行，两块、三十块的都有") == ["一块钱", "1 块", "两块", "三十块"]
+    assert unsourced_prices("住老城那一块，瘦西湖淡季 60 元", "瘦西湖 12 月淡季票价 60 元") == []
+    assert unsourced_prices("住老城那一块，门票八十块", "瘦西湖 12 月淡季票价 60 元") == ["八十块"]
+
+
+def test_alt_candidates_are_standalone(cfg, brain):
+    """另外几种说法是“换一种说”，不是“接着说”：最后只发其中一种，写成“补一句……”“但……”的半截话单独发出去没头没尾。"""
+    gc, _ = _gc(cfg, brain)
+    fmt = gc._plan_format(GROUP, brain.persona, True)
+    assert "能单独发出去的完整回复" in fmt and "最后只会发其中一种" in fmt and "换一个切入点" in fmt
+    gc.g["cand_style"] = "classic"
+    assert "能单独发出去的完整回复" not in gc._plan_format(GROUP, brain.persona, True)     # 39.x 的写法原样

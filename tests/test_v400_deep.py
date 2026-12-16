@@ -174,6 +174,28 @@ def test_deep_delivers_text_only_without_cjk_font(cfg, brain, monkeypatch):
     assert "调研长图" not in last["content"]
 
 
+def test_deep_delivery_keeps_two_bubbles_after_ack(cfg, brain, monkeypatch):
+    """两三分钟前先回的那两句（“这么早” / “行，我去查”）也算在“3 分钟最多 3 条”里：以前会把调研结果挤成一整段发出去。
+    交调研结果至少留两条（结论一条、要点一条），多的并进后一条；平时的话照旧按 3 分钟 3 条卡。"""
+    monkeypatch.setattr("aigroup.agent.report_image._fonts", lambda prefer="": None)
+    llm = DeepLLM(route=msg(calls=[call("research", goal="某模型新版的社区测试和评价", depth="report")]))
+    gc, ob = _setup(cfg, brain, llm)
+    _run(gc, _msg(FRIEND, "小王", "这新模型出了有两天了", 1))
+    gc._record(GROUP, FRIEND, "小王", "你研究一下现在社区对这个新模型的测试和评价", 2)
+
+    async def go():
+        await gc.agent_think(GROUP, True, "小王", 2)
+        for i, t in enumerate(("啊这么早", "行，我去翻翻，几分钟回来")):              # 她先回的两句
+            gc._record(GROUP, ob.self_id or 0, brain.persona.name, t, 700 + i, role="assistant")
+        llm.reply = J(act="say", kind="I1", to=1, len="long",
+                      say=["查完了，口碑偏正面", "榜单从 71.2 涨到 83.3", "长上下文还是会忘，细的都在图里"], alt=[], move="回答")
+        await asyncio.gather(*list(gc._bg), return_exceptions=True)
+    ob.sent.clear()
+    asyncio.run(go())
+    texts = [t for t in _texts(ob) if t]
+    assert texts[0] == "查完了，口碑偏正面" and len(texts) == 2 and "83.3" in texts[1] and "细的都在图里" in texts[1]
+
+
 def test_sub_researcher_must_open_pages(cfg, brain):
     from aigroup.agent.deep import DeepBudget, sub_loop
     llm = DeepLLM(lazy=True)

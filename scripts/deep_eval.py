@@ -66,6 +66,19 @@ async def probe(cfg) -> int:
     return bad
 
 
+def copy_ids(home: Path, tmp: Path):
+    """把“微信号 ↔ 编号”的对照表也拷进临时环境。不拷的话群号、人的编号在临时环境里是从头新编的，
+    对不上聊天记录里的编号：她看不到这个群以前的聊天、每个人的档案，这个群单独调过的开关也不生效。"""
+    ids = home / "data" / "wechat" / "ids.db"
+    if not ids.is_file():
+        return
+    (tmp / "data" / "wechat").mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(f"file:{ids}?mode=ro", uri=True)
+    with sqlite3.connect(tmp / "data" / "wechat" / "ids.db") as dst:
+        src.backup(dst)
+    src.close()
+
+
 async def chat_modes(a, gc, gid: int, sent: list, brain) -> int:
     """--route：只看路由把每句话分到哪一档（不真查）；--chat：整条路走一遍（真查，只记不发）。"""
     friend = brain.db.conn.execute("SELECT user_id, name FROM qq_group_messages WHERE group_id=? AND role='user' ORDER BY id DESC LIMIT 1",
@@ -160,6 +173,7 @@ async def main():
         with sqlite3.connect(tmp / "data" / "group.db") as dst:
             src.backup(dst)
         src.close()
+        copy_ids(home, tmp)
         os.environ["AIGROUP_HOME"] = str(tmp)
         from aigroup.core.config import load_config
         cfg = load_config(tmp / "config.yaml")

@@ -25,8 +25,10 @@ from conftest import FRIEND, FRIEND2, GROUP, SELF, _gc
 
 CASES = yaml.safe_load((Path(__file__).parent / "incidents.yaml").read_text(encoding="utf-8"))
 # 40.0 用例里的“几千秒以前”不能跨过她的“今天从几点算”（默认早上 5 点）：凌晨五六点跑测试时，“50 分钟前说过一次”会被算成昨天说的，
-# “一天第二次”就认不出来了。把这条线定在“现在的下一个整点”，也就是 23 个多小时以前，用例就不跟着墙上的钟变。
-_DAY = {"day_start_hour": (time.localtime().tm_hour + 1) % 24}
+# “一天第二次”就认不出来了。把这条线定在“现在往后数两个整点”，也就是 22 个多小时以前，用例就不跟着墙上的钟变。
+# 不用“下一个整点”：这个数是导入时算的，测试跑到一半正好跨过整点（06:59 开跑、07:00 以后才跑到）时，
+# “下一个整点”就成了“刚刚”，今天说过的全被算成昨天（12-17 发版闸门 06:59:52 开跑，这一步挂了 4 条）。
+_DAY = {"day_start_hour": (time.localtime().tm_hour + 2) % 24}
 FRIEND3 = 33333
 WHO = {"小王": FRIEND, "老张": FRIEND2, "阿杰": FRIEND3, "大家": None}
 

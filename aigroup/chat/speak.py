@@ -1132,6 +1132,10 @@ class SpeakMixin:
             if tn.sticker_ok and self.gk(gid).get("sticker_in_bubbles", True) and room < len(tn.bubbles) + 1:
                 tn.sticker_ok = False
                 room = min(room, len(tn.bubbles))
+            if tn.web and DEEP_BRIEF in tn.web:
+                # 40.0 交调研结果：几分钟前先回的那一两句（“行，我去查”）也在这 3 分钟里，会把结果挤成一整段。
+                # 至少留两条——结论一条、要点一条；再多的照旧并进后一条
+                room = max(room, min(2, int(self.gk(gid).get("deep_bubbles", 4) or 1), len(tn.bubbles)))
             if room < len(tn.bubbles):
                 log.info("群 %s：最近 3 分钟已经说了 %d 条，这次只发 %d 条", gid, h3, room)
                 if room <= 0:

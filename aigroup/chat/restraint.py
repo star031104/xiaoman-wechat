@@ -75,6 +75,8 @@ def price_mentions(text: str, ctx: str = "") -> list[str]:
     for m in PRICE_RX.finditer(text or ""):
         if (m.group(3) or m.group(5)) and not shop:
             continue
+        if m.group(1) == "一" and m.group(2) == "块":
+            continue            # 40.0 “老城那一块”“这一块”“一块去”说的是地方、一起，不是一块钱（说价钱会写“一块钱”“1 块”）
         out.append(m.group(0).strip())
     return out
 

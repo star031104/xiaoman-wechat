@@ -66,6 +66,19 @@ def said_len(text: str) -> int:
     return _sl(text)
 
 
+def copy_ids(home: Path, tmp: Path):
+    """把“微信号 ↔ 编号”的对照表也拷进临时环境。不拷的话群号、人的编号在临时环境里是从头新编的，
+    对不上聊天记录里的编号：她看不到这个群以前的聊天、每个人的档案，这个群单独调过的开关也不生效。"""
+    ids = home / "data" / "wechat" / "ids.db"
+    if not ids.is_file():
+        return
+    (tmp / "data" / "wechat").mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(f"file:{ids}?mode=ro", uri=True)
+    with sqlite3.connect(tmp / "data" / "wechat" / "ids.db") as dst:
+        src.backup(dst)
+    src.close()
+
+
 async def one_side(tmp: Path, base: Path, u: dict, kv: dict) -> dict:
     """在“只到 u 这条消息为止”的库副本上，让她按 kv 这套设置走一遍完整流程。返回 {said, cands, chosen, outcome}。"""
     for ext in ("", "-wal", "-shm"):
@@ -185,6 +198,7 @@ async def main():
         base = tmp / "base.db"
         with sqlite3.connect(base) as dst:                 # 线上库开着 WAL：用 backup 拿一份一致的
             src.backup(dst)
+        copy_ids(home, tmp)
         os.environ["AIGROUP_HOME"] = str(tmp)
         from aigroup.core.config import load_config
         from aigroup.llm.client import LLM
