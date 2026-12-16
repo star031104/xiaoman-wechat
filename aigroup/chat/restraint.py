@@ -221,6 +221,8 @@ class RestraintMixin:
             return f"当天主动额度用完（{used}/{cap}）"
         hrs = float(g.get("unprompted_window_hours", 4) or 0)
         share = float(g.get("unprompted_window_share", 0.34) or 0)
+        if str(g.get("budget_mode", "day")) == "day":
+            return ""                        # 40.0 只看当天总额度，不再按时段摊
         if hrs > 0 and 0 < share < 1:
             now = now or time.time()
             lim = max(1, math.ceil(cap * share))
@@ -235,7 +237,7 @@ class RestraintMixin:
         或者多半在冲她说）：每个时段再放行 budget_soft_extra 句。当天的总额度（unprompted_per_day）照样是硬的。
         返回放行的理由（写进门控日志）；不放行返回 ""。budget_mode=hard 时和 38.x 一样不放。"""
         g = self.gk(gid)
-        if str(g.get("budget_mode", "soft")) != "soft" or not str(reason).startswith("这 "):
+        if str(g.get("budget_mode", "day")) != "soft" or not str(reason).startswith("这 "):
             return ""
         n = int(g.get("budget_soft_extra", 1) or 0)
         strong = bool(guess) or p >= thr + float(g.get("budget_soft_margin", 0.2) or 0)

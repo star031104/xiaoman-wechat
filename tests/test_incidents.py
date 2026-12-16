@@ -24,6 +24,9 @@ import yaml
 from conftest import FRIEND, FRIEND2, GROUP, SELF, _gc
 
 CASES = yaml.safe_load((Path(__file__).parent / "incidents.yaml").read_text(encoding="utf-8"))
+# 40.0 用例里的“几千秒以前”不能跨过她的“今天从几点算”（默认早上 5 点）：凌晨五六点跑测试时，“50 分钟前说过一次”会被算成昨天说的，
+# “一天第二次”就认不出来了。把这条线定在“现在的下一个整点”，也就是 23 个多小时以前，用例就不跟着墙上的钟变。
+_DAY = {"day_start_hour": (time.localtime().tm_hour + 1) % 24}
 FRIEND3 = 33333
 WHO = {"小王": FRIEND, "老张": FRIEND2, "阿杰": FRIEND3, "大家": None}
 
@@ -155,10 +158,10 @@ def test_incident(cfg, brain, case):
         assert any(sc >= HARD for sc, _ in got), f"{case['id']}（{case.get('what')}）底线没拦住：{got}"
         return
     if is_other(case):
-        gc, _ = _gc(cfg, brain, check_critic="off", media_first_comment=True, room_rules=True)   # conftest 默认关了看图门槛
+        gc, _ = _gc(cfg, brain, check_critic="off", media_first_comment=True, room_rules=True, **_DAY)   # conftest 默认关了看图门槛
         other_kind(gc, case)
         return
-    gc, _ = _gc(cfg, brain, check_critic="off")
+    gc, _ = _gc(cfg, brain, check_critic="off", **_DAY)
     hit = run(gc, case)
     if case["expect"] == "none":
         assert not hit, f"{case['id']} 误伤：{hit}"

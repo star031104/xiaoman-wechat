@@ -86,6 +86,8 @@ class IdleMixin:
             if hasattr(self, "feed_tick"):                       # 20.2 后台攒“刷到的”候选（不调大模型）
                 try:
                     self.feed_tick(gid, now)
+                    if hasattr(self, "headlines_tick"):          # 40.0 每天两次刷真标题当谈资
+                        self.headlines_tick(gid, now)
                 except Exception as e:  # noqa: BLE001
                     log.info("群 %s 刷候选出错：%s", gid, e)
             if (hasattr(self, "topic_watch") and self.gk(gid).get("topic_watch", True) and now_dt.hour >= 10

@@ -185,6 +185,7 @@ def test_app_end_to_end(tmp_path, monkeypatch, cfg):
     port = s.getsockname()[1]
     s.close()
     cfg["web"] = {**(cfg.get("web") or {}), "port": port}
+    cfg["net"] = {**(cfg.get("net") or {}), "search": False}      # 40.0 早上 5 点以后跑会顺带做每天的整理，里面有真的上网搜索：测试里关掉
     cfg["wechat"] = {**cfg["wechat"], "groups": [ROOM], "owner": OWNER_W}
     cfg["llm"] = {**cfg["llm"], "profiles": {"m": {"base_url": "https://x/v1", "model": "m", "api_key": "k"}},
                   "routes": {"chat": ["m"]}}

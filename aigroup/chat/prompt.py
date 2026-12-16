@@ -130,6 +130,22 @@ def _score(v) -> dict:
     return out
 
 
+# 40.0 聊到这些才把“他那边的天气”放进提示词
+WEATHER_TALK = re.compile(r"天气|下雨|下雪|降温|升温|好冷|冷死|好热|热死|太阳|暴雨|台风|刮风|气温|几度|带伞|打伞|淋|回南天|"
+                          r"穿(什么|啥|多少|短袖|羽绒|外套)|出门|出去玩|爬山|跑步|打球|骑车|晒")
+
+
+def slim_recall(found: dict, now: float | None = None, days: float = 14, k: int = 2) -> dict:
+    """40.0 想起来的事只留对得上的：关键词对得很准的（_conf 够高），或者是这两周的；最多 k 条。老消息最多 2 条。"""
+    now = now or time.time()
+    facts = []
+    for f in found.get("facts") or []:
+        ts = float(f.get("last_said") or f.get("t_valid") or f.get("created") or 0)
+        if float(f.get("_conf") or 0) >= 0.8 or (ts and now - ts <= days * 86400):
+            facts.append(f)
+    return {**found, "facts": facts[:k], "messages": (found.get("messages") or [])[-2:]}
+
+
 class PromptMixin:
     """GroupChat 里和提示词有关的部分。"""
 
@@ -281,7 +297,11 @@ class PromptMixin:
                                     (now.timestamp() - 2 * 86400,)).fetchall()
         cyc = sleep_cycle(now, [float(r["ts"]) for r in rows], str(g.get("wake_time") or "08:00"),
                           str(g.get("bed_time") or "00:30"))
-        return body_line(now, cyc)
+        try:
+            sf = int(g.get("sleepy_from_hour", 1))
+        except (TypeError, ValueError):
+            sf = 1
+        return body_line(now, cyc, sleepy_from=sf)
 
     def ignored_count(self, gid: int, now: float | None = None) -> int:
         """她最近主动说的几句（3 小时内）里，连着几次没人接（接话效果 0 分）。"""
@@ -348,6 +368,8 @@ class PromptMixin:
         st = self._st(gid)
         names = self.names(gid)
         out = []
+        # 40.0 他平时住的地方的天气，只在聊到天气 / 出门 / 穿什么时给（以前每一轮都带着每个人那边三天的天气）
+        topical = (not self.gk(gid).get("prompt_slim", True)) or bool(WEATHER_TALK.search(self._recent_text(gid, 8, users_only=True)))
         for uid in list(dict.fromkeys([*(focus or []), *[u for u, _ in st.attention.top()]]))[:4]:
             try:
                 uid = int(uid)
@@ -362,7 +384,8 @@ class PromptMixin:
             wh = getattr(self, "where", None)
             seeded = {int(x) for x in (self.db.get(f"qq_seeded_{gid}") or [])}
             just_met = uid != self.owner_id and uid in seeded and self.met_counts(gid).get(uid, 0) < self.JUST_MET
-            if wh is not None and self.g.get("weather", True) and not just_met:   # 刚认识的不写：她不该知道
+            on_trip = bool(wh is not None and (wh.get(uid) or {}).get("kind") == "trip")      # 出门在外的：那边的天气一直带着
+            if wh is not None and self.g.get("weather", True) and not just_met and (topical or on_trip):   # 刚认识的不写：她不该知道
                 w = wh.note(uid)
                 if w:
                     bits.append(w.strip("；; "))
@@ -404,7 +427,9 @@ class PromptMixin:
             fam = "刚认识（你们才说过几句话）"
             for k in PRIVATE_KEYS:                  # 刚认识：他的近况、在哪、记得的私事先不给她（给了她就容易说出来）
                 prof.pop(k, None)
-        line = profile_line(label, prof, fam, p["when"], note)
+        g_ = self.gk(gid)
+        line = (profile_line(label, prof, fam, p["when"], note, cap=int(g_.get("person_chars", 450) or 450))
+                if g_.get("prompt_slim", True) else profile_line(label, prof, fam, p["when"], note))
         if just_met and prof and any(k != "印象" or prof[k] != "还不太了解，聊着慢慢熟" for k in prof):
             line += f"（这些是{self.teller(gid)}事先跟你讲的：别一上来就说出来）"
         fp = self.fingerprint_of(uid, gid) if hasattr(self, "fingerprint_of") else ""
@@ -464,6 +489,8 @@ class PromptMixin:
                 (gid, spk)).fetchall()]
         try:
             found = self.memory.recall(gid, query, skip_after_id=first, own_texts=own)
+            if self.gk(gid).get("prompt_slim", True):
+                found = slim_recall(found)                    # 40.0 只沾一点边的旧事不给（12-16 聊一张截图，给的是 50 天前别人面试的事）
             blk = self.memory.prompt_block(found, self.names(gid), focus)
         except Exception:  # noqa: BLE001
             blk = ""
@@ -640,6 +667,8 @@ class PromptMixin:
         daily = self._daily_blocks(gid, now, life, self_txt, gnote, norms)
         kn = getattr(self, "knowledge", None)
         likes = kn.interests_block(gid) if kn is not None and self.g.get("remember_web", True) else ""
+        if self.gk(gid).get("prompt_slim", True):             # 40.0 谈资换成今天真刷到的标题（没有就不放；以前是几个早过时的话题名）
+            likes = self.headlines_block(gid) if hasattr(self, "headlines_block") else ""
         await self._weather_prefetch(gid)
         batch = [stick, learned, "# 群里的人\n" + (self.roster(gid, focus) or "（还不熟悉）")]   # 24.0 兴趣、黑话挪到 user
         system = "\n\n".join(x for x in static + daily + batch if x)
@@ -717,10 +746,18 @@ class PromptMixin:
         if plan:
             # 38.3 多写几句挑一句：另外几种要换个接法，不是同一句换几个字（会有人按“接话题不评人、像群友、长短、场面”挑）
             # 38.6 示例里不放“另一种接法：”“最短的那种”这种带冒号的说明：模型会当成标签抄进句子（12-10“最短：你人别看了”）
+            if str(self.gk(gid).get("cand_style", "angles")) == "classic":       # 38.3 的写法：接内容 / 接梗或情绪 / 最短的
+                how = ('接法和 say 不一样：say 要是接内容（问一个点 / 补一个点），这里就接梗或者接情绪'
+                       + ('，再来一种最短的、几个字的' if ncand >= 3 else '')
+                       + '；在答事实问题时每种都带上关键事实，只是说法、长短不同。')
+            else:
+                # 40.0 换角度，不是换长短：以前第三种固定是“最短的”，天生最空又不被扣分，选中的一半以上正好是它
+                how = ('角度和 say 真的不一样——换一个切入点（话里的一个具体细节、你自己的看法、能让人接着聊的一句、接梗，挑不一样的），'
+                       '不是把同一句缩短或者换几个字'
+                       + ('；其中一种要是别人多半想不到的接法' if ncand >= 3 else '')
+                       + '；在答事实问题、说你查到的东西时，每种都带上关键的那个数字或名字。')
             alt = ((',\n    "alt": [["第二种说法的原话"]' + (', ["第三种说法的原话"]' if ncand >= 3 else '') + ']'
-                    + f'（写 {ncand - 1} 种，接法和 say 不一样：say 要是接内容（问一个点 / 补一个点），这里就接梗或者接情绪'
-                    + ('，再来一种最短的、几个字的' if ncand >= 3 else '')
-                    + '；在答事实问题时每种都带上关键事实，只是说法、长短不同。'
+                    + f'（写 {ncand - 1} 种，{how}'
                       '数组里只写要发出去的原话：不写“最短：”“换个说法：”这种标签，也不写“贴张表情包”这种打算）')
                    if ncand > 1 else "")
             wy = ('\n    "wy": "（act 是 say 时写）把你最想说的那句先用文言写一遍，只写意思，二十字以内，别管语气",'
@@ -819,10 +856,11 @@ class PromptMixin:
         gnotes = notes_text(self.db, "group_notes", gid)
         selfcore = self.db.get(f'qq_selfcore_{gid}')
         reflect = self.db.get(f'qq_reflect_{gid}')
+        slim = bool(self.gk(gid).get("prompt_slim", True))    # 40.0 瘦身：对这一句话没用的块不放（统计照算，小屋里照样看得到）
         group_bits = [
             (f"# 这个群最近的事和梗（你记得的）\n{gnotes}" if gnotes else ""),
             (f"# 这个群不成文的规矩（照着来）\n{norms}" if norms else ""),
-            (self.rel_graph_block(gid) if hasattr(self, "rel_graph_block") else ""),
+            (self.rel_graph_block(gid) if hasattr(self, "rel_graph_block") and not slim else ""),
             (self.timeline_block(gid) if hasattr(self, "timeline_block") else ""),       # 22.1 群时间线
         ]
         self_bits = [
@@ -831,7 +869,7 @@ class PromptMixin:
             (self.style_block(gid) if hasattr(self, "style_block") else ""),
             (f"# 你自己说过的事（要和这些保持一致）\n{self_txt}" if self_txt else ""),
             (f"# 这一周的你（你自己回想的，最近的小变化）\n{reflect}" if reflect else ""),
-            (self.drift_rx_block() if hasattr(self, "drift_rx_block") else ""),          # 22.0 走样处方
+            (self.drift_rx_block() if hasattr(self, "drift_rx_block") and not slim else ""),          # 22.0 走样处方
         ]
         gnote_b = f"# 关于这个群（把你拉进来的人特意交代的，照着来）\n{gnote}" if gnote else ""
         if self.gk(gid).get("memory_merge", True):
@@ -841,10 +879,9 @@ class PromptMixin:
                      merge_blocks("关于你自己（和这些保持一致）", self_bits, int(self.gk(gid).get("mem_self_chars", 1800) or 1800))]
         else:
             daily = [*group_bits[:2], gnote_b, group_bits[2], *self_bits, group_bits[3]]
-        daily += [
-            f"# 你今天自己的安排（{now:%m-%d} 星期{WEEK[now.weekday()]}）\n{life or '（普通的一天，自由发挥但要前后一致）'}",
-            f"# 日历\n{calendar_hint(now)}",
-        ]
+        if not slim:                                          # 40.0 编出来的“今天的安排”不放了：她没有身体，这些事没发生过
+            daily.append(f"# 你今天自己的安排（{now:%m-%d} 星期{WEEK[now.weekday()]}）\n{life or '（普通的一天，自由发挥但要前后一致）'}")
+        daily.append(f"# 日历（今天 {now:%m-%d} 星期{WEEK[now.weekday()]}）\n{calendar_hint(now)}" if slim else f"# 日历\n{calendar_hint(now)}")
         return daily
 
     async def _weather_prefetch(self, gid: int):
@@ -946,7 +983,7 @@ class PromptMixin:
             return ""
         if not exs:
             return ""
-        return ("# 这种时候你以前接得好的几次（看接法：接的是话里的东西、短、带一点自己的角度。那些事早过去了，别提，也别照搬里面的词）\n"
+        return ("# 这种时候你以前接得好的几次（看接法：抓的是话里一个具体的东西，带了自己的角度或者一样新东西。那些事早过去了，别提，也别照搬里面的词）\n"
                 + "\n".join("- 有人说：" + " / ".join("「" + re.sub(r"\s+", " ", c.split("：", 1)[-1])[:50] + "」" for c in e["ctx"])
                             + f" → 你：「{e['said']}」" for e in exs))
 

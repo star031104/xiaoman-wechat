@@ -24,7 +24,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import re
+import time
+import zlib
 
 from aigroup.chat import policy
 from aigroup.chat.checks import CRITIC_GUIDE, DROP, FAILURE_MODES, JOKE_OK, STYLE_IDX, critic_index
@@ -44,12 +47,12 @@ DROP_PEN = 8.0                   # “这句根本不该说”（〔不说〕那
 PRINCIPLES = policy.judge_list()        # 39.0 四条原则只在 chat/policy.py 写一份（她写稿时看的说法也在那）
 
 
-def principles_text(group_len: int = 10) -> str:
-    return "\n".join(f"{i + 1}. {p.format(L=group_len or 10)}" for i, p in enumerate(PRINCIPLES))
+def principles_text(group_len: int = 10, style: str = "40") -> str:
+    return "\n".join(f"{i + 1}. {p.format(L=group_len or 10)}" for i, p in enumerate(policy.judge_list(style)))
 
 
 def judge_prompt(ctx: str, cands: list[str], *, brief: str = "", read: str = "", mine: str = "", sore: str = "",
-                 mentioned: bool = False, group_len: int = 10) -> str:
+                 mentioned: bool = False, group_len: int = 10, style: str = "40", answer: bool = False) -> str:
     """挑选：每句标毛病（清单）+ 按 4 条原则打 1~5 分 + 选一句（或者不说）。"""
     lines = "\n".join(f"{k + 1}. {c}" for k, c in enumerate(cands))
     return (
@@ -59,7 +62,7 @@ def judge_prompt(ctx: str, cands: list[str], *, brief: str = "", read: str = "",
         + "\n\n" + CRITIC_GUIDE + "\n"
         "（上面是给一句话找毛病的尺度；下面每句都照这个尺度单独看一遍。）\n\n"
         "# 再按这 4 条给每句打 1~5 分（5 = 像个会聊天的群友，1 = 一看就不对）\n"
-        + principles_text(group_len) + "\n\n"
+        + principles_text(group_len, style) + "\n\n"
         + f"# 最近的群聊（最后几条最新）\n{ctx}\n\n"
         + (f"# 最近几句群友话的意思（读过的）\n{read}\n\n" if read else "")
         + (f"{sore}\n（第 24 条对着这里看）\n\n" if sore else "")
@@ -68,14 +71,56 @@ def judge_prompt(ctx: str, cands: list[str], *, brief: str = "", read: str = "",
            if brief else "# 她这次没查资料\n\n")
         + ("# 有人在叫她，这次一定要回一句\n\n" if mentioned else
            "# 没人叫她：都不好、或者这时候插话不如不说，best 就写 0\n\n")
+        + ("# 这一刻有人在问她 / 她刚查完资料：带着具体内容（数字、名字、日期）把话说清楚的那句更好，别挑最短最空的\n\n"
+           if answer and str(style) != "39" else "")
         + f"# 她想发的几种说法\n{lines}\n\n"
         "只输出 JSON：{\"cands\": [{\"k\": 序号, \"kind\": \"事实/看法/玩笑/关心\", \"bad\": 毛病序号（没有写 0）, "
         "\"why\": \"一句话\", \"score\": 1到5}], \"best\": 最好那句的序号（没人叫她、不说更好写 0）}"
     )
 
 
+RANK_WANT = ("抓住了对方话里一个具体的东西（一个细节、一个词、一个数字），不是泛泛地回应",
+             "带了一样新东西：一个信息、她自己的看法或态度、一个梗 / 玩笑、一个能让人接着往下聊的口子",
+             "语气像这个群里的人随手打的字")
+RANK_DONT = ("把对方的话换个说法再同意一遍（“确实”“太真实了”“这谁顶得住”“说得对”）",
+             "谁都能说、放哪都行的空话；只会回一句“X 是啥”“没听过”",
+             "答非所问、接的不是眼下这句；像客服、像念稿、像在总结")
+NOTHING = re.compile(r"^\s*(无|没有|没|none|null|-|—)?\s*[。.]?\s*$", re.I)
+
+
+def judge_prompt_rank(ctx: str, cands: list[str], *, brief: str = "", read: str = "", mine: str = "",
+                      answer: bool = False, taste: str = "") -> str:
+    """40.0 多问一句“群友最想接哪句”：只排序、只写每句带了什么新东西，不找毛病、不打分。
+    找毛病和底分还是 judge_prompt 那一问（事故清单和四条原则，回归集一直在量它），两问同时发，结果在 merge_rank 里合起来。
+    为什么要加这一问：按四条原则各打 1~5 分，几句都“没毛病”时全是 4 分，分不出高下，最后总是长度说了算、挑中最短最空的那句；
+    排序逼它在几句之间比（Verbalized Sampling、HumorRank 都是这个思路：比较比打分稳）。
+    为什么不合成一问：试过。让它一边找毛病一边想“哪句带了新东西”，它会把编出来的具体日期当成“新东西”夸、
+    把换个说法的重复当成“一个口子”放过，回归集 99 条里认出的从 64 条掉到 44 条（补上底分也只回到 61）。"""
+    lines = "\n".join(f"{k + 1}. {c}" for k, c in enumerate(cands))
+    return (
+        "一个人在朋友群里聊天，下面是她想发的几种说法。帮她挑一句最好的——群友最想接的那句。\n"
+        "这几句有没有毛病已经另外查过了，这里只管一件事：把它们从“群友最想接”排到“最不想接”。\n\n"
+        "群友想接的：\n" + "\n".join(f"- {x}" for x in RANK_WANT) + "\n"
+        "群友不想接的：\n" + "\n".join(f"- {x}" for x in RANK_DONT) + "\n"
+        "长短不是标准：短不等于好，长也不等于差——闲聊接一句就够，有人认真问就得把话说清楚。\n"
+        "新东西得是真的：群聊里、她查到的资料里都没有的具体数字、日期、经历是编的，不算新东西；她今天早些时候说过的意思再说一遍也不算。\n"
+        "每句还要写它带了什么新东西（adds）：一个信息 / 一个看法 / 一个梗 / 一个口子，照实写几个字；什么都没带就写“无”。\n\n"
+        + (taste + "\n\n" if taste else "")
+        + f"# 最近的群聊（最后几条最新）\n{ctx}\n\n"
+        + (f"# 最近几句群友话的意思（读过的）\n{read}\n\n" if read else "")
+        + (f"# 她今天早些时候说过的\n{mine}\n\n" if mine else "")
+        + (f"# 她这次刚查到的资料\n{brief}\n\n" if brief else "")
+        + ("# 这一刻有人在问她 / 她刚查完资料：带着具体内容（数字、名字、日期）把话说清楚的那句排前面，别把最短最空的排第一\n\n"
+           if answer else "")
+        + f"# 她想发的几种说法\n{lines}\n\n"
+        "只输出 JSON：{\"cands\": [{\"k\": 序号, \"adds\": \"带了什么新东西（没有写 无）\"}], "
+        "\"rank\": [从最想接到最不想接的序号]}"
+    )
+
+
 def parse_judge(raw: str, n: int) -> dict:
-    """挑选的结果 → {"cands": {k: {"bad", "why", "score", "kind"}}, "best": k 或 0 或 None}。认不出就返回空。"""
+    """挑选的结果 → {"cands": {k: {"bad", "why", "score", "kind"}}, "best": k 或 0 或 None}。认不出就返回空。
+    40.0 排序那一问的回答也用它读：每句多出 pos（排第几，0 = 最想接）和 adds（带了什么新东西，“无” = 空话）。"""
     try:
         d = json.loads(re.search(r"\{.*\}", raw or "", re.S).group(0))
     except Exception:  # noqa: BLE001
@@ -103,29 +148,105 @@ def parse_judge(raw: str, n: int) -> dict:
         if bad == 13:                    # 接错人交给规则（misattrib）：模型分不清谁说的哪句
             bad = 0
         out["cands"][k] = {"bad": bad, "why": str(c.get("why") or "")[:80], "score": sc, "kind": kind[:4]}
+        if "adds" in c:
+            out["cands"][k]["adds"] = "无" if NOTHING.match(str(c.get("adds") or "")) else str(c.get("adds"))[:30]
     try:
         b = int(d.get("best"))
         out["best"] = b if 0 <= b <= n else None
     except (TypeError, ValueError):
         out["best"] = None
+    if isinstance(d.get("rank"), list):                       # 40.0 排序：没排进去的按原顺序接在后面
+        order = []
+        for x in d["rank"]:
+            try:
+                x = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= x <= n and x not in order:
+                order.append(x)
+        if order:
+            order += [k for k in range(1, n + 1) if k not in order]
+            for pos, k in enumerate(order):
+                out["cands"].setdefault(k, {"bad": 0, "why": "", "score": 3.0, "kind": ""})["pos"] = pos
+            out["rank"] = order
     return out
 
 
-def judge_penalty(j: dict | None) -> tuple[float, list[str]]:
-    """挑选给这一句的扣分：分数每差 1 分扣 0.8；犯了清单里的毛病扣 4（风格类的扣 1.5）。"""
+def merge_rank(j: dict, r: dict, n: int) -> dict:
+    """40.0 把排序那一问（r：名次、带了什么新东西）并进找毛病那一问（j：毛病、底分、best）。
+    排序没问成 → 原样返回 j（judge_penalty 看不到名次，就按 39.x 的打分算）；找毛病没问成 → 只有名次，没有毛病和底分。"""
+    if not r or not r.get("rank"):
+        return j
+    out = j if j and j.get("cands") else {"cands": {}, "best": (j or {}).get("best")}
+    for k in range(1, n + 1):
+        rc = (r.get("cands") or {}).get(k) or {}
+        had = k in out["cands"]
+        c = out["cands"].setdefault(k, {"bad": 0, "why": "", "score": 3.0, "kind": ""})
+        if had:
+            c["abs"] = c["score"]                 # 找毛病那一问打的底分：≤2 = 这句本身就不对（judge_penalty 里照扣）
+        c["pos"] = int(rc.get("pos", n - 1))
+        if "adds" in rc:
+            c["adds"] = rc["adds"]
+    out["rank"] = list(r["rank"])
+    return out
+
+
+def judge_penalty(j: dict | None, rank_step: float = 0.7, empty_pen: float = 0.8) -> tuple[float, list[str]]:
+    """挑选给这一句的扣分：犯了清单里的毛病扣 4（风格类的扣 1.5）。
+    打分版（39.x）：分数每差 1 分扣 0.8。排序版（40.0，有名次 pos）：每往后排一名扣 rank_step；什么新东西都没带（adds = 无）再扣 empty_pen；
+    底分 ≤2（这句本身就不对）照打分版的算法再扣——3 分以上不扣，谁先谁后归排序管。"""
     if not j:
         return 0.0, []
-    pen = round((5.0 - float(j.get("score", 3.0))) * 0.8, 2)
     hits = []
+    low = None
+    if "pos" in j:
+        pen = round(int(j["pos"]) * float(rank_step), 2)
+        if j.get("adds") == "无":
+            pen = round(pen + float(empty_pen), 2)
+            hits.append("挑选：没带新东西")
+        if j.get("abs") is not None and float(j["abs"]) <= 2:
+            low = float(j["abs"])
+            pen = round(pen + (5.0 - low) * 0.8, 2)
+    else:
+        pen = round((5.0 - float(j.get("score", 3.0))) * 0.8, 2)
+        low = float(j.get("score", 3.0)) if float(j.get("score", 3.0)) <= 2 else None
     bad = int(j.get("bad") or 0)
     if bad:
         style = bad in STYLE_IDX
         pen += 1.5 if style else 4.0
         mode = FAILURE_MODES[bad - 1].split("（")[0] if 0 < bad <= len(FAILURE_MODES) else "毛病"
         hits.append(f"挑选：{mode}——{j.get('why', '')[:40]}")
-    if float(j.get("score", 3.0)) <= 2:
-        hits.append(f"挑选打 {j['score']:.0f} 分：{j.get('why', '')[:40]}")
+    if low is not None:
+        hits.append(f"挑选打 {low:.0f} 分：{j.get('why', '')[:40]}")
     return pen, hits
+
+
+EMOJI_TOKEN = re.compile(r"\[[^\[\]\s]{1,8}\]")       # [困] [旺柴] [表情包:…] 这种不算字数
+
+
+def said_len(bubbles) -> int:
+    """她这一轮要发的几条合起来几个字：小表情、空白、分条的斜杠不算。"""
+    t = " ".join(bubbles) if isinstance(bubbles, (list, tuple)) else str(bubbles or "").replace(" / ", " ")
+    return len(re.sub(r"\s", "", EMOJI_TOKEN.sub("", t)))
+
+
+def turn_length_penalty(n_chars: int, burst: dict, group_len: int, *, mentioned: bool, answer: bool,
+                        answer_max: float = 90) -> tuple[float, int]:
+    """40.0 按“一轮”量长度 → (扣分, 从多少字开始扣)。
+    - 回答（有人问她 / 让她查、她刚查完）：超过 answer_max 才扣——这一刻要的是内容，不拿闲聊的长度卡它。
+    - 被叫到的闲聊：超过群友一口气的九成位才扣（至少 30 字）。
+    - 没被叫到：超过群友一口气的四分之三位才扣（至少 20 字）。
+    每多出一条消息的量（群友单条中位，至少 6 个字）扣 1.2，最多扣 3。"""
+    if n_chars <= 0:
+        return 0.0, 0
+    if answer:
+        start = float(answer_max or 90)
+    elif mentioned:
+        start = max(30.0, float((burst or {}).get("p90") or 0))
+    else:
+        start = max(20.0, float((burst or {}).get("p75") or 0))
+    unit = max(6.0, float(group_len or 0))
+    return round(min(3.0, max(0.0, (n_chars - start) / unit * 1.2)), 2), int(start)
 
 
 def length_penalty(n_chars: int, group_len: int, mentioned: bool, ratio: float = 3.0) -> float:
@@ -175,8 +296,9 @@ class ChooseMixin:
         return out[:120]
 
     async def judge_cands(self, gid: int, cands: list[list[str]], *, mentioned: bool, web: str = "",
-                          target_uid=None) -> dict:
-        """一次便宜模型调用，给几句一起打分。每小时有上限（和以前的自检共用 critic_per_hour）；失败返回空（只靠规则挑）。"""
+                          target_uid=None, answer: bool = False) -> dict:
+        """便宜模型给几句一起看：找毛病、打底分是一问；排序版（40.0 默认）同时再问一句“群友最想接哪句”。
+        每小时有上限（和以前的自检共用 critic_per_hour，一轮算一次）；都没问成返回空（只靠规则挑）。"""
         if (self.check_mode(gid, "critic") == "off" or not getattr(self, "brain", None) or not hasattr(self, "_critic_ctx")
                 or len(cands) < 1):
             return {}
@@ -185,19 +307,71 @@ class ChooseMixin:
         texts = [" / ".join(c) for c in cands]
         ctx, brief, read, mine, sore = self._critic_ctx(gid, " ".join(texts), web, target_uid)
         L = self.group_len(gid) if hasattr(self, "group_len") else 10
-        prompt = judge_prompt(ctx, texts, brief=brief, read=read, mine=mine, sore=sore, mentioned=mentioned, group_len=L)
+        style = str(self.gk(gid).get("policy_style", "40"))
+        if style != "39" and hasattr(self, "burst_len"):
+            L = int((self.burst_len(gid) or {}).get("p75") or 0) or max(20, 2 * int(L or 10))   # 40.0 一口气的四分之三位
+        g = self.gk(gid)
+        rank = str(g.get("judge_style", "rank")) == "rank"
+        perm = list(range(len(texts)))
+        if rank and g.get("judge_shuffle", True) and len(texts) > 1:
+            # 40.0 打乱给裁判看的顺序（它偏爱排在前面的）；用内容当种子，同样的几句每次打乱得一样
+            random.Random(zlib.crc32("\n".join(texts).encode("utf-8"))).shuffle(perm)
+        shown = [texts[i] for i in perm]
+
+        async def ask(prompt: str, schema: dict, tokens: int) -> str:
+            return await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
+                                                              temperature=0.0, max_tokens=tokens, schema=schema), 10)
+        n = len(texts)
+        # 找毛病 + 底分：39.x 那一问（事故清单、四条原则），打分版和排序版都问它
+        jobs = [ask(judge_prompt(ctx, shown, brief=brief, read=read, mine=mine, sore=sore, mentioned=mentioned, group_len=L,
+                                 style=style, answer=answer), schemas.JUDGE, 120 + 90 * n)]
+        if rank:                                   # 40.0 排序版：同时再问一句“群友最想接哪句”
+            jobs.append(ask(judge_prompt_rank(ctx, shown, brief=brief, read=read, mine=mine, answer=answer,
+                                              taste=self.taste_block(gid) if g.get("judge_taste", True) else ""),
+                            schemas.JUDGE_RANK, 80 + 60 * n))
+        outs = await asyncio.gather(*jobs, return_exceptions=True)
+        for what, o in zip(("挑选（找毛病）", "挑选（排序）"), outs):
+            if isinstance(o, BaseException):
+                log.info("群 %s：%s没成：%s", gid, what, o)
+        j = parse_judge(outs[0], n) if isinstance(outs[0], str) else {}
+        if rank and isinstance(outs[1], str):
+            j = merge_rank(j, parse_judge(outs[1], n), n)
+        if not j or perm == list(range(len(texts))):
+            return j
+        back = {shown_k + 1: orig + 1 for shown_k, orig in enumerate(perm)}          # 裁判看到的序号 → 原来的序号
+        j["cands"] = {back[k]: v for k, v in (j.get("cands") or {}).items() if k in back}
+        if j.get("best"):
+            j["best"] = back.get(j["best"], j["best"])
+        if j.get("rank"):
+            j["rank"] = [back[k] for k in j["rank"] if k in back]
+        return j
+
+    def taste_block(self, gid: int, like: int = 3, dislike: int = 2) -> str:
+        """40.0 群主自己在小屋里打过分的句子，给裁判当口味样本：高分（4、5）的几句、低分（1、2）的几句，每小时换一批。
+        只拿他亲手打的（src 为空）；每天 18 点自动复核的那些是“没毛病”的尺子，不是“有意思”的尺子。没打过分就不给。"""
         try:
-            out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
-                                                             temperature=0.0, max_tokens=120 + 90 * len(texts),
-                                                             schema=schemas.JUDGE), 10)
-        except Exception as e:  # noqa: BLE001
-            log.info("群 %s：挑选没成（只按规则挑）：%s", gid, e)
-            return {}
-        return parse_judge(out, len(texts))
+            rows = self.db.conn.execute(
+                "SELECT said, score FROM qq_human_score WHERE group_id=? AND (src='' OR src IS NULL) AND (score>=4 OR score<=2) "
+                "ORDER BY ts DESC LIMIT 200", (gid,)).fetchall()
+        except Exception:  # noqa: BLE001
+            return ""
+        hi = [str(r["said"]).strip() for r in rows if int(r["score"]) >= 4 and 4 <= len(str(r["said"]).strip()) <= 70
+              and not str(r["said"]).startswith("[")]
+        lo = [str(r["said"]).strip() for r in rows if int(r["score"]) <= 2 and 2 <= len(str(r["said"]).strip()) <= 70
+              and not str(r["said"]).startswith("[")]
+        if len(hi) < 3:
+            return ""
+        rnd = random.Random(int(time.time() // 3600) * 1000 + gid % 1000)
+        hi, lo = rnd.sample(hi, min(like, len(hi))), rnd.sample(lo, min(dislike, len(lo)))
+        return ("# 这个群的人以前给她打过高分的几句（看味道：有态度、有具体的东西；那些事早过去了，和这次的话题没关系）\n"
+                + "\n".join(f"- {x}" for x in hi)
+                + ("\n# 给过低分的几句\n" + "\n".join(f"- {x}" for x in lo) if lo else ""))
 
     async def choose(self, gid: int, cands: list[list[str]], *, recent: list[str], sim: float, qargs: dict, focus=None,
-                     target_uid=None, target_row: dict | None = None, mentioned: bool = False, web: str = "") -> dict:
-        """几句 → {"i": 选中的下标（-1 = 一句都不能用 / 不说）, "score", "hits", "skip", "hard_all", "hard_reasons",
+                     target_uid=None, target_row: dict | None = None, mentioned: bool = False, web: str = "",
+                     answer: bool = False, answer_max: float | None = None, empty_skip: bool = True) -> dict:
+        """empty_skip：这一轮是在接群友的话（不是提醒、答应过的事、冒泡这些她自己要说的）时才传 True——只有这种才会因为“没带新东西”不说。
+        几句 → {"i": 选中的下标（-1 = 一句都不能用 / 不说）, "score", "hits", "skip", "hard_all", "hard_reasons",
         "table": [{k, text, rule, judge, len, total, hard, hits}], "judge"}。"""
         rows = []
         for k, c in enumerate(cands):
@@ -222,26 +396,44 @@ class ChooseMixin:
                          "findings": findings, "shadow": shadow})
         ok = [r for r in rows if not r["hard"]]
         j = await self.judge_cands(gid, [cands[r["k"]] for r in ok], mentioned=mentioned, web=web,
-                                   target_uid=target_uid) if ok else {}
+                                   target_uid=target_uid, answer=answer) if ok else {}
         L = self.group_len(gid) if hasattr(self, "group_len") else 0
+        g = self.gk(gid)
+        by_turn = str(g.get("len_unit", "turn")) == "turn"
+        burst = (self.burst_len(gid) if by_turn and hasattr(self, "burst_len") else {}) or {}
         for n, r in enumerate(ok, 1):
-            jp, jh = judge_penalty((j.get("cands") or {}).get(n))
-            lp = (length_penalty(len(r["text"].replace(" / ", "")), L, mentioned,
-                                 float(self.gk(gid).get("length_max_ratio", 3) or 3))
-                  if self.gk(gid).get("length_match", True) else 0.0)
+            jc = (j.get("cands") or {}).get(n)
+            jp, jh = judge_penalty(jc, float(g.get("rank_step", 0.7) or 0), float(g.get("empty_pen", 0.8) or 0))
+            if jc and "adds" in jc:
+                r["adds"] = jc["adds"]
+            lp, why_len = 0.0, ""
+            if g.get("length_match", True):
+                if by_turn:
+                    # 40.0 拿她这一轮比群友的一口气；有人问她、她刚查完资料时不按闲聊的长度卡
+                    lp, start = turn_length_penalty(said_len(cands[r["k"]]), burst, L, mentioned=mentioned, answer=answer,
+                                                    answer_max=float(answer_max or g.get("answer_len_max", 90) or 90))
+                    why_len = f"太长（这一轮超过 {start} 字）"
+                else:
+                    lp = length_penalty(len(r["text"].replace(" / ", "")), L, mentioned, float(g.get("length_max_ratio", 3) or 3))
+                    why_len = f"太长（群友一般 {L} 字）"
             r["judge"], r["len"] = jp, lp
-            r["hits"] += jh + ([f"太长（群友一般 {L} 字）"] if lp >= 1 else [])
+            r["hits"] += jh + ([why_len] if lp >= 1 else [])
             r["total"] = round(r["rule"] + jp + lp, 2)
         for r in rows:
             r.setdefault("total", None)
-        res = {"table": [{x: r.get(x) for x in ("k", "text", "rule", "judge", "len", "total", "hard", "hits")} for r in rows],
+        res = {"table": [{x: r.get(x) for x in ("k", "text", "rule", "judge", "len", "total", "hard", "hits", "adds")} for r in rows],
                "judge": j, "hard_all": not ok, "hard_reasons": list(dict.fromkeys(h for r in rows for h in r["hard"]))[:4],
-               "rows": rows}
+               "rows": rows, "answer": bool(answer)}
         if not ok:
             res.update(i=-1, score=HARD, hits=res["hard_reasons"], skip=True)
             return res
         best = min(ok, key=lambda r: (r["total"], r["k"]))
         silence = j.get("best") == 0 and not mentioned
+        # 40.0 没人叫她、几句都没带新东西：不说（原则第 1 条——只是换个说法再同意一遍的不发）
+        empty = [r.get("adds") == "无" for r in ok]
+        if empty_skip and not mentioned and not answer and g.get("skip_empty", True) and empty and all(empty):
+            silence = True
+            res["empty"] = True
         res.update(i=best["k"], best=best["k"], score=best["total"], hits=best["hits"],
                    skip=bool(best["total"] >= SKIP_AT or silence), silence=silence)
         return res
@@ -274,8 +466,13 @@ class ChooseMixin:
         """trace 里 quality 一栏：几句、各自扣分、选了哪句。"""
         cands = [{"k": c.get("k"), "text": str(c.get("text") or "")[:80], "rule": c.get("rule"), "judge": c.get("judge"),
                   "len": c.get("len"), "total": c.get("total"), "hard": [str(h)[:40] for h in (c.get("hard") or [])[:2]],
-                  "hits": [str(h)[:50] for h in (c.get("hits") or [])[:4]]} for c in (res.get("table") or [])[:4]]
+                  "hits": [str(h)[:50] for h in (c.get("hits") or [])[:4]],
+                  **({"adds": str(c["adds"])[:20]} if c.get("adds") else {})} for c in (res.get("table") or [])[:4]]
         d = {"chosen": chosen, "skip": bool(res.get("skip")), "silence": bool(res.get("silence")), "cands": cands}
+        if res.get("answer"):                              # 40.0 这一轮按“回答”算的（长度不按闲聊卡）
+            d["answer"] = True
+        if res.get("empty"):                               # 40.0 几句都没带新东西，所以没说
+            d["empty"] = True
         if res.get("wy_k") is not None:                    # 38.4 第几句是文言转白话来的（统计它被挑中的比例）
             d["wy_k"], d["wy"] = res["wy_k"], str(res.get("wy") or "")[:60]
         return json.dumps(d, ensure_ascii=False)

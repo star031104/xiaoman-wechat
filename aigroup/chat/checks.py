@@ -164,6 +164,8 @@ CLOSE_ONLY_RX = re.compile(r"别(再)?提了|别(再)?问了|别说了|换个话
 # ---- 问 / 叮嘱 ----
 ASK_RX = re.compile(r"[？?]|(了吗|了没|没有|吗|呢|啥时候|几点|多少|咋样|怎么样|赢了没|打完了|结束了)$|"
                     r"(出了没|出来没|怎么样了|咋样了|后来呢|后来怎么|结果呢|赢没赢|发了没|弄完没|搞定没)")
+NUM_TOKEN = re.compile(r"\d+(?:[.:：\-/]\d+)*[%万千亿wk]?|[零一二两三四五六七八九十百千万亿几半]{2,}(?:多|来)?[个万千亿块元分秒天岁%]?")   # 40.0
+RECALL_RX = re.compile(r"不是.{1,14}(吗|嘛|么)|不是说")          # 40.0 反问着提起一件记得的事（不是在追问结果）
 # 31.2 引着她的原话质疑（“[回复你的「……」] ？”“你再看一下呢”）：不管隔了多久，都算在纠正她（10-28 08:38 被追问，她“我再瞅瞅”就没了下文）
 QUOTED_CHALLENGE = re.compile(r"^\s*\[回复你的「[^」]*」?\]\s*(@\S+\s*)?([？?]{1,4}|你?再看(一下|一眼|看|下)?呢?|你?确定(吗|？|\?)?|真的(吗|假的)?|"
                               r"哪来的|哪儿来的|谁说的|有依据吗|依据呢|来源呢|出处呢|不对吧|你认真的(吗)?|是吗)\s*[？?。!！~～]*\s*$")
@@ -705,6 +707,7 @@ class ChecksMixin:
         tc0 = str((target_row or {}).get("content") or "")
         recent = [r for r in self._rows(gid, 10) if r["role"] == "user"]
         recent_txt = " ".join(str(r["content"] or "") for r in recent)
+        spoke = {int(r["user_id"] or 0) for r in recent}
         for uid in names:
             try:
                 u = int(uid)
@@ -712,10 +715,16 @@ class ChecksMixin:
                 continue
             if u == int(target_uid):
                 continue
+            present = u in spoke
             if tc0 and any(a and len(a) >= 2 and a in tc0 for a in self.names_of(gid, u)):
                 continue                                    # 36.0 他那句里就说到了这个人（“今天小王生日”）：叫他不算叫错
             for n in self.names_of(gid, u):
                 if n and len(n) >= 2 and n not in mine and n in text[:12] and n not in recent_txt:
+                    if present and not re.search(re.escape(n) + r"[，,、\s]*你", text[:20]):
+                        # 40.0 他就在这段聊天里（最近 10 条里说过话）：回 A 的时候提到他、顺口叫他一声不算叫错人
+                        # （“我也想问，老张来个菜名”“升级费老板出”都被判过叫错人，杀掉的是最像群友的那句）；
+                        # 冲着他说“你……”才算（“老张你也太拼了”，可喊累的是小王）
+                        continue
                     tn = names.get(str(target_uid), "他")
                     return f"叫错人了：你在回{tn}，嘴里叫的是「{n}」"
         if target_row and target_row.get("content"):
@@ -905,6 +914,8 @@ class ChecksMixin:
             c = clause.strip()
             if not c or not ASK_RX.search(c):
                 continue
+            if RECALL_RX.search(c):
+                continue            # 40.0 “你不是不吃海鲜吗”是拿她记得的事来接眼下的话，不是追问旧事的结果
             terms = content_terms(c)
             if not terms or any(x in recent for x in terms):
                 continue
@@ -1151,6 +1162,26 @@ class ChecksMixin:
                 log.info("群 %s 检查（只记录）%s：%s", gid, name, why)
         return out
 
+    def said_numbers(self, gid: int, text: str, shown=None, hours: float = 12, k: int = 4) -> str:
+        """40.0 她想说的话里的数字 / 数量（“0-5”“四五十万”“98.6”），今天更早的群聊里谁说过：把那几句原话找出来给裁判看。
+        裁判只看得到最近 10 条，接三小时前的梗（“省了四五十万的分拣费”）、引群里刚说过的比分，都被当成“没出处的数字”扣到底。"""
+        toks = list(dict.fromkeys(NUM_TOKEN.findall(TAG.sub("", str(text or "")))))
+        toks = [t for t in toks if len(t) >= 2][:6]
+        if not toks:
+            return ""
+        seen = {int(r["id"]) for r in (shown or []) if r["id"]}
+        names = self.names(gid)
+        out = []
+        for r in self.db.conn.execute("SELECT id, user_id, name, role, content FROM qq_group_messages WHERE group_id=? AND ts>? "
+                                      "ORDER BY id DESC LIMIT 400", (gid, time.time() - hours * 3600)).fetchall():
+            c = str(r["content"] or "")
+            if int(r["id"]) in seen or r["role"] != "user" or not any(t in c for t in toks):
+                continue
+            out.append(f"{names.get(str(r['user_id']), r['name'])}：{ctx_cut(c)}")
+            if len(out) >= k:
+                break
+        return "\n".join(reversed(out))
+
     def _critic_ctx(self, gid: int, text: str, web: str = "", target_uid=None) -> tuple[str, str, str, str, str]:
         """自检 / 挑句子共用的上下文：(最近 10 条聊天, 查到的资料, 读懂的意思, 她今天说过的, 这几天谁难过过)。"""
         names = self.names(gid)
@@ -1159,6 +1190,12 @@ class ChecksMixin:
         ctx = "\n".join(f"{'你' if r['role'] == 'assistant' else (lab.get(int(r['user_id'] or 0)) or names.get(str(r['user_id']), r['name']))}"
                         f"：{ctx_cut(str(r['content'] or ''))}" for r in rows10)
         brief = re.sub(r"\s+", " ", str(web or "")).strip()[:1500]
+        try:
+            said = self.said_numbers(gid, text, rows10)
+        except Exception:  # noqa: BLE001
+            said = ""
+        if said:
+            ctx += "\n（今天早些时候群里说过、和这几句里的数字对得上的原话：这些数字不算她编的）\n" + said
         if hasattr(self, "videos_block") and re.search(r"视频|那段|画面|弹幕|UP|up主", ctx + " " + str(text or "")):
             # 39.1 她点开看过的视频也给裁判看：不然她聊视频里的内容，会被当成“没看过却说得像看过”，挑中的总是最空的那句
             try:

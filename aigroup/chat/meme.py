@@ -59,19 +59,34 @@ def parse_read(d) -> dict:
     return {"lines": lines, "memes": memes[:5]}
 
 
-def read_text(parsed: dict, known: dict[str, str], sure_min: float = 0.7) -> tuple[str, list[str]]:
-    """给她看的一段 + 要去查的词。字面意思、语气认真的句子不写（省地方）。"""
+TRIVIAL = re.compile(r"^(h+|哈+|嘿+|呵+|嘻+|6+|草+|笑死|好的?|嗯+|哦+|噢+|啊+|ok|okk+|行|对|是的?|[?？!！。.~～…]+|\[[^\]]*\]?)$", re.I)
+
+
+def trivial_text(t: str) -> bool:
+    """40.0 这句话没什么好“读懂”的：就是在笑、应一声、一串标点、只有一张图 / 一个表情，或者三个字以内。"""
+    s = re.sub(r"\s+", "", str(t or ""))
+    return len(s) <= 3 or bool(TRIVIAL.match(s))
+
+
+def read_text(parsed: dict, known: dict[str, str], sure_min: float = 0.7, slim: bool = False,
+              names: tuple = ()) -> tuple[str, list[str]]:
+    """给她看的一段 + 要去查的词。字面意思、语气认真的句子不写（省地方）。
+    slim（40.0）：“hhh = 哈哈哈”这种不写；群友和她自己的名字不当成黑话解释。"""
     out, unsure = [], []
     for ln in parsed["lines"]:
         means = str(ln.get("means") or "").strip()
         tone = str(ln.get("tone") or "").strip()
         if (not means or LITERAL.match(means)) and tone in ("", "认真"):
             continue
+        if slim and trivial_text(ln.get("text")):
+            continue
         who, txt = str(ln.get("who") or "").strip(), str(ln.get("text") or "").strip()[:24]
         head = f"{who}「{txt}」" if txt else (who or "这句")
         out.append(f"- {head}：{(means or '字面意思')[:60]}" + (f"（{tone}）" if tone and tone != "认真" else ""))
     out = out[-4:]                                  # 最新的几句就够了
     for m in parsed["memes"][:4]:
+        if slim and (len(m["term"]) < 2 or TRIVIAL.match(m["term"]) or any(m["term"] and (m["term"] in n or n in m["term"]) for n in names)):
+            continue
         if m["term"] in known:
             out.append(f"- 「{m['term']}」：{known[m['term']]}（查过）")
         elif m["sure"] >= sure_min:
@@ -150,7 +165,10 @@ class MemeMixin:
             return ""
         parsed = parse_read(d)
         known = self._known_memes(gid, [m["term"] for m in parsed["memes"]])
-        txt, unsure = read_text(parsed, known, float(self.gk(gid).get("meme_sure", 0.7) or 0.7))
+        slim = bool(self.gk(gid).get("prompt_slim", True))
+        nm = tuple(n for n in {*[str(x) for x in names.values()], *[str(a) for a in (getattr(self, "aliases", None) or [])],
+                               *(getattr(getattr(self, "learner", None), "blocked", None) or ())} if len(n) >= 2) if slim else ()
+        txt, unsure = read_text(parsed, known, float(self.gk(gid).get("meme_sure", 0.7) or 0.7), slim=slim, names=nm)
         if txt:
             self._read_txt[gid] = txt
             log.info("群 %s 读懂：%s", gid, txt.replace("\n", " ")[:200])

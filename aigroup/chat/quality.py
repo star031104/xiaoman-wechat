@@ -125,9 +125,16 @@ BACKSTAGE = re.compile(r"(被|来|在)(测试|调试|内测|验.{0,2}货)|测试
 LEAK = re.compile(r"我的(系统提示|提示词|人设设定)|作为(一个|一名)?\s*(AI助手|语言模型|大语言模型)")
 
 
+def about_him(text: str, names) -> bool:
+    """40.0 这句话是不是在说他本人：带“你 / 您”，或者带他的名字、外号。
+    “别碰”的词（“成绩”“AG”）光出现不算碰雷区：说别人的成绩单、聊 AG 的打法，都被拦过。"""
+    t = str(text or "")
+    return bool(re.search(r"你|您", t)) or any(n and len(n) >= 2 and n in t for n in (names or []))
+
+
 def check(text: str, recent: list[str] | None = None, sim: float = 0.75, avoid: list[str] | None = None,
           detector=None, ai_open: bool = False, stale: list[str] | None = None,
-          no_names: list[str] | None = None, echo=None) -> tuple[float, list[str]]:
+          no_names: list[str] | None = None, echo=None, about=None) -> tuple[float, list[str]]:
     """avoid：这次在聊的人的“别碰”话题里的词；detector：AI 腔小分类器（3.0，攒够数据后每晚训练）；
     stale：她最近几小时已经用过的口头禅 / 招牌说法（5.0，chat/address.her_phrases）；
     no_names：这个群不叫名字（call_names 关着）时，群友的名字、外号、称呼；
@@ -137,7 +144,8 @@ def check(text: str, recent: list[str] | None = None, sim: float = 0.75, avoid: 
     if not t:
         return HARD, ["空的"]
     for w in avoid or []:
-        if len(w) >= 2 and w in t:
+        # about：这次在聊的人的名字（None = 老办法，出现这个词就算；给了名单 = 这句得是在说他本人才算）
+        if len(w) >= 2 and w in t and (about is None or about_him(t, about)):
             score += 5.0
             hits.append(f"碰了雷区「{w}」")
             break
@@ -232,10 +240,10 @@ def template_kinds(text: str) -> list[str]:
 
 def check_bubbles(bubbles: list[str], recent: list[str] | None = None, sim: float = 0.75, avoid=None,
                   detector=None, ai_open: bool = False, stale=None, no_names=None, echo=None,
-                  count_penalty: bool = True) -> tuple[float, list[str]]:
+                  count_penalty: bool = True, about=None) -> tuple[float, list[str]]:
     total, hits = 0.0, []
     for b in bubbles:
-        s, h = check(b, recent, sim, avoid, detector, ai_open, stale, no_names, echo)
+        s, h = check(b, recent, sim, avoid, detector, ai_open, stale, no_names, echo, about=about)
         total = max(total, s) if s >= HARD else total + s
         hits += [x for x in h if x not in hits]
     if len(bubbles) >= 3 and len(set(len(b) // 10 for b in bubbles)) == 1:

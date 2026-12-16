@@ -121,7 +121,7 @@ def test_shadow_respects_daily_cap(cfg, brain):
 
 # ---------------- 软额度 ----------------
 def test_budget_soft_only_for_window_and_strong(cfg, brain):
-    gc, _ = _gc(cfg, brain)
+    gc, _ = _gc(cfg, brain, budget_mode="soft")
     now = time.time()
     win = "这 4 小时主动额度用完（6/6）"
     assert gc.budget_soft(GROUP, "当天主动额度用完（15/15）", p=0.9, thr=0.3, now=now) == ""     # 当天的总额度是硬的
@@ -188,7 +188,9 @@ def test_ops_review_and_llm_issues(cfg, brain):
 def test_policy_single_source(cfg, brain):
     from aigroup.chat import choose, policy
     assert choose.PRINCIPLES == policy.judge_list() and len(policy.PRINCIPLES) == 4
-    assert "{L}" in policy.PRINCIPLES[2]["judge"]
-    for p in policy.PRINCIPLES:
+    for style, ps in (("40", policy.PRINCIPLES), ("39", policy.PRINCIPLES_39)):
+        assert len(ps) == 4 and "{L}" in ps[2]["judge"]
+        assert policy.speaker_text(style).splitlines()[0].startswith("  1. 接话题本身")
+    for p in policy.PRINCIPLES_39:                          # 39.x 的原文一字没动
         assert p["speaker"].startswith(p["name"]) and p["judge"].startswith(p["name"])
-    assert policy.speaker_text().splitlines()[0].startswith("  1. 接话题本身")
+    assert "带一样新东西" in policy.speaker_text() and "带一样新东西" not in policy.speaker_text("39")

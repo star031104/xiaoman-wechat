@@ -82,6 +82,16 @@ SCHEMAS = {
         "parameters": {"type": "object", "properties": {
             "city": {"type": "string", "description": "城市名，比如 珠海、Tokyo"},
         }, "required": ["city"]}},
+    "forum": {
+        "description": "看社区里大家真实在说什么（帖子、分数、评论数，还能点进去看热评）：hn = Hacker News，reddit = Reddit，"
+                       "github = GitHub（仓库和 issue），v2ex = V2EX。问“社区评价 / 口碑 / 大家怎么看 / 有没有翻车”时比搜新闻稿准；"
+                       "国外社区用英文搜。先 query 搜帖子，再把结果里的 thread 编号填进 thread 看那个帖子下面的热评。",
+        "parameters": {"type": "object", "properties": {
+            "source": {"type": "string", "enum": ["hn", "reddit", "github", "v2ex"]},
+            "query": {"type": "string", "description": "搜什么（国外社区写英文，比如 DeepSeek V4 coding benchmark）"},
+            "days": {"type": "integer", "description": "只要最近几天的帖子；0 = 不限"},
+            "thread": {"type": "string", "description": "看一个帖子的热评：填搜索结果里的 thread（比如 hn:12345），或者帖子网址；填了就不用 query"},
+        }, "required": ["source"]}},
     "calc": {
         "description": "算数：只认数字、+ - * / // % **、括号和 sqrt / log / round / abs / min / max。换算汇率、算比例、算差多少用这个，别心算。",
         "parameters": {"type": "object", "properties": {
@@ -90,6 +100,7 @@ SCHEMAS = {
 }
 
 DEFAULT = ["web_search", "scores", "read_url", "recall", "bili", "esports", "weather", "calc"]
+DEEP = ["web_search", "read_url", "forum", "bili", "esports", "scores", "calc"]      # 40.0 认真查的子研究员用的（多一个看社区帖子）
 
 # 20.1 一次研究里搜过的词（tool_loop 开始时换一份新的；同一轮并行的几个调用共用）
 import contextvars  # noqa: E402
@@ -216,6 +227,7 @@ class Toolbox:
         self.tz = tz
         self._bili = None
         self._lp = None
+        self._forums = None
         self.video_cache = video_cache
 
     def names(self, recall: bool | None = None) -> list[str]:
@@ -226,6 +238,13 @@ class Toolbox:
 
     def schemas(self, recall: bool | None = None) -> list[dict]:
         return schemas(self.names(recall))
+
+    def forums(self):
+        if self._forums is None:
+            from aigroup.net.forums import Forums
+            net = dict((self.cfg or {}).get("net") or {})
+            self._forums = Forums(self.links, reddit=(net.get("reddit_id") or "", net.get("reddit_secret") or ""))
+        return self._forums
 
     def bili(self):
         if self._bili is None:
@@ -296,6 +315,23 @@ class Toolbox:
                     url = f"https://www.bilibili.com/video/{bv}"
         if re.search(r"BV[0-9A-Za-z]{10}", url) and ("bilibili.com" in url or "b23.tv" in url):
             return await self.t_bili({"action": "video", "bv": url, "at": a.get("find") or ""})
+        from aigroup.net.forums import TWEET_RE, format_thread
+        if TWEET_RE.search(url) and hasattr(self.links, "_get"):       # 40.0 X 上的一条帖子：网页要登录，走它给嵌入用的公开接口
+            try:
+                tw = await self.forums().tweet(url)
+            except Exception as e:  # noqa: BLE001
+                log.info("X 的帖子没读到 %s：%s", url, str(e)[:80])
+                tw = {}
+            if tw:
+                return format_thread(tw)
+        if re.search(r"news\.ycombinator\.com/item\?id=\d+|reddit\.com/(?:r/[^/]+/)?comments/[a-z0-9]+", url) and hasattr(self.links, "_get"):
+            try:                                                       # 40.0 HN / Reddit 的帖子：直接拿帖子和热评（网页是脚本加载的）
+                th = await self.forums().thread(url)
+            except Exception as e:  # noqa: BLE001
+                log.info("帖子没读到 %s：%s", url, str(e)[:80])
+                th = {}
+            if th and (th.get("title") or th.get("text")):
+                return format_thread(th)
         m = re.match(r"https?://(?:www\.)?liquipedia\.net/([a-z0-9]+)/([^?#]+)", url)
         if m and m.group(2) not in ("api.php",):                  # Liquipedia 网页不让直接抓：走它的 API
             from urllib.parse import unquote
@@ -371,6 +407,28 @@ class Toolbox:
         return (f'<资料 来源="Open-Meteo" 日期="今天">\n{city}（{g.get("admin", "")}）：现在 {wx["now"]}；'
                 f"今天 {t['text']} {t['min']}~{t['max']}°C，降水概率 {t['rain']}%，风 {t['wind']} km/h；"
                 f"明天 {m['text']} {m['min']}~{m['max']}°C，降水概率 {m['rain']}%\n</资料>")
+
+    async def t_forum(self, a: dict) -> str:
+        from aigroup.net.forums import NAMES, SOURCES, format_posts, format_thread
+        src = str(a.get("source") or "").lower().strip()
+        if src not in SOURCES:
+            return f"（source 只能是 {' / '.join(SOURCES)}）"
+        f = self.forums()
+        ref = str(a.get("thread") or "").strip()
+        try:
+            if ref:
+                return format_thread(await f.thread(ref if ":" in ref or ref.startswith("http") else f"{src}:{ref}"))
+            q = str(a.get("query") or "").strip()
+            if not q:
+                return "（要写 query，或者填 thread 看一个帖子）"
+            try:
+                days = max(0, min(3650, int(a.get("days") or 0)))
+            except (TypeError, ValueError):
+                days = 0
+            return format_posts(await f.search(src, q, days), src)
+        except Exception as e:  # noqa: BLE001
+            site = {"hn": "news.ycombinator.com", "reddit": "reddit.com", "github": "github.com", "v2ex": "v2ex.com"}[src]
+            return f"（{NAMES[src]} 这次没打开：{str(e)[:70]}；改用 web_search 带 site={site} 搜）"
 
     async def t_calc(self, a: dict) -> str:
         return calc(str(a.get("expr") or ""))

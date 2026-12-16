@@ -601,7 +601,7 @@ class Memory:
             fused = rrf(ranked, by_strength)
             k = k_facts if any(cs[i] >= STRONG_CONF for i in ranked) else 1
             pick = sorted(fused, key=lambda i: -fused[i])[:k]
-            out["facts"] = [dict(frows[i]) for i in pick]
+            out["facts"] = [{**dict(frows[i]), "_conf": round(float(cs[i]), 3)} for i in pick]      # 40.0 对得有多准也带出去
             for i in pick:                                    # 只记“什么时候给过她”（冷却、统计用），不加强
                 self.db.conn.execute("UPDATE qq_facts SET hits=hits+1, last_hit=? WHERE id=?", (now, frows[i]["id"]))
             self.db.conn.commit()

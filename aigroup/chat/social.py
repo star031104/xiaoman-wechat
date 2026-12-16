@@ -22,6 +22,10 @@ META = re.compile(r"门控|小屋(里|的|上)|提示词|系统提示|我的(代
                   r"(我|她)(被)?(重启|部署|更新)(了|过)|(那|这)篇(报告|分析)(里|写)|"
                   # 31.2 10-29 19:14“两个月，够我更新好几版了”
                   r"(够我|我又|我得|我刚)(更新|迭代|升级|重写)|更新(好|了)?几版|新版本的我|上一版的我|(我|她)(这|上)一?版(本)?(的|里)")
+# 40.0 上面最后两行是“拿自己会升级、有版本开玩笑”，不是真的幕后：群里正聊到 AI / 模型 / 升级时不算（ai_jokes）
+META_SELF = re.compile(r"(我|她)(被)?(重启|部署|更新)(了|过)|(够我|我又|我得|我刚)(更新|迭代|升级|重写)|更新(好|了)?几版|新版本的我|"
+                       r"上一版的我|(我|她)(这|上)一?版(本)?(的|里)")
+AI_TALK = re.compile(r"升级|更新|版本|模型|(?<![A-Za-z])AI(?![A-Za-z])|GPT|token|机器人|取代|智能体|agent", re.I)
 # 身份一致：公开是 AI、人设没写线下生活（life: free）时，不编自己在做线下的事
 OFFLINE = re.compile(r"我(刚|才|正|正在|在|要去|得去|还在|马上要?|这就去?)(交稿|赶稿|上课|下课|上班|下班|吃饭|做饭|洗澡|出门|逛街|健身|跑步|"
                      r"通勤|坐地铁|开会|买菜|拿快递|取快递|遛狗)|我(刚|才)?(吃完|下课|下班|到家|出门|起床)(了|啦)|"
@@ -166,7 +170,8 @@ class SocialMixin:
                 and float(two[0]["ts"]) - float(two[1]["ts"]) >= gap):
             parts.append(f"刚回来（离开{(float(two[0]['ts']) - float(two[1]['ts'])) / 3600:.0f}小时，中间的没看到）")
         spec = self.spec_of(gid, uid) if hasattr(self, "spec_of") and self.gk(gid).get("person_spec", True) else {}
-        no = [*([str(prof["别碰"])[:16]] if prof.get("别碰") else []), *[str(x) for x in (spec.get("tease_no") or [])[:2]]]
+        from aigroup.memory.people import _cut
+        no = [*([_cut(prof["别碰"], 22)] if prof.get("别碰") else []), *[_cut(x, 26) for x in (spec.get("tease_no") or [])[:2]]]
         if no and drop != "card_avoid":
             parts.append("别碰：" + "、".join(no))
         if spec.get("tease_ok") and drop != "card_tease":
@@ -204,13 +209,20 @@ class SocialMixin:
         if META.search(text):
             # 21.1.1：群友自己在聊她的机制（10-22 有人把机制说明贴进了群）时，她可以接着聊，不算“说幕后”
             recent = " ".join(str(r["content"] or "") for r in self._rows(gid, 10) if r["role"] == "user")
-            if not (META.search(recent) or re.search(r"机制|提示词|代码|小屋|标注|门控|怎么做的|怎么实现", recent)):
+            only_self = not META.search(META_SELF.sub("", text))       # 这句里只有“我会升级 / 我这一版”这类自嘲
+            joke_ok = only_self and self.gk(gid).get("ai_jokes", True) and AI_TALK.search(recent)
+            if not (joke_ok or META.search(recent) or re.search(r"机制|提示词|代码|小屋|标注|门控|怎么做的|怎么实现", recent)):
                 out.append("说了幕后的事（小屋、标注、门控、提示词这些别提）")
         if getattr(p, "ai_open", False) and str(getattr(p, "life", "") or "free") == "free" and OFFLINE.search(text):
             out.append("编了线下的事（你没有线下生活：别说自己在上课、吃饭、出门、交稿）")
         if hasattr(self, "avoid_words"):
             av = self.avoid_words(gid, focus, None) + (self.spec_avoid(gid, list(focus or [])) if hasattr(self, "spec_avoid") else [])
             hit = next((w for w in av if w and w in text), "")
+            if hit and self.gk(gid).get("avoid_about_only", True) and hasattr(self, "names_of"):
+                from aigroup.chat.quality import about_him
+                who = [n for u in (focus or []) if isinstance(u, int) and u > 0 for n in self.names_of(gid, u)]
+                if not any(about_him(b, who) and any(w and w in str(b) for w in av) for b in bubbles):
+                    hit = ""                 # 40.0 这个词出现了，但这句不是在说他本人（说别人的成绩、聊 AG 的打法）
             if hit:
                 out.append(f"碰了雷区（{hit}）")
         if TEASE.search(text) and hasattr(self, "state_of"):
@@ -269,12 +281,48 @@ class SocialMixin:
         self.db.set(key, {"date": today, "len": med, "n": len(lens)})
         return med
 
+    def burst_len(self, gid: int, days: float = 3, gap: float = 90.0) -> dict:
+        """40.0 近 days 天群友“一口气”说多长：同一个人隔不到 gap 秒连着发的几条合起来算一口气（每天算一次缓存）。
+        返回 {"med", "p75", "p90", "n"}；样本不够（< 20 口气）返回空字典。群友是连发几条才说完一件事的：
+        单条中位 8 个字，一口气中位 12、四分之三以内 20、九成以内 31。"""
+        key = f"qq_burstlen_{gid}"
+        today = f"{self.brain.now():%Y-%m-%d}"
+        c = self.db.get(key) or {}
+        if c.get("date") == today and c.get("n", 0) >= 20:
+            return c
+        rows = self.db.conn.execute("SELECT user_id, ts, content FROM qq_group_messages WHERE group_id=? AND role='user' AND ts>? "
+                                    "ORDER BY id", (gid, time.time() - days * 86400)).fetchall()
+        bursts, cur_uid, cur_ts, cur_len = [], None, 0.0, 0
+        for r in rows:
+            n = len(re.sub(r"\[[^\]]*\]|https?://\S+|\s", "", str(r["content"] or "")))
+            if cur_uid is not None and r["user_id"] == cur_uid and float(r["ts"]) - cur_ts < gap:
+                cur_len += n
+            else:
+                if cur_len > 0:
+                    bursts.append(cur_len)
+                cur_uid, cur_len = r["user_id"], n
+            cur_ts = float(r["ts"])
+        if cur_len > 0:
+            bursts.append(cur_len)
+        bursts.sort()
+        m = len(bursts)
+        out = {"date": today, "n": m, "med": bursts[m // 2] if m else 0, "p75": bursts[int(m * 0.75)] if m else 0,
+               "p90": bursts[min(m - 1, int(m * 0.9))] if m else 0}
+        if m < 20:
+            return {}                         # 样本不够先不缓存：攒够了当天就能用上
+        self.db.set(key, out)
+        return out
+
     def length_block(self, gid: int) -> str:
         if not self.gk(gid).get("length_match", True):
             return ""
         L = self.group_len(gid)
         if not L:
             return ""
+        b = self.burst_len(gid) if str(self.gk(gid).get("len_unit", "turn")) == "turn" else {}
+        if b:                                # 40.0 拿“一口气”当尺子：群友是连着发两三条才说完一件事的
+            return (f"- 这个群大家一条一般 {L} 个字左右，一件事连着发两三条、合起来 {b['med']}~{b['p75']} 个字。闲聊接话照这个长短；"
+                    "有人问你事、你查到了东西要讲的时候，把话说清楚，不用硬缩。")
         return (f"- 这个群大家一条一般 {L} 个字左右。short 就是一条 {max(6, 2 * L)} 个字以内；"
                 "不用每句都比别人长，能短就短（被认真问到时照常说清楚）。")
 

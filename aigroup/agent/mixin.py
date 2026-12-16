@@ -326,7 +326,7 @@ def verify_citations(d: dict, tool_text: str) -> int:
     return n
 
 
-def brief_block(goal: str, d: dict, fresh: bool = True) -> str:
+def brief_block(goal: str, d: dict, fresh: bool = True, asked: bool = False) -> str:
     """简报 → 放进她提示词里的一段。21.0：先给一句结论，再给一条条说法（标把握），再冲突 / 辟谣 / 没查到，最后告诉她这次怎么说。"""
     head = (f"# 你刚在手机上查了一下：{goal}" if fresh else f"# 你刚才查过的（还记得）：{goal}")
     if d.get("as_of"):
@@ -399,6 +399,8 @@ def brief_block(goal: str, d: dict, fresh: bool = True) -> str:
     if say:
         lines.append("这次怎么说：" + "；".join(say) + "。")
     lines.append(P.BRIEF_HOWTO)
+    if asked and fresh and (d.get("answer_points") or d.get("premise")):
+        lines.append(P.BRIEF_ASKED)               # 40.0 被叫去查的：查到的要说出来，别缩成一句评语
     return "\n".join(lines)
 
 
@@ -586,6 +588,10 @@ class AgentMixin:
         led = self.ledger_block(gid, recent_text)          # 20.2 账本里还有效的：够答就不用再查
         if led:
             rec_txt += "\n" + led
+        deep_on = hasattr(self, "deep_on") and self.deep_on(gid)
+        reports = self.deep_sessions(gid) if deep_on else []      # 40.0 一天内认真查过的报告
+        if deep_on and (reports or self.deep_running(gid)):
+            rec_txt = (self.deep_recent_text(gid) + "\n" + rec_txt).strip()
         focus = (f"{'有人在叫她，' if mentioned else '她想接一句，'}最新一条是 {asker['name']} 说的。"
                  f"说这句话的人（“我”）是：{asker['name']}")
         try:
@@ -598,13 +604,18 @@ class AgentMixin:
                                                                  focus=focus, now=self._now_text())}]
         t0 = time.time()
         try:
-            m = await self.brain.llm.chat_tools(msgs, P.ROUTER_TOOLS, role="helper", thinking=False, max_tokens=500)
+            m = await self.brain.llm.chat_tools(msgs, P.ROUTER_TOOLS + ([P.REPORT_TOOL] if reports else []), role="helper",
+                                                thinking=False, max_tokens=500)
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：判断要不要办事失败：%s", gid, e)
             return None
         calls = m.get("tool_calls") or []
         if not calls:
             tlog.info("群 %s 想一想：不用办事（%.1fs）", gid, time.time() - t0)
+            hit = self.deep_match(gid, str(asker["content"] or "")) if (reports and mentioned) else None
+            if hit is not None:                           # 40.0 被叫到、话里提到了认真查过的那件事：报告给她
+                from aigroup.agent.deep import deep_block
+                return deep_block(hit, fresh=False) + ("\n\n" + led if led else "")
             if recent and time.time() - recent[0]["ts"] < 30 * 60:
                 return brief_block(recent[0]["goal"], recent[0]["brief"], fresh=False) + ("\n\n" + led if led else "")
             return led
@@ -614,6 +625,22 @@ class AgentMixin:
         for tc in calls:
             name, args = tc["function"]["name"], parse_args(tc["function"].get("arguments"))
             tlog.info("群 %s 想一想：%s %s", gid, name, json.dumps(args, ensure_ascii=False)[:120])
+            if name == "use_report" and reports:          # 40.0 追问认真查过的事：照报告答
+                from aigroup.agent.deep import deep_block
+                try:
+                    k = max(1, min(len(reports), int(args.get("which") or 1)))
+                except (TypeError, ValueError):
+                    k = 1
+                blk = deep_block(reports[k - 1], fresh=False)
+                if blk not in reused_l:
+                    reused_l.append(blk)
+                continue
+            if name == "research" and str(args.get("depth") or "") == "report" and str(args.get("goal") or "").strip():
+                blk = self.deep_start(gid, str(args["goal"]).strip()[:160], dict(asker), mentioned) if deep_on else None
+                if blk is not None:                       # 40.0 认真查：后台跑，这一轮她先回一句
+                    reused_l.append(blk)
+                    continue
+                args = {**args, "depth": "deep"}          # 接不了（没开 / 到上限 / 不是有人让查的）：退回普通的深查
             if name == "research" and len(researches) < n_par and str(args.get("goal") or "").strip():
                 # 30.1 一次要查两件（“核实截图”+“判断有没有诚意”）：两件一起查，以前只查第一件
                 same = self._similar_brief(gid, str(args.get("goal") or ""))
@@ -749,7 +776,7 @@ class AgentMixin:
         self.ledger_write(gid, d)
         if g.get("remember_web", True) and d.get("confidence") != "low" and d.get("claims"):   # 25.1 只记查到的事实，不记她的判断
             self._spawn(self.learn(gid, goal, [{"title": goal, "snippet": "；".join(d["answer_points"][:3])}]))
-        return brief_block(goal, d)
+        return brief_block(goal, d, asked=bool(mentioned and g.get("brief_asked", True)))
 
     async def sports_brief(self, gid: int, text: str) -> str:
         """34.1 和这句话有关的赛程比分（直播吧、腾讯赛事、vlr.gg、Liquipedia；见 aigroup/net/sports.py）。"""
@@ -766,6 +793,36 @@ class AgentMixin:
         if out:
             log.info("群 %s 赛事数据：%s", gid, out.splitlines()[0][:80])
         return out
+
+    def live_block(self, gid: int, text: str) -> str:
+        """40.0 群里正在聊比赛：把赛事数据接口的赛程比分带上，她才接得上“谁赢了 / 几比几 / 下一场打谁”。
+        数据在后台拉（隔 sports_live_seconds 秒一次），这一轮用上次拉到的；比赛夜一聊几十条，第二句起就有了。"""
+        g = self.gk(gid)
+        if not g.get("sports_live", True) or not g.get("sports_data", True) or not str(text or "").strip():
+            return ""
+        from aigroup.net.sports import is_sports
+        if not is_sports(text):
+            return ""
+        cache = self.__dict__.setdefault("_live_cache", {})
+        c = cache.setdefault(gid, {})
+        now = time.time()
+        if now - float(c.get("asked") or 0) > float(g.get("sports_live_seconds", 180) or 180) and not c.get("busy"):
+            c.update(busy=True, asked=now)
+
+            async def pull():
+                try:
+                    out = await self.sports_brief(gid, text)
+                    c.update(text=out or "", ts=time.time())
+                finally:
+                    c["busy"] = False
+            try:
+                self._spawn(pull())
+            except RuntimeError:                         # 没有在跑的事件循环（只在测试里会这样）
+                c["busy"] = False
+        t = str(c.get("text") or "")
+        if not t or now - float(c.get("ts") or 0) > 900 or "里没找到和" in t:
+            return ""
+        return t + "\n（群里在聊比赛：说到比分、谁赢了、下一场，照上面的说；上面没有的别编，没聊到也别硬报比分）"
 
     async def _recheck_major(self, d: dict, steps: list[str]) -> dict:
         """21.0 重大消息只有一个来源：降到“中”；研究员没搜过辟谣的，补搜一次“xx 辟谣 / 澄清”，搜到就记进 counter。"""

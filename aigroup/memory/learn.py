@@ -241,9 +241,12 @@ class Learner:
             except (ValueError, TypeError):
                 d = {}
             return d if isinstance(d, dict) else {}
+        # 40.0 群友的名字、外号和她自己的名字一律不当黑话（以前“查过的”那一路不拦：
+        # 她自己的名字被解释成短剧里的包间名、群友的外号被解释成别的主播，每轮都在提示词里）
         return [{"term": r["term"], "meaning": r["meaning"], "by": by(r)} for r in rows if has(r["term"])
+                and not self._is_name(r["term"])
                 and (r["status"] == "ok" or r["is_jargon"] == 2         # 26.0 查过的网络梗：一个人用也算
-                     or (len(json.loads(r["users"] or "[]")) >= MIN_USERS and not self._is_name(r["term"])))][:k]
+                     or len(json.loads(r["users"] or "[]")) >= MIN_USERS)][:k]
 
     def _is_name(self, term: str) -> bool:
         t = str(term or "").strip()

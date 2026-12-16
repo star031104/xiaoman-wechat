@@ -127,7 +127,7 @@ def test_good_examples_by_situation(cfg, brain):
     assert [e["said"] for e in R.good_examples(gc.db, GROUP, ["小王：论文被拒了 好烦"], k=2)] == ["被说不好跟真不好是两码事"]
     assert R.good_examples(gc.db, GROUP, ["小王：[图片：一张截图"], k=2) == []                # 这种局面还没有例子：不给
     _rec(gc, FRIEND, "小王", "今天去吃的自助餐人均要四百块", now - 5)
-    assert gc.good_examples_block(GROUP) == ""                                             # 默认关
+    assert "富鬼" in gc.good_examples_block(GROUP)                                         # 40.0 默认给 3 条
     gc.g["good_examples"] = 2
     blk = gc.good_examples_block(GROUP)
     assert "接得好" in blk and "富鬼" in blk and "别照搬" in blk

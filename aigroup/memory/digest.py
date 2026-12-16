@@ -88,6 +88,12 @@ class DigestMixin:
                 names |= set(self.member_names(g)) if hasattr(self, "member_names") else set()
             except Exception:  # noqa: BLE001
                 continue
+        try:                                   # 40.0 她自己的名字也不当黑话 / 梗
+            me = getattr(getattr(self, "brain", None), "persona", None)
+            names |= {str(x) for x in [getattr(me, "name", "")] + list(getattr(self, "aliases", None) or [])
+                      if x and len(str(x)) >= 2}
+        except Exception:  # noqa: BLE001
+            pass
         if getattr(self, "learner", None) is not None:
             self.learner.blocked = names
         if getattr(self, "lore", None) is not None:

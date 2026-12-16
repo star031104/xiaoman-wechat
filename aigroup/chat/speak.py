@@ -38,6 +38,11 @@ log = logging.getLogger("aigroup.group")
 tlog = logging.getLogger("aigroup.text.group")       # 13.0 带聊天正文的：只进她家里的日志文件，不进控制台
 # 27.0 群友让她别提、别问、说压力大：还没发出去的那句要重新想
 STOP_RX = re.compile(r"别(再)?提(了|.{1,6}了)|别说了|别问了|闭嘴|压力(很|好|太)?大|不想(聊|说|提)|换个话题|能不能不(说|提)")
+# 40.0 这一刻是不是在“回答”（挑句子时长度不按闲聊卡）：她刚查完资料 / 叫她的那句在问事、让她办事
+FRESH_BRIEF = "你刚在手机上查了一下"
+DEEP_BRIEF = "你认真查完了"                    # 40.0 认真查的结果要交付时那段资料的开头（agent/deep.py）        # agent/mixin.brief_block 里刚查完那段的开头（测试管着两边一致）
+ASKING_RX = re.compile(r"[？?]|吗|什么|啥|怎么|咋|多少|几[点号个天岁]|哪|谁|是不是|有没有|能不能|会不会|查|搜|研究|调研|分析|对比|"
+                       r"整理|总结|推荐|帮我|帮忙|讲讲|说说|评价|看看|科普|介绍")
 
 
 
@@ -634,7 +639,8 @@ class SpeakMixin:
                     said = await self.speak(gid, mentioned=bt.mentioned, owner_spoke=bt.owner, trigger=bt.trigger, who=bt.who,
                                      note=note, interest=bt.interest, gate_id=bt.gate_id, focus=list(dict.fromkeys([t[1] for t in bt.texts] + self.alias_hits(bt.joined))),
                                      query=bt.joined, last_is_sticker=bool(bt.texts and bt.texts[-1][3].get("sticker")),
-                                     may_ignore=may_ignore, bid=bt.guess.startswith("bid:"))
+                                     may_ignore=may_ignore, bid=bt.guess.startswith("bid:"),
+                                     asked=bool(bt.asked or (bt.room or {}).get("ask_all")))
                     if said and not bt.mentioned and hasattr(self, "note_media_comment"):
                         self.note_media_comment(gid, bt.texts)          # 36.0 A4 图 / 位置一小时主动点评一次
                     if bt.guess.startswith("bid:") and hasattr(self, "note_bid"):
@@ -652,7 +658,7 @@ class SpeakMixin:
                     why: str | None = None, note: str = "", interest: bool = False, gate_id: int | None = None,
                     focus: list[int] | None = None, query: str = "", last_is_sticker: bool = False, web: str = "",
                     must: bool = False, _rethink: int = 0, may_ignore: bool = False, pitch: bool = False,
-                    bid: bool = False, manual: bool = False, may_rewrite: bool = False) -> bool:
+                    bid: bool = False, manual: bool = False, may_rewrite: bool = False, asked: bool = False) -> bool:
         """问大模型、质检、发。why 为空 = 在接群友的话（跳过时才算进退避）；冒泡、欢迎新人、小屋 nudge 会给 why。
         must：生日、约好的事、打气这类“这次一定要说”的，不受每天主动开口的预算限制，新消息来了也照样说（会重新想）。
         may_rewrite（37.1）：发前检查说有毛病时，能不能让她改写一次。只有被叫到、你在小屋点的、群友让她设的提醒、
@@ -661,7 +667,7 @@ class SpeakMixin:
         tn = Turn(gid=gid, mentioned=mentioned, owner_spoke=owner_spoke, trigger=trigger, who=who, why=why, note=note,
                   interest=interest, gate_id=gate_id, focus=focus, query=query, last_is_sticker=last_is_sticker, web=web,
                   must=must, rethink=_rethink, may_ignore=may_ignore, pitch=pitch, bid=bid, manual=manual,
-                  may_rewrite=may_rewrite)
+                  may_rewrite=may_rewrite, asked=asked)
         st = tn.st = self._st(gid)
         tn.start = time.time()
         tn.trace = new_trace(gid)
@@ -684,7 +690,8 @@ class SpeakMixin:
         kw = dict(mentioned=tn.mentioned, owner_spoke=tn.owner_spoke, trigger=tn.trigger, who=tn.who, why=tn.why,
                   note=tn.note, interest=tn.interest, gate_id=tn.gate_id, focus=tn.focus, query=tn.query,
                   last_is_sticker=tn.last_is_sticker, web=tn.web, must=tn.must, _rethink=tn.rethink + 1,
-                  may_ignore=tn.may_ignore, pitch=tn.pitch, bid=tn.bid, manual=tn.manual, may_rewrite=tn.may_rewrite)
+                  may_ignore=tn.may_ignore, pitch=tn.pitch, bid=tn.bid, manual=tn.manual, may_rewrite=tn.may_rewrite,
+                  asked=tn.asked)
         kw.update(change)
         return await self.speak(tn.gid, **kw)
 
@@ -787,6 +794,11 @@ class SpeakMixin:
         """读大模型写的计划：解析不了就不发原文；按计划点表情 / 不说 / 拿出几种说法和引用哪条。"""
         gid, st, b = tn.gid, tn.st, self.brain
         tn.mb = 1 if tn.may_ignore else int(self.gk(gid)["max_bubbles"])
+        if (tn.mentioned and not tn.may_ignore and tn.web and FRESH_BRIEF in tn.web
+                and self.gk(gid).get("brief_asked", True)):
+            tn.mb = max(tn.mb, int(self.gk(gid).get("answer_bubbles", 3) or tn.mb))   # 40.0 被叫去查、刚查完：可以分两三条说清楚
+        if tn.web and DEEP_BRIEF in tn.web:
+            tn.mb = max(tn.mb, int(self.gk(gid).get("deep_bubbles", 4) or tn.mb))     # 40.0 交调研结果：两到四条
         if time.time() - float(st.__dict__.get("admit_ts") or 0) < 120:
             tn.mb = 1                                         # 23.3 被纠正后认错：一句就够
         tn.use_plan = bool(self.gk(gid).get("plan_json", True))
@@ -936,6 +948,28 @@ class SpeakMixin:
         if bb:
             tn.cands = [bb]
 
+    def answering(self, tn: Turn) -> bool:
+        """40.0 这一刻要的是内容还是一句闲聊（决定挑句子时长度怎么算）。算“在回答”的三种情况：
+        - 她这一轮刚查过资料（提示词里有“你刚在手机上查了一下”那段）；
+        - 被叫到，而且叫她的那句是在问事 / 让她办事；
+        - 这一批里有人在问她 / 问大家，她这句的接法又是回答、判断、纠正、补充。
+        12-15 被叫到“研究一下社区对新模型的评价”，带数字的首选被“太长”扣满 3 分，发出去的是最短最空的那句。"""
+        if tn.web and (FRESH_BRIEF in tn.web or DEEP_BRIEF in tn.web):
+            return True
+        move = str((tn.plan or {}).get("move") or "")
+        if tn.mentioned and (ASKING_RX.search(self._trigger_text(tn)) or move in ("回答", "判断", "纠正")):
+            return True
+        return bool(tn.asked and move in ("回答", "判断", "纠正", "补充"))
+
+    def _trigger_text(self, tn: Turn) -> str:
+        """叫她的那条（没有就是这一批连起来的文字）。"""
+        if tn.trigger:
+            r = self.db.conn.execute("SELECT content FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? ORDER BY id DESC LIMIT 1",
+                                     (tn.gid, tn.trigger)).fetchone()
+            if r and r["content"]:
+                return str(r["content"])
+        return str(tn.query or "")
+
     async def _speak_pick(self, tn: Turn) -> bool | None:
         """发之前检查：几种说法过规则、挑最好的一句（choose），不行的改写一次；听者说太早 / 别说就不说。"""
         gid, b = tn.gid, self.brain
@@ -951,7 +985,12 @@ class SpeakMixin:
             if hasattr(self, "spec_avoid"):               # 19.1 相处说明书里“别拿来开玩笑的”
                 avoid += self.spec_avoid(gid, list(dict.fromkeys([*(tn.focus or []), *([tn.target_uid] if tn.target_uid else [])])))
             serious = bool(tn.mentioned or tn.web or (tn.plan and tn.plan.get("move") in ("回答", "判断", "纠正")))
-            qargs = dict(avoid=avoid, detector=self.detector,
+            about = None
+            if self.gk(gid).get("avoid_about_only", True) and hasattr(self, "names_of"):
+                # 40.0 “别碰”的词只在这句是在说他本人时才算碰雷区
+                about = [n for u in dict.fromkeys([*(tn.focus or []), *([tn.target_uid] if tn.target_uid else [])])
+                         if isinstance(u, int) and u > 0 for n in self.names_of(gid, u)]
+            qargs = dict(avoid=avoid, about=about, detector=self.detector,
                          ai_open=bool(getattr(b.persona, "ai_open", False)), stale=stale, no_names=no_names, echo=echo,
                          count_penalty=not (serious and self.gk(gid).get("serious_keep_full", True)))
             sim = float(self.gk(gid).get("similar_threshold", 0.75))
@@ -960,7 +999,9 @@ class SpeakMixin:
             # 38.3 多写几句、挑最好的一句（chat/choose.py）：除了底线都只扣分，不再拦下来改写
             t_c = time.time()
             ckw = dict(recent=recent, sim=sim, qargs=qargs, focus=tn.focus, target_uid=tn.target_uid, target_row=tn.tgt_row,
-                       mentioned=tn.mentioned, web=tn.web or "")
+                       mentioned=tn.mentioned, web=tn.web or "", answer=self.answering(tn),
+                       answer_max=(float(self.gk(gid).get("deep_len_max", 220) or 220) if tn.web and DEEP_BRIEF in tn.web else None),
+                       empty_skip=bool(tn.why is None and not tn.must and not tn.manual))   # 提醒、答应过的事、冒泡不按“没带新东西”拦
             res = await self.choose(gid, tn.cands, **ckw) if tn.cands else {"i": -1, "score": 0.0, "hits": [], "skip": True,
                                                                       "hard_all": False, "table": [], "rows": []}
             tn.tm["checks"] = round(time.time() - t_c, 1)
@@ -1062,6 +1103,11 @@ class SpeakMixin:
                 if tn.mentioned and tn.rethink == 0:
                     log.info("群 %s：写稿时他又说了（%s），重新想", gid, lt)
                     return await self._speak_again(tn, note=tn.note + f"（写的时候他又说了：{lt}。接他最新说的）",
+                                                   query=self._recent_text(gid))
+                if not tn.mentioned and tn.rethink == 0 and tn.why is None and self.gk(gid).get("late_rethink", True):
+                    # 40.0 没被叫到也带着他新说的重想一次（以前这句直接作废：12-02～12-16 167 轮里 28 轮）
+                    log.info("群 %s：写稿时他又说了（%s），带着新的重想一次", gid, lt)
+                    return await self._speak_again(tn, note=tn.note + f"（写的时候他又说了：{lt}。接他最新说的；没什么可接的就 skip）",
                                                    query=self._recent_text(gid))
                 if not tn.mentioned:
                     log.info("群 %s：写稿时他又说了（%s），这句不发，接着看新的", gid, lt)
@@ -1395,6 +1441,10 @@ class SpeakMixin:
                         web = None
             if web is None:
                 web = await self.web_block(gid, texts, mentioned)
+            if hasattr(self, "live_block") and "赛程比分" not in (web or ""):
+                live = self.live_block(gid, self._recent_text(gid, 8, users_only=True))   # 40.0 在聊比赛：带上赛况
+                if live:
+                    web = ((web or "") + "\n\n" + live).strip()
             if read_task is not None:
                 try:
                     t_r = time.time()

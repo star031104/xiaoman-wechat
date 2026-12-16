@@ -30,6 +30,10 @@ MAX_BYTES = 2 * 1024 * 1024
 # 39.1 B 站的短链域名：App 里“分享 / 复制链接”出来的，除了 b23.tv 还有这几个（bili2233.cn 是 2026 年开始按设备放出来的）
 BILI_SHORT = ("b23.tv", "b23.wtf", "bili2233.cn", "bili22.cn", "bili23.cn", "bili33.cn")
 BILI_HOSTS = ("bilibili.com", *BILI_SHORT)
+# 40.0 机房直连不通的国外站点：先走代理（config.yaml 的 proxy；代理那边要把这些域名分到能出国的线路上）。
+# 只有“读网页 / 看社区帖子”走，聊天的大模型接口不走。net.proxy_hosts 可以换成自己的名单，写成 [] = 不走
+PROXY_HOSTS = ("reddit.com", "redd.it", "x.com", "twitter.com", "twimg.com", "github.com", "githubusercontent.com",
+               "ycombinator.com")           # Hacker News 的搜索接口（hn.algolia.com）机房直连是通的，不用走
 VIDEO_PENDING = "你正在点开看"            # 写在 [链接：B站视频…] 的最后；看完 / 没看成以后 knowledge.watch_video 会把它换掉
 SITE_NAMES = {"bilibili.com": "B站", **{h: "B站" for h in BILI_SHORT}, "zhihu.com": "知乎", "weixin.qq.com": "公众号",
               "xiaohongshu.com": "小红书", "xhslink.com": "小红书", "douyin.com": "抖音", "weibo.com": "微博",
@@ -221,12 +225,18 @@ class LinkReader:
         self.enabled = bool(c.get("enabled", True))
         self.max_chars = int(c.get("max_chars", 500))
         self.proxy = cfg.get("proxy") or None
+        ph = (cfg.get("net") or {}).get("proxy_hosts")
+        self.proxy_hosts = tuple(str(h).lower().lstrip(".") for h in (PROXY_HOSTS if ph is None else ph) if str(h).strip())
         # 要登录才能看的网站：用你自己浏览器里的 cookie（config.yaml 的 net.cookies，比如 {"zhihu.com": "z_c0=…"}）
         self.cookies = {str(k).lower().lstrip("."): str(v) for k, v in
                         ((cfg.get("net") or {}).get("cookies") or {}).items() if v}
         self.brain = brain
         self._cache: dict[str, tuple[float, dict]] = {}
         self._videos: list[dict] = []                    # 刚读到的 B 站视频（等着“点开看”：读字幕、弹幕、热评）
+
+    def via_proxy(self, url: str) -> bool:
+        """40.0 这个网址要不要先走代理（配了代理、域名在 net.proxy_hosts 里）。"""
+        return bool(self.proxy) and host_in(urlparse(url).hostname or "", self.proxy_hosts)
 
     async def fetch_bytes(self, url: str, headers: dict | None = None) -> bytes:
         """给 B 站“看视频”用：一样只访问公网、带 cookie，最多 24MB（弹幕 XML、视频的音频）。"""
@@ -244,9 +254,9 @@ class LinkReader:
         39.1 until(下一跳的地址) 为真：停在这儿，不去下载那一页（返回的正文是空的）——短链只要知道跳到哪；
         hosts：跳转只许落在这些域名里，跳出去就报错。"""
         routes = [None, self.proxy] if self.proxy else [None]
-        if proxy_first and self.proxy:
+        if self.proxy and (proxy_first or self.via_proxy(url)):
             routes.reverse()
-        last = None
+        last = http_err = None
         for proxy in routes:
             try:
                 async with httpx.AsyncClient(proxy=proxy, timeout=httpx.Timeout(8, read=10),
@@ -254,7 +264,8 @@ class LinkReader:
                                                       **(headers or {})}) as c:
                     cur = url
                     for _ in range(5):
-                        if not await is_public(cur, self.proxy):
+                        # 40.0 走代理、域名在名单里的：本机的解析结果不看（被墙的域名本机解析出来是乱的，真去解析的是代理那头）
+                        if not (proxy is not None and self.via_proxy(cur)) and not await is_public(cur, self.proxy):
                             raise RuntimeError("不是公网地址")
                         host = (urlparse(cur).hostname or "").lower()
                         ck = next((v for d, v in self.cookies.items() if host == d or host.endswith("." + d)), "")
@@ -282,9 +293,11 @@ class LinkReader:
                                     break
                             return r, buf, cur
                     raise RuntimeError("跳转太多")
+            except httpx.HTTPStatusError as e:               # 40.0 连上了、对方给了状态码（403、404……）：比另一条路“连不上”更说明问题
+                last = http_err = http_err or e
             except Exception as e:  # noqa: BLE001
                 last = e
-        raise RuntimeError(str(last)[:120])
+        raise RuntimeError(str(http_err or last)[:120])
 
     async def read(self, url: str) -> dict:
         hit = self._cache.get(url)

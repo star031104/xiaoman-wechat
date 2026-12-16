@@ -233,7 +233,7 @@ class GroupHome:
         """38.7 首页两块：今天 / 这 7 天没被叫到的时刻她为什么没说；这 7 天复核打的分（和前 7 天比）。
         39.0 加主指标：主动开口被接住、而且没让人嫌的比例（这 7 天 / 前 7 天）。"""
         from aigroup.eval.metrics import main_metric
-        from aigroup.eval.weekview import quality, silence
+        from aigroup.eval.weekview import quality, silence, talk
         gid = self._gid(req)
         now = self.brain.now().timestamp()
         day0, wk0 = self._day_start(0), now - 7 * 86400
@@ -242,7 +242,8 @@ class GroupHome:
                                   "quality": quality(self.db, gid, wk0, now),
                                   "prev": {"avg": prev["avg"], "scored": prev["scored"], "low": prev["low"]},
                                   "main": main_metric(self.db, gid, wk0, now),
-                                  "main_prev": main_metric(self.db, gid, wk0 - 7 * 86400, wk0)})
+                                  "main_prev": main_metric(self.db, gid, wk0 - 7 * 86400, wk0),
+                                  "talk": talk(self.db, gid, wk0, now), "talk_prev": talk(self.db, gid, wk0 - 7 * 86400, wk0)})
 
     async def audit_next(self, req):
         from aigroup.eval.audit import next_items
@@ -422,7 +423,8 @@ class GroupHome:
             "tools": gc.toolbox().names(recall=True) if hasattr(gc, "toolbox") else [],
             "logs": [{"ts": x.get("ts"), "goal": x.get("goal"), "depth": x.get("depth"), "thinking": x.get("thinking"),
                       "rounds": x.get("rounds"), "seconds": x.get("seconds"), "forced": x.get("forced"),
-                      "steps": (x.get("steps") or [])[:12], "brief": x.get("brief") or {}} for x in logs[:30]]})
+                      "steps": (x.get("steps") or [])[:(40 if x.get("depth") == "report" else 12)],
+                      "brief": x.get("brief") or {}} for x in logs[:30]]})
 
     async def blind_new(self, req):
         """20.0 盲测：她说的混在群友说的里，你猜哪几句是她。"""

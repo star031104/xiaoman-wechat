@@ -88,7 +88,7 @@ def test_at_other(cfg, brain):
 
 
 def test_budget_window(cfg, brain):
-    gc, _ = _gc(cfg, brain, unprompted_per_day=30)
+    gc, _ = _gc(cfg, brain, unprompted_per_day=30, budget_mode="hard")
     now = time.time()
     assert gc.budget_left(GROUP, now) == ""
     for i in range(11):

@@ -95,6 +95,9 @@ JUDGE = named("choose", obj({"cands": arr(obj({"k": INT, "kind": enum("事实", 
                                                 "why": S, "score": INT})),
                              "best": INT}))
 
+# 40.0 挑选多问一句排序：每句带了什么新东西，再从“群友最想接”排到“最不想接”（找毛病还是上面那一问）
+JUDGE_RANK = named("choose_rank", obj({"cands": arr(obj({"k": INT, "adds": S})), "rank": arr(INT)}))
+
 CRITIC = named("critic", obj({"kind": enum("事实", "看法", "玩笑", "关心"), "bad": BOOL, "which": INT, "why": S, "span": S}))
 CRITIC_FIX = named("critic_fix", obj({"bad": BOOL, "which": INT, "why": S, "fix": S}))
 

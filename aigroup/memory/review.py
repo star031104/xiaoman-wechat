@@ -61,7 +61,8 @@ DROP_WHY = {"玩笑", "琐碎", "记错", "重复", "过期", "隐私", "不是�
 
 
 SCORE_COLS = {"src": "TEXT NOT NULL DEFAULT ''", "tags": "TEXT NOT NULL DEFAULT ''", "better": "TEXT NOT NULL DEFAULT ''",
-              "pick": "TEXT NOT NULL DEFAULT ''", "msg_id": "INTEGER", "rubric": "TEXT NOT NULL DEFAULT ''"}
+              "pick": "TEXT NOT NULL DEFAULT ''", "msg_id": "INTEGER", "rubric": "TEXT NOT NULL DEFAULT ''",
+              "adds": "INTEGER"}       # 40.0 这句带了多少新东西（0~3，可以不写）。1~5 分的口径没动，RUBRIC 不用加版
 # 39.0 打分口径的版本：标签表（SCORE_TAGS）、四条原则（chat/policy.py）、docs/记忆复核.md 的打分说明改了就加一版。
 # 每条分数记下是按哪一版打的；周报、小屋比均分时只拿同一版的比（口径变了，分数就不能直接比）。
 RUBRIC = "39.0"
@@ -123,17 +124,20 @@ def good_examples(db, gid: int, lines: list[str], k: int = 2, now: float | None 
     lines = [str(x) for x in lines if str(x).strip()]
     kind = situation_of(lines, mentioned)
     q = words(" ".join(x.split("：", 1)[-1] for x in lines[-6:]))
+    # 40.0 你自己打过 4、5 分的也算（src 为空的那些）：那是你的口味，比复核的“没毛病”更接近“有意思”；长一点的（60 字内）也收
     rows = db.conn.execute(
-        "SELECT s.said, s.context, s.score, s.tags FROM qq_human_score s JOIN qq_group_messages m ON m.id=s.msg_id "
-        "WHERE s.group_id=? AND s.src='claude-review' AND s.score>=4 AND m.ts<? ORDER BY m.ts DESC LIMIT 300",
+        "SELECT s.said, s.context, s.score, s.tags, s.src FROM qq_human_score s LEFT JOIN qq_group_messages m ON m.id=s.msg_id "
+        "WHERE s.group_id=? AND (s.src='claude-review' OR s.src='' OR s.src IS NULL) AND s.score>=4 AND COALESCE(m.ts, s.ts)<? "
+        "ORDER BY COALESCE(m.ts, s.ts) DESC LIMIT 400",
         (gid, now - min_age_hours * 3600)).fetchall()
     pool, seen = [], set()
     hour = int(now // 3600)
     for r in rows:
         said = str(r["said"] or "").strip()
         key = plain(said)
+        mine = not str(r["src"] or "")
         good = "好" in str(r["tags"] or "").split("、")
-        if not said or said.startswith("[") or not 2 <= len(key) <= 40 or key in seen or not (good or int(r["score"]) >= 5):
+        if not said or said.startswith("[") or not 2 <= len(key) <= 60 or key in seen or not (good or mine or int(r["score"]) >= 5):
             continue
         ctx = [ln for ln in str(r["context"] or "").splitlines() if ln.strip() and not ln.startswith("她：")][-2:]
         if not ctx or situation_of(ctx) != kind:
@@ -707,6 +711,14 @@ class Applier:
         pick = str(op.get("pick") or "")
         if pick not in ("", "对", "错"):
             return self._log(op, False, "pick 只能是 对 / 错（挑的那句对不对），没有就不写")
+        adds = op.get("adds")
+        if adds is not None:
+            try:
+                adds = int(adds)
+            except (TypeError, ValueError):
+                return self._log(op, False, "adds 是 0~3 的数字，没有就不写")
+            if not 0 <= adds <= 3:
+                return self._log(op, False, "adds 是 0~3")
         turn = next((t for t in her_turns(self.db, self.gid, [r]) if t["msg"] == mid), {})
         trace = turn.get("trace") or f"msg:{mid}"
         ctx = [f"{x['name'] if x['role'] == 'user' else '她'}：{str(x['content'] or '')[:80]}" for x in reversed(
@@ -716,10 +728,10 @@ class Applier:
         if self.dry:
             return self._log(op, True, "（试跑）")
         self.db.conn.execute(
-            "INSERT OR REPLACE INTO qq_human_score(trace, group_id, said, context, score, ts, src, tags, better, pick, msg_id, rubric) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO qq_human_score(trace, group_id, said, context, score, ts, src, tags, better, pick, msg_id, rubric, adds) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (trace, self.gid, str(r["content"] or ""), "\n".join(ctx), sc, time.time(), "claude-review", "、".join(tags),
-             str(op.get("better") or "")[:120], pick, mid, RUBRIC))
+             str(op.get("better") or "")[:120], pick, mid, RUBRIC, adds))
         self._log(op, True, f"{sc} 分", f"score:{trace}", dict(old) if old else None, {"score": sc})
 
     # ---------- 38.6 群里的词：{"term", "meaning"} 记下 / 改意思；{"term", "drop": true} 现在记的意思不对，清掉 ----------

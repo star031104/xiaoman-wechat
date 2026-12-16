@@ -151,6 +151,58 @@ class FeedMixin:
         self.db.set(k, now)
         self._spawn(self.feed_refresh(gid))
 
+    def headlines_tick(self, gid: int, now: float):
+        """40.0 真谈资：每天上午、傍晚各刷一次群里在意的几个话题的新闻标题（不管今天打不打算分享），放进提示词当“你今天刷到的”。
+        以前提示词里是一段编出来的“今天的安排”；这里的都是真搜到的标题。每次 headlines_topics 个话题，各一次便宜的搜索。"""
+        g = self.gk(gid)
+        if not g.get("headlines", True) or not g.get("feed", True) or not getattr(self, "web", None) or not self.web.enabled:
+            return
+        h = self.brain.now().hour
+        slot = "am" if 8 <= h < 14 else "pm" if 17 <= h < 23 else ""
+        if not slot:
+            return
+        k = f"headlines_{gid}_{self.brain.now():%Y-%m-%d}_{slot}"
+        if self.db.get(k):
+            return
+        self.db.set(k, now)
+        self._spawn(self.feed_refresh(gid, k=int(g.get("headlines_topics", 3) or 3)))
+
+    def headlines_block(self, gid: int, n: int | None = None) -> str:
+        """40.0 “你今天刷到的”：候选池里今天、昨天的真标题，一件事只列一条，最多 n 条。"""
+        g = self.gk(gid)
+        if not g.get("headlines", True) or not g.get("feed", True):
+            return ""
+        n = int(g.get("headlines_n", 4) or 4) if n is None else n
+        try:
+            self._feed_init()
+            rows = [dict(r) for r in self.db.conn.execute(
+                "SELECT id, topic, title, url, date, event_id, shared FROM qq_feed WHERE group_id=? AND ts>? ORDER BY date DESC, id DESC",
+                (gid, time.time() - 3 * 86400)).fetchall()]
+        except Exception:  # noqa: BLE001
+            return ""
+        today = self.brain.now().date()
+        w = {x["topic"]: float(x["w"]) for x in self.feed_interests(gid)}
+        seen_ev, seen_topic, out = set(), {}, []
+        rows.sort(key=lambda r: (age_days(r["date"], today) if age_days(r["date"], today) is not None else 9, -w.get(r["topic"], 0.2)))
+        for r in rows:
+            age = age_days(r["date"], today)
+            ev = int(r["event_id"] or r["id"])
+            if age is None or age > 1 or ev in seen_ev or seen_topic.get(r["topic"], 0) >= 2:
+                continue
+            seen_ev.add(ev)
+            seen_topic[r["topic"]] = seen_topic.get(r["topic"], 0) + 1
+            from urllib.parse import urlparse
+
+            from aigroup.net.links import site_name
+            site = site_name(urlparse(str(r["url"] or "")).hostname or "") if r.get("url") else ""
+            out.append(f"- （{'今天' if age < 1 else '昨天'}{'，' + site if site else ''}）{str(r['title'])[:60]}")
+            if len(out) >= n:
+                break
+        if not out:
+            return ""
+        return ("# 你今天刷到的（真看到的标题，你只看了标题；群里正好聊到相关的可以顺口提一句，没聊到别硬提，标题以外的细节别编）\n"
+                + "\n".join(out))
+
     async def feed_refresh(self, gid: int, k: int | None = None) -> int:
         self._feed_init()
         g = self.gk(gid)

@@ -17,6 +17,7 @@ test_character / pacing_layers / restraint / room / followups / empathy / ocr / 
 """
 from __future__ import annotations
 
+from aigroup.agent.deep import DeepMixin
 from aigroup.agent.mixin import AgentMixin
 from aigroup.chat.character import CharacterMixin
 from aigroup.chat.checks import ChecksMixin
@@ -78,7 +79,7 @@ class Recall(DigestMixin, EpisodesMixin, StyleMixin):
     """记忆：整理印象和记的事（digest）、带出处的摘要（episodes）、说话风格（style）。"""
 
 
-class Tools(NetMixin, AgentMixin, FeedbackMixin, EvalMixin, ShadowMixin, OpsMixin):
+class Tools(NetMixin, AgentMixin, DeepMixin, FeedbackMixin, EvalMixin, ShadowMixin, OpsMixin):
     """工具：联网（net）、研究员（agent）、看效果（feedback）、每周评测（eval）、换模型前的影子对比（shadow）和运维体检（ops）（39.0）。"""
 
 

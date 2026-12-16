@@ -160,6 +160,8 @@ class PromiseMixin:
         if not self.gk(gid).get("promise_ledger", True):
             return False
         now = now or time.time()
+        if hasattr(self, "deep_running") and self.deep_running(gid):
+            return False                             # 40.0 她正在认真查（要几分钟），查完自己会交：别半路再补一次
         due = [p for p in self.open_promises(gid, now, hours=6) if float(p["due"]) <= now]
         if not due:
             return False

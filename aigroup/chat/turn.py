@@ -34,6 +34,7 @@ class Turn:
     bid: bool = False
     manual: bool = False
     may_rewrite: bool = False
+    asked: bool = False                    # 40.0 这一批里有人在问她 / 问大家（门控和局面判断看出来的）
     # ---- 一路上算出来的 ----
     st: Any = None                         # 这个群的运行时状态（GroupState）
     start: float = 0.0

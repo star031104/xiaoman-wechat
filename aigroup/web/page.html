@@ -1773,10 +1773,10 @@ async function loadAgent(){let a;try{a=await api(`/api/agent?gid=${LSEL}`)}catch
   $("agentStat").textContent=(a.enabled?(a.on?"开着":"开着，但现在的模型不支持工具调用（退回只搜一次）"):"没开（性格开关 → 联网 → “先想一想再回”）")
     +` · 今天查了 ${a.today} / ${a.per_day} 次 · ${a.ds?`DeepSeek 搜索这个月 ${a.ds.search} 次、读网页 ${a.ds.fetch} 次（约 ¥${((a.ds.search+a.ds.fetch)*0.005).toFixed(2)}） · `:""}Tavily 这个月 ${a.tavily_used} 次${a.tavily_out?"（免费额度用完了，改用免费搜索）":""}`
     +((a.reader||[]).length?` · 读网页：${a.reader.join(" → ")}`:"");
-  const DEP={deep:"深查",quick:"快查"};
+  const DEP={deep:"深查",quick:"快查",report:"认真查"};
   $("agentList").innerHTML=(a.logs||[]).map(x=>{const b=x.brief||{};const pts=(b.answer_points||[]).slice(0,4);
     const src=(b.sources||[]).filter(s=>s&&typeof s==="object").slice(0,4).map(s=>esc(s.site||s.title||"")+(s.date?`（${esc(s.date)}）`:"")).join("；");
-    return `<li><span class="tag ${x.depth==="deep"?"hot":"ok"}">${DEP[x.depth]||esc(x.depth||"")}</span><div class="grow"><div><b>${esc(x.goal||"")}</b></div>
+    return `<li><span class="tag ${x.depth==="quick"?"ok":"hot"}">${DEP[x.depth]||esc(x.depth||"")}</span><div class="grow"><div><b>${esc(x.goal||"")}</b></div>
     <div class="meta">${fmtDay(x.ts)} ${fmtTime(x.ts)} · ${x.rounds} 轮 · ${x.seconds} 秒${x.thinking?" · 开了思考":""}${x.forced?" · 到点交卷":""}${b.confidence?" · 把握 "+esc({high:"高",medium:"中",low:"低"}[b.confidence]||b.confidence):""}</div>
     ${b.premise?`<div class="small">前提：${esc(b.premise)}</div>`:""}${pts.map(p=>`<div class="small">· ${esc(p)}</div>`).join("")}${b.unknown?`<div class="small muted">没查到：${esc(b.unknown)}</div>`:""}
     ${src?`<div class="meta">来源：${src}</div>`:""}<details class="more"><summary>每一步</summary>${(x.steps||[]).map(s=>`<div class="meta">${esc(s)}</div>`).join("")||'<div class="meta">没用工具</div>'}</details></div></li>`}).join("")||'<li class="empty">还没查过（被问到最近的事、数据、新闻时她会先查一下）</li>'}
@@ -1937,11 +1937,14 @@ async function loadWeekview(force){if(!S||!S.groups||!S.groups.length||!$("whyBo
   $("whyBody").innerHTML=(t.moments?bars(t):'<div class="meta">今天群里还没有能接话的时刻</div>')+`<details class="whymore"><summary>这 7 天：${w.moments} 个时刻，说了 ${w.spoke} 次</summary>${bars(w)}</details>`;
   const q=WV.quality,p=WV.prev||{},mm=WV.main||{},mp=WV.main_prev||{},pc=x=>Math.round(100*x)+"%";
   const mline=mm.done?`<div class="small mb"><b>主指标</b>：她主动说的 ${mm.done} 句里，被接住、之后也没让人嫌的 ${mm.good} 句 <b class="num">${pc(mm.rate)}</b>（95% 区间 ${pc(mm.ci[0])}～${pc(mm.ci[1])}）${mp.done?` · 前 7 天 ${pc(mp.rate)}（${mp.done} 句）`:""}${mm.disliked?` · 有 ${mm.disliked} 句之后进了安静期`:""}</div>`:"";
-  if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML=mline+'<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
+  const tk=WV.talk||{},tp=WV.talk_prev||{};
+  const tline=(tk.called||tk.said)?`<div class="small mb"><b>有没有人想跟她说话</b>：这 7 天群友冲她说了 <b class="num">${tk.called}</b> 条（前 7 天 ${tp.called||0} 条）；她说了 ${tk.said} 轮，说完有人直接回她的 ${tk.direct} 轮`+(tk.judged?` · <b>空话</b> ${tk.empty} / ${tk.judged} 轮（${pc(tk.empty_rate)}）${tp.judged?`，前 7 天 ${pc(tp.empty_rate)}`:""}`:"")+(tk.held?` · 另有 ${tk.held} 轮因为没带新东西没说`:"")+`</div>`:"";
+  if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML=mline+tline+'<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
   const d=p.avg!=null?q.avg-p.avg:null;$("weekMeta").textContent=`这 7 天 ${q.scored} 句打了分`+(q.said>q.scored?`，${q.said-q.scored} 句还没打`:"");
   const line=x=>`<li><b class="num">${x.score}</b><span>${esc(x.said)}${x.tags&&x.score<=2?`<em>${esc(x.tags)}</em>`:""}${x.better&&x.score<=2?`<small>更好：${esc(x.better)}</small>`:""}</span></li>`;
-  $("weekBody").innerHTML=mline+`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?"":d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
+  $("weekBody").innerHTML=mline+tline+`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?"":d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
     +(q.tags.length?`<div class="small muted">最常见的毛病：${q.tags.map(([k,n])=>esc(k)+" "+n).join("、")}</div>`:"")
+    +(q.adds_n?`<div class="small muted">复核记的“带了多少新东西”（0～3）：平均 ${q.adds_avg.toFixed(2)}，${q.adds_n} 句里 ${q.adds_zero} 句是 0</div>`:"")
     +`<ul class="weeksaid">${q.best.map(line).join("")}${q.worst.map(line).join("")}</ul>`}
 async function loadAudit(){if(!S||!S.groups.length||!$("auditBox"))return;const g=LSEL||S.groups[0].id;let r;
   try{r=await api(`/api/audit/next?gid=${g}`)}catch(e){$("auditBox").innerHTML='<div class="empty">没取到</div>';return}

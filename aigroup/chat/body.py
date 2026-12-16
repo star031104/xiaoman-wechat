@@ -52,12 +52,16 @@ def sleep_cycle(now: datetime, her_ts: list[float], wake_time: str = "08:00", be
             "pressure": round(sleep_pressure(awake_h, FULL_SLEEP_MIN - slept), 1)}
 
 
-def body_line(now: datetime, cyc: dict) -> str:
-    """给提示词的一句（不给数字）：困不困 + 饭点饿不饿。"""
+def body_line(now: datetime, cyc: dict, sleepy_from: int = -1) -> str:
+    """给提示词的一句（不给数字）：困不困 + 饭点饿不饿。
+    sleepy_from（40.0）：几点以后才说困（到早上 6 点）；-1 = 不看钟点。群里晚上十点最热闹，那时候不该已经“困了、回得短”。"""
     p, awake = float(cyc.get("pressure") or 0), float(cyc.get("awake_h") or 0)
     bits = []
+    late_enough = sleepy_from < 0 or sleepy_from <= now.hour < 6
     if awake < 1.0:
         bits.append("刚起床，还有点懵")
+    elif not late_enough:
+        pass
     elif p >= VERY_SLEEPY:
         late = cyc.get("bed") and cyc["bed"].hour < 5 and cyc["bed"].hour >= 1
         bits.append("困得不行，眼皮在打架" + ("（昨晚睡得晚）" if late else "") + "：回得很短、懒得展开，想早点睡")
