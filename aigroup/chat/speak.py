@@ -264,6 +264,8 @@ class SpeakMixin:
         try:                                             # 35.0 被叫到 1 秒、平时 2 秒、热闹 5 秒，一批最多 8 秒
             await asyncio.sleep(self.merge_wait(gid) if hasattr(self, "merge_wait")
                                 else float(self.gk(gid)["merge_wait_seconds"]))
+            if hasattr(self, "wait_videos"):
+                await self.wait_videos(gid)                  # 39.1 被叫到、这一批里有正在点开看的视频：先看完再回
         except asyncio.CancelledError:
             return
         bt = self._batch_take(gid)

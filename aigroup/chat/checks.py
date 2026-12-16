@@ -185,7 +185,7 @@ WATCH_RX = re.compile(r"(刚看|看了|看完|看过|我看看|我看着|我看�
                       r"这就去看|去看了|等着看|看成片|我去看|回头看|马上看|点开看看)")
 # 23.2 空承诺：“这就去看”“我看看”，视频还没看完就说
 PROMISE_RX = re.compile(r"这就去看|我去看|去看了|等(下|会儿?)看|回头看|马上看|晚点看|点开看看|我看看|看看去|这就看|等着看")
-PENDING_VIDEO = "你正在点开看"
+PENDING_VIDEO = "你正在点开看"            # 和 net/links.VIDEO_PENDING 是同一句；39.1 看完 / 没看成以后会被换掉（knowledge._video_mark）
 # 23.3 群友在纠正她（10-24：“你不识字吗”“al不是打了33分钟吗”“滔搏才是23分钟被推平”）
 CORRECT_RX = re.compile(r"不识字|看清楚|看错了?|你看错|说错了?|记错了?|搞错了?|不是.{0,14}吗|才是|明明是|应该是|哪来的|瞎说|乱说|"
                         r"人家(叫|是)|写的是|不对吧?|错了|^\s*(@\S+\s*)?不是(?![吧吗啊呢我你他她])[^，,。？?！!\s]{1,10}\s*$|"   # 31.2 紧跟她那句的单独一句“不是客户经理”
@@ -362,6 +362,16 @@ def _num(x: str) -> str:
 
 _TRAD = str.maketrans("價線場這號與費買賣門開關時間點電話會員個們來說現業營東車長張發樂動機網體學對給還進種錢圖們嗎錯辦見聽讀寫應覺麼樣頭過狀態為無專實際區氣",
                       "价线场这号与费买卖门开关时间点电话会员个们来说现业营东车长张发乐动机网体学对给还进种钱图们吗错办见听读写应觉么样头过状态为无专实际区气")
+
+
+def ctx_cut(c: str) -> str:
+    """裁判看的聊天，一条最多 100 字（图 240 字）。39.1 带链接 / 分享的消息，要紧的话在最后（“你点开看过了，讲的是……”
+    “没看过视频本身”）：留开头 40 字和最后 150 字，不能一刀切在前 100 字上。"""
+    if c.startswith("[图片"):
+        return c[:240]
+    if len(c) > 100 and re.search(r"\[(链接|分享)[：:]", c):
+        return c[:40] + "……" + c[-150:]
+    return c[:100]
 
 
 class ChecksMixin:
@@ -1147,8 +1157,16 @@ class ChecksMixin:
         rows10 = self._rows(gid, 10)
         lab = self._speaker_labels(gid, rows10) if hasattr(self, "_speaker_labels") else {}     # 25.0 带称呼，认得出谁说的
         ctx = "\n".join(f"{'你' if r['role'] == 'assistant' else (lab.get(int(r['user_id'] or 0)) or names.get(str(r['user_id']), r['name']))}"
-                        f"：{str(r['content'] or '')[:(240 if str(r['content'] or '').startswith('[图片') else 100)]}" for r in rows10)
+                        f"：{ctx_cut(str(r['content'] or ''))}" for r in rows10)
         brief = re.sub(r"\s+", " ", str(web or "")).strip()[:1500]
+        if hasattr(self, "videos_block") and re.search(r"视频|那段|画面|弹幕|UP|up主", ctx + " " + str(text or "")):
+            # 39.1 她点开看过的视频也给裁判看：不然她聊视频里的内容，会被当成“没看过却说得像看过”，挑中的总是最空的那句
+            try:
+                vb = re.sub(r"\s+", " ", self.videos_block(gid) or "").strip()
+            except Exception:  # noqa: BLE001
+                vb = ""
+            if vb:
+                brief = (brief + " " if brief else "") + vb[:1800]
         read = str((self.__dict__.get("_read_txt") or {}).get(gid) or "")[:600]
         mine = ""
         if hasattr(self, "today_lines"):                 # 27.1 规则里的“像自己以前 / 自嘲重复 / 老套路”并进自检：给它看她今天说过的

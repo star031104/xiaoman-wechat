@@ -1,6 +1,7 @@
 """群友分享的链接：点开看看是什么，告诉她标题、简介和正文开头，她就能接着聊，不用假装看过（从 ai-life 搬过来的）。
 
-- B 站（含 b23.tv 短链、直接发 BV 号）：走公开接口拿标题、UP 主、时长、简介；
+- B 站（含 b23.tv / bili2233.cn 这些短链、直接发 BV 号）：走公开接口拿标题、UP 主、时长、简介；
+  短链只读每一跳的 Location、认出 BV 号就停，不去读视频网页（39.1：机房的 IP 读 B 站网页会被 412 拦，接口不会）；
 - YouTube：oEmbed 拿标题和作者；
 - 其他网页（公众号、新闻、博客……）：读 og 标题 / 简介 和正文开头；图片链接交给看图模型；
 - 打不开的（要登录、被墙、超时）就告诉她“打不开，只看到是哪个网站”。
@@ -21,12 +22,16 @@ import httpx
 
 log = logging.getLogger("aigroup.links")
 
-URL_RE = re.compile(r"https?://[^\s<>\"'，。！？、；（）()【】\[\]{}|\\^`]+", re.I)
+URL_RE = re.compile(r"https?://[^\s<>\"'，。！？、；（）()【】\[\]{}|\\^`「」『』《》〈〉“”‘’]+", re.I)
 BV_RE = re.compile(r"(?<![0-9A-Za-z])(BV[0-9A-Za-z]{10})(?![0-9A-Za-z])")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/124.0 Safari/537.36")
 MAX_BYTES = 2 * 1024 * 1024
-SITE_NAMES = {"bilibili.com": "B站", "b23.tv": "B站", "zhihu.com": "知乎", "weixin.qq.com": "公众号",
+# 39.1 B 站的短链域名：App 里“分享 / 复制链接”出来的，除了 b23.tv 还有这几个（bili2233.cn 是 2026 年开始按设备放出来的）
+BILI_SHORT = ("b23.tv", "b23.wtf", "bili2233.cn", "bili22.cn", "bili23.cn", "bili33.cn")
+BILI_HOSTS = ("bilibili.com", *BILI_SHORT)
+VIDEO_PENDING = "你正在点开看"            # 写在 [链接：B站视频…] 的最后；看完 / 没看成以后 knowledge.watch_video 会把它换掉
+SITE_NAMES = {"bilibili.com": "B站", **{h: "B站" for h in BILI_SHORT}, "zhihu.com": "知乎", "weixin.qq.com": "公众号",
               "xiaohongshu.com": "小红书", "xhslink.com": "小红书", "douyin.com": "抖音", "weibo.com": "微博",
               "weibo.cn": "微博", "youtube.com": "YouTube", "youtu.be": "YouTube", "github.com": "GitHub",
               "music.163.com": "网易云音乐", "douban.com": "豆瓣", "x.com": "X（推特）", "twitter.com": "X（推特）"}
@@ -43,6 +48,12 @@ def find_links(text: str, limit: int = 2) -> list[str]:
         if not any(m.group(1) in x for x in out):
             out.append(u)
     return out[:limit]
+
+
+def host_in(host: str, names) -> bool:
+    """host 是不是 names 里某个域名（或它的子域名）。"""
+    host = (host or "").lower().rstrip(".")
+    return any(host == n or host.endswith("." + n) for n in names)
 
 
 def site_name(host: str) -> str:
@@ -228,8 +239,10 @@ class LinkReader:
         return out
 
     async def _get(self, url: str, headers: dict | None = None, max_bytes: int = MAX_BYTES,
-                   proxy_first: bool = False) -> tuple[httpx.Response, bytes, str]:
-        """先直连再走代理（国外网站反过来）；自己处理跳转，每一跳都检查是不是公网。"""
+                   proxy_first: bool = False, until=None, hosts=None) -> tuple[httpx.Response, bytes, str]:
+        """先直连再走代理（国外网站反过来）；自己处理跳转，每一跳都检查是不是公网。
+        39.1 until(下一跳的地址) 为真：停在这儿，不去下载那一页（返回的正文是空的）——短链只要知道跳到哪；
+        hosts：跳转只许落在这些域名里，跳出去就报错。"""
         routes = [None, self.proxy] if self.proxy else [None]
         if proxy_first and self.proxy:
             routes.reverse()
@@ -255,6 +268,10 @@ class LinkReader:
                                     raise RuntimeError("不是公网地址")
                             if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
                                 cur = urljoin(cur, r.headers["location"])
+                                if hosts and not host_in(urlparse(cur).hostname or "", hosts):
+                                    raise RuntimeError("短链跳到了别的网站")
+                                if until is not None and until(cur):
+                                    return r, b"", cur
                                 continue
                             r.raise_for_status()
                             buf = b""
@@ -276,7 +293,7 @@ class LinkReader:
         host = (urlparse(url).hostname or "").lower()
         info = {"url": url, "site": site_name(host), "ok": False}
         try:
-            if host.endswith("b23.tv") or "bilibili.com" in host:
+            if host_in(host, BILI_HOSTS):
                 info.update(await self._bilibili(url))
             elif host.endswith(("youtube.com", "youtu.be")):
                 info.update(await self._youtube(url))
@@ -294,8 +311,8 @@ class LinkReader:
     async def _bilibili(self, url: str) -> dict:
         m = BV_RE.search(url)
         final = url
-        if not m:                                       # b23.tv 短链：先跳转拿到真实地址
-            _, _, final = await self._get(url, max_bytes=4096)
+        if not m:                                       # 短链：先跳转拿到真实地址（认出 BV 号就停，不读视频网页）
+            _, _, final = await self._get(url, max_bytes=4096, until=lambda u: bool(BV_RE.search(u)), hosts=BILI_HOSTS)
             m = BV_RE.search(final)
             if not m:
                 return await self._page(final)
@@ -448,7 +465,7 @@ class LinkReader:
                 bits.append(f"（{meta}）")
             if info.get("desc") and info["desc"] not in ("-", "无"):
                 bits.append(f"，简介：{info['desc'][:200]}")
-            more = "，你正在点开看" if info.get("bv") else "。你只看到了标题和简介，没看过视频本身"
+            more = f"，{VIDEO_PENDING}" if info.get("bv") else "。你只看到了标题和简介，没看过视频本身"
             return f"[链接：{k}" + "".join(bits) + more + "]"
         if k == "图片":
             return f"[链接：一张图片，{info.get('desc', '')}]"

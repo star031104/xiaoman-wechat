@@ -217,6 +217,65 @@ def xml_attr(x: str, tag: str, attr: str) -> str:
     return html.unescape(m.group(1)) if m else ""
 
 
+# ---------------- 39.1 分享卡片：里面的链接、视频号的文案 ----------------
+CARD_SKIP = ("support.weixin.qq.com", "/mp/waerrpage")     # 微信自己的“请升级”“打不开”提示页，不是分享的内容
+BV_IN_PATH = re.compile(r"(?<![0-9A-Za-z])BV[0-9A-Za-z]{10}(?![0-9A-Za-z])")
+FINDER_TAIL = "你只看到了卡片上的文案，没看过视频本身"
+FINDER_TAIL_COVER = "你只看到了卡片上的文案和封面，没看过视频本身"
+
+
+def card_url(x: str) -> str:
+    """分享卡片的跳转地址：只要 http(s) 的；微信自己的提示页不算。"""
+    u = xml_tag(x, "url")
+    if not re.match(r"https?://", u, re.I) or any(s in u for s in CARD_SKIP):
+        return ""
+    return u
+
+
+def weapp_link(x: str) -> str:
+    """小程序卡片没有网页地址，但 B 站小程序的页面路径里带着 BV 号（pages/video/video?bvid=BV…）：换成能点开的视频地址。"""
+    m = BV_IN_PATH.search(xml_tag(x, "pagepath"))
+    return f"https://www.bilibili.com/video/{m.group(0)}" if m else ""
+
+
+def _card_word(s: str, n: int) -> str:
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    return s.replace("[", "（").replace("]", "）")[:n]
+
+
+def finder_card(x: str) -> dict:
+    """视频号卡片（<finderFeed>）：{nick 作者, desc 文案, seconds 时长, cover 封面地址, id}；不是视频号卡片返回 {}。
+    微信电脑版显示不了它（标题写着“当前微信版本不支持展示该内容”），但这几样都在卡片里；视频本身的地址要登录态才给，拿不到。"""
+    m = re.search(r"<finderFeed>(.*?)</finderFeed>", x or "", re.S)
+    if not m:
+        return {}
+    f = m.group(1)
+    nick, desc = _card_word(xml_tag(f, "nickname"), 24), _card_word(xml_tag(f, "desc"), 90)
+    if not nick and not desc:
+        return {}
+    sec = xml_tag(f, "videoPlayDuration")
+    cover = xml_tag(f, "thumbUrl") or xml_tag(f, "coverUrl") or xml_tag(f, "fullCoverUrl")
+    return {"nick": nick, "desc": desc, "seconds": int(sec) if sec.isdigit() else 0,
+            "cover": cover if re.match(r"https?://", cover, re.I) else "",
+            "id": re.sub(r"\W", "", xml_tag(f, "objectId"))[:32]}
+
+
+def finder_text(c: dict) -> str:
+    """给大脑看的那一行：有什么写什么，最后说清楚视频本身没看。"""
+    s = int(c.get("seconds") or 0)
+    who = f"「{c['nick']}」的" if c.get("nick") else "的"
+    return (f"[分享：视频号{who}{'视频' if s else '内容'}" + (f"《{c['desc']}》" if c.get("desc") else "")
+            + (f"，时长 {s // 60}:{s % 60:02d}" if s else "") + f"。{FINDER_TAIL}]")
+
+
+def finder_with_cover(text: str, cover: str) -> str:
+    """看过封面以后，把封面上是什么写进那条分享里。"""
+    cover = _card_word(cover, 100).strip(" 。；")
+    if not cover or ("。" + FINDER_TAIL) not in (text or ""):
+        return text
+    return text.replace("。" + FINDER_TAIL, f"；封面：{cover}。{FINDER_TAIL_COVER}", 1)
+
+
 @dataclass
 class WxMsg:
     chat: str
@@ -239,6 +298,8 @@ class WxMsg:
     shard: str = ""
     img: str = ""                    # 13.1 图片消息：本地 .dat 的文件名（packed_info_data 里的 32 位十六进制）
     video: str = ""                  # 35.0 视频消息：msg/video/年-月/<这个>.mp4 / <这个>_thumb.jpg
+    cover: str = ""                  # 39.1 视频号卡片：封面图的地址（腾讯的图床，直接能下）
+    card_id: str = ""                # 39.1 视频号卡片：这条内容的编号（同一条只看一次封面）
 
     @property
     def mid(self) -> int:
@@ -319,6 +380,7 @@ def fill(m: WxMsg) -> None:
         elif at == 6:
             m.text = f"[文件:{title}]"
         elif at in (33, 36, 44):
+            m.link = weapp_link(top)                         # 39.1 B 站小程序：路径里的 BV 号
             m.text = f"[小程序：{title[:40]}]" if title else "[小程序]"
         elif at in (19, 40):
             m.text = "[合并转发]"
@@ -327,7 +389,12 @@ def fill(m: WxMsg) -> None:
         elif at in (2001, 2003):
             m.text = "[红包]"
         elif at in (4, 3, 76, 92):
+            m.link = card_url(top)                           # 39.1 App 里分享出来的视频 / 音乐（B 站 App 分享就是 4）：链接在卡片里
             m.text = f"[分享：{title[:60]}]" if title else "[分享]"
+        elif at == 51 and finder_card(top):                  # 39.1 视频号：电脑版微信显示不了，卡片里有作者、文案、时长、封面
+            c = finder_card(top)
+            m.cover, m.card_id = c["cover"], c["id"]
+            m.text = finder_text(c)
         else:
             m.text = f"[分享：{title[:60]}]" if title else "[卡片消息]"
     elif m.type == 10000 or m.type == 10002:

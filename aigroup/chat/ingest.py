@@ -148,6 +148,16 @@ class IngestMixin:
                 vdesc = ""
             if vdesc:
                 text = text.replace("[视频]", f"[视频：{clean_member_text(vdesc, 90)}]", 1)     # 35.0 群友直接发的视频
+        if (getattr(f, "covers", None) and self.gk(gid).get("see_videos", True) and self.brain.llm.vision
+                and hasattr(self, "_look_cover")):
+            try:                                    # 39.1 视频号卡片：视频拿不到，封面能看
+                cdesc = await asyncio.wait_for(self._look_cover(f.covers[0], name, gid, uid=uid), 40)
+            except Exception as e:  # noqa: BLE001
+                log.info("视频号封面没看成：%s", e)
+                cdesc = ""
+            if cdesc:
+                from aigroup.wechat.wxdb import finder_with_cover
+                text = finder_with_cover(text, clean_member_text(cdesc, 100))
         if (f.stickers and self.gk(gid).get("see_stickers", True) and self.brain.llm.vision
                 and re.search(r"\[(表情包|动画表情)\]", text) and self._allow(f"stk_look_{gid}", 30)):
             desc = await self._look_sticker(f.stickers[0], (f.sticker_files or [""])[0])   # 13.1 表情包是什么意思
@@ -159,6 +169,7 @@ class IngestMixin:
             if heard:
                 text = text.replace("[语音]", clean_member_text(heard, 160), 1)
         reply_to_her = False
+        own = text                                  # 39.1 他自己发的（不含下面加的引用前缀）：链接只从这里找
         if f.reply_id:
             row = self.db.conn.execute(
                 "SELECT content, role FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? ORDER BY id DESC LIMIT 1",
@@ -169,8 +180,9 @@ class IngestMixin:
                 text = f"[回复{who}的「{clean_member_text(row['content'], 30)}」] " + text
         if not text:
             return
-        if f.links or "http" in text or "BV" in text:      # 群友发的链接：点开看看（最多等十几秒）
-            desc = await self.read_links(text, list(f.links))
+        if f.links or "http" in own or "BV" in own:        # 群友发的链接：点开看看（最多等十几秒）
+            # 39.1 以前连引用前缀一起找：被引用的那句只留 30 个字，里面的网址是半截的，读了只会“没打开”
+            desc = await self.read_links(own, list(f.links))
             if desc:
                 text = f"{text} {desc}"
                 if self.g.get("remember_web", True):
@@ -186,7 +198,9 @@ class IngestMixin:
             self.huh_signal(gid, uid, clean_member_text(f.text), raw=text)       # 23.1 “？”“你为什么要回答两次”：先安静会儿
         if hasattr(getattr(self, "links", None), "take_videos") and hasattr(self, "watch_video"):
             for v in self.links.take_videos():                       # 4.4 B 站视频：点开看（字幕、弹幕、热评）
-                self._spawn(self.watch_video(gid, v, mentioned, name))
+                task = self._spawn(self.watch_video(gid, v, mentioned, name, mid=ev.get("message_id")))
+                if hasattr(self, "note_watching"):                   # 39.1 叫她看的：回话那边等看完再回
+                    self.note_watching(gid, v, task, ev.get("message_id"), name, to_her=bool(mentioned))
         at_ids = [q for q in f.ats if q != "all"]
         if at_ids and hasattr(self, "note_at"):
             self.note_at(gid, uid, at_ids)                   # 35.2 P4 记下谁 @ 了谁：被 @ 的人接着回“好”是在回他
@@ -265,6 +279,8 @@ class IngestMixin:
             return
         for gid in sorted(self.groups):
             try:
+                if hasattr(self, "video_sweep"):
+                    self.video_sweep(gid)                    # 39.1 上次重启时看到一半的视频：标成没看成
                 n = await self._catch_up_group(gid)
                 if n:
                     log.info("群 %s：补上了她不在时的 %d 条消息", gid, n)
@@ -299,6 +315,7 @@ class IngestMixin:
         live: list[tuple] = []                     # 她不在时、但就在刚才（20 分钟内）群友说的：上线后当成刚看到的一批
         n = 0
         imgs: list[tuple] = []
+        media: list[dict] = []                     # 39.1 她不在时别人发的链接 / 视频 / 视频号：补完消息后在后台点开看
         for m in fresh:
             uid = int(m.get("user_id") or (m.get("sender") or {}).get("user_id") or 0)
             ts = float(m.get("time") or now)
@@ -317,6 +334,7 @@ class IngestMixin:
             text = clean_member_text(f.text)
             if not text:
                 continue
+            own = text
             reply_to_her = False
             if f.reply_id:
                 row = self.db.conn.execute("SELECT content, role FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? "
@@ -331,6 +349,11 @@ class IngestMixin:
             n += 1
             if f.images and self.gk(gid).get("see_images") and self.brain.llm.vision and now - ts < 12 * 3600:
                 imgs.append((row_id, f.images[0], name, uid, ts))     # 38.2 她不在时发的图：补完消息后在后台看
+            if now - ts < 12 * 3600 and (f.links or getattr(f, "videos", None) or getattr(f, "covers", None)
+                                         or "http" in own or "BV" in own):
+                media.append({"row": row_id, "mid": m.get("message_id"), "own": own, "links": list(f.links),
+                              "videos": list(getattr(f, "videos", None) or []),
+                              "covers": list(getattr(f, "covers", None) or []), "name": name, "uid": uid, "ts": ts})
             if now - ts < 20 * 60:
                 live.append((m.get("message_id"), uid, text, {"at_other": False, "reply_other": False,
                                                                 "sticker": text.startswith("[表情")}))
@@ -358,6 +381,9 @@ class IngestMixin:
             log.info("群 %s：她不在的时候 %s 叫过她，等会儿补一句", gid, "、".join(dict.fromkeys(c["who"] for c in called)))
         if imgs and hasattr(self, "img_backfill"):
             self._spawn(self.img_backfill(gid, imgs[-int(self.gk(gid).get("img_backfill_max", 6) or 0):]))
+        keep = int(self.gk(gid).get("media_backfill_max", 6) or 0)
+        if media and keep > 0 and hasattr(self, "media_backfill"):
+            self._spawn(self.media_backfill(gid, media[-keep:]))
         self._after_catch_up(gid, bool(called), live, prev_ts)
         return n
 

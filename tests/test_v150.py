@@ -71,7 +71,8 @@ def test_watch_with_frames_and_describe(monkeypatch):
     w0 = asyncio.run(b.watch("BV1xx411c7mD", 1, 0))
     assert w0["frames"] == []
     d = Bili.describe(w, {"seen": "full", "gist": "打游戏", "visual": "游戏录屏"})
-    assert "画面：游戏录屏" in d and "画面看了几个片段" in d
+    assert "画面：游戏录屏" in d and "画面看了 1 个片段" in d and "两格之间的没看到" in d     # 39.1 看了几格、隔多远照实说
+    assert "画面看了几个片段" in Bili.describe({**w, "look": {}}, {"seen": "full", "gist": "打游戏"})   # 老缓存没记几格
 
 
 def test_video_detail_answers_followups(cfg, brain):

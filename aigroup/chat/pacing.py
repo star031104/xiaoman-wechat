@@ -6,6 +6,7 @@
   （以前固定 2 秒、每来一条都重新计时，一直有人说话就一直不回）
 - 此刻：她这一小时说得太多（占比超过 share_hint_ratio）就在提示词里提醒多听（真人群聊里一个人很少占到四分之一）
 - 视频：群友直接发的视频（微信）——有 mp4 就均匀截 4 帧拼一张 2×2 看；只有封面就看封面
+- 39.1 视频号卡片的封面看一眼（_look_cover）；她不在时别人发的链接 / 视频 / 视频号，补消息后在后台点开看（media_backfill）
 - 群友的记录：/我的记录 看她记了自己多少东西；/删除我的记录 确认 → 删掉自己的聊天记录、画像、记的事
   （参考《人工智能拟人化互动服务管理暂行办法》第 16 条：交互数据可复制、可删除；小屋里管理员还能导出）
 """
@@ -13,15 +14,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import logging
 import re
 import shutil
 import time
+from urllib.parse import urlparse
 
 log = logging.getLogger("aigroup.pacing")
 
 MY_RX = re.compile(r"^\s*[/／]\s*我的记录\s*$")
 DEL_RX = re.compile(r"^\s*[/／]\s*删除我的记录\s*(确认)?\s*$")
+
+COVER_HOSTS = (".qq.com", ".qpic.cn", ".qlogo.cn")          # 视频号封面只从腾讯的图床下
+COVER_CTX = "（这不是群友自己拍的图，是他分享的一条视频号视频的封面。只写封面上看得到的，别猜视频里讲了什么。）"
 
 VIDEO_PROMPT = ("这是群友{who}在群聊里发的一段视频的{what}。用一两句话说清视频里大概是什么（场景、人在干什么、有没有字幕 / 图上的字），"
                 "60 字以内；看不清的别猜，别写人名。只输出这段描述。")
@@ -98,6 +104,78 @@ class PacingMixin:
             desc += "（只看了封面）"
         self.db.set(key, ("[mp4]" if mp4 else "") + desc)
         return desc
+
+    async def _look_cover(self, cover, who: str = "群友", gid: int | None = None, uid=None) -> str:
+        """39.1 视频号卡片的封面上是什么（视频本身要登录态才给，拿不到）。cover：(封面地址, 这条内容的编号)，同一条只看一次。
+        用看图 2.0 那一套（OCR 对得上的字才留），但不记进“刚有人发了图”——它不是群友发的图。看不了返回空。"""
+        url, cid = (tuple(cover) + ("",))[:2] if isinstance(cover, (tuple, list)) else (str(cover), "")
+        if not (urlparse(str(url)).hostname or "").lower().endswith(COVER_HOSTS) or not hasattr(self, "_see"):
+            return ""
+        key = "qq_vid_f" + (re.sub(r"\W", "", str(cid))[:32] or hashlib.md5(str(url).encode()).hexdigest()[:16])
+        old = self.db.get(key)
+        if old:
+            return str(old)
+        if gid is not None and not self._allow(f"cover_{gid}", 20):
+            return ""
+        rec = await self._see(str(url), who, gid, uid=uid, ctx=COVER_CTX, quick=True)
+        info = rec.get("info") or {}
+        if rec.get("status") != "ok" or not info.get("gist"):
+            return ""
+        desc = str(info["gist"])
+        words = [t for t in info.get("text") or [] if len(t) <= 16][:3]
+        if words and not info.get("sensitive"):
+            desc += "".join(f"「{t}」" for t in words)
+        desc = re.sub(r"\s+", " ", desc).strip(" 。")[:90]
+        if desc:
+            self.db.set(key, desc)
+        return desc
+
+    async def media_backfill(self, gid: int, items: list[dict]):
+        """39.1 她不在时别人发的链接 / 视频 / 视频号（catch_up 补进来的）：以前只剩一个标题或 [视频]，不读也不看。
+        补完消息后在后台一条条点开，把看到的写回那条消息；B 站视频排进“点开看”（每小时 10 个的限制照旧）。
+        只看不说：不拿这些旧消息去接话。items：[{row, mid, own, links, videos, covers, name, uid, ts}]。"""
+        n = 0
+        for it in items:
+            try:
+                n += bool(await self._backfill_one(gid, it))
+            except Exception as e:  # noqa: BLE001
+                log.info("群 %s：补看链接 / 视频没成：%s", gid, e)
+        if n:
+            log.info("群 %s：她不在时的 %d 条链接 / 视频补看了", gid, n)
+
+    async def _backfill_one(self, gid: int, it: dict) -> bool:
+        from aigroup.core.safety import clean_member_text
+        row = self.db.conn.execute("SELECT content FROM qq_group_messages WHERE id=?", (int(it["row"]),)).fetchone()
+        if not row:
+            return False
+        old = text = str(row["content"] or "")
+        g, own, name = self.gk(gid), str(it.get("own") or ""), str(it.get("name") or "群友")
+        can_see = bool(g.get("see_videos", True) and self.brain.llm.vision)
+        if it.get("covers") and can_see:
+            c = await asyncio.wait_for(self._look_cover(it["covers"][0], name, gid, uid=it.get("uid")), 40)
+            if c:
+                from aigroup.wechat.wxdb import finder_with_cover
+                text = finder_with_cover(text, clean_member_text(c, 100))
+        if it.get("videos") and can_see and "[视频]" in text:
+            v = await asyncio.wait_for(self._look_video(it["videos"][0], name, gid), 45)
+            if v:
+                text = text.replace("[视频]", f"[视频：{clean_member_text(v, 90)}]", 1)
+        vids = []
+        if (it.get("links") or "http" in own or "BV" in own) and hasattr(self, "read_links"):
+            desc = await self.read_links(own, list(it.get("links") or []))
+            if hasattr(getattr(self, "links", None), "take_videos"):
+                vids = self.links.take_videos()
+            if desc and desc not in text:
+                text = f"{text} {desc}"
+                if self.g.get("remember_web", True) and hasattr(self, "learn_link"):
+                    self.learn_link(gid, desc)
+        if text != old:
+            self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (text[:500], int(it["row"])))
+            self.db.conn.commit()
+        for v in vids:
+            if hasattr(self, "watch_video"):               # 一个一个看：一下子补进来好几条时，同时看会把机器占满
+                await self.watch_video(gid, v, False, name, mid=it.get("mid"), quiet=True)
+        return text != old
 
     async def _video_grid(self, path: str) -> bytes:
         ff, fp = shutil.which("ffmpeg"), shutil.which("ffprobe")

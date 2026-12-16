@@ -673,6 +673,8 @@ class WeChatBot:
             segs += self.split_ats(m.text, g, m.ats)
         else:
             segs.append({"type": "text", "data": {"text": m.text + (f" {m.link}" if m.link else "")}})
+            if m.cover:                                         # 39.1 视频号卡片：封面图（ingest 里看一眼，写进那条分享）
+                segs.append({"type": "cover", "data": {"url": m.cover, "id": m.card_id}})
         name = d.display(m.sender, g)
         return {"post_type": "message", "message_type": "group", "group_id": gid, "user_id": uid,
                 "message_id": m.mid, "message_seq": m.seq, "time": m.ts, "self_id": self.self_id,

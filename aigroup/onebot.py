@@ -95,6 +95,7 @@ class Flat:
     stickers: list[str] = field(default_factory=list)    # 表情包图片的 URL（会被她“偷”来用）
     sticker_files: list[str] = field(default_factory=list)  # 表情包的文件名（多半是 md5，用来认出“同一张”）
     links: list[str] = field(default_factory=list)       # 分享卡片里的链接
+    covers: list[tuple[str, str]] = field(default_factory=list)   # 39.1 分享卡片的封面图（地址, 卡片编号）；微信视频号
     forward_id: str | None = None                        # 合并转发
     poke: bool = False
 
@@ -156,6 +157,9 @@ def flatten(message, self_id: int | None, names: dict[str, str] | None = None) -
                 f.videos.append(str(d["url"]))
             if not (parts and parts[-1] == "[视频]"):
                 parts.append("[视频]")
+        elif t == "cover":
+            if str(d.get("url") or "").startswith(("http://", "https://")):
+                f.covers.append((str(d["url"]), str(d.get("id") or "")))
         elif t == "file":
             parts.append(f"[文件:{d.get('name') or d.get('file') or ''}]")
         elif t == "forward":

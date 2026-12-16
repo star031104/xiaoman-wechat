@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -178,6 +179,28 @@ class Knowledge:
                 + "、".join(r["topic"] for r in rows))
 
 
+WATCH_MAX = 600.0           # 39.1 看一个视频最多花这么多秒（每一步自己都有时限，这是最后一道）
+ZOOM_RX = re.compile(r"画面|镜头|看到|那里|那段|那个|这个|是谁|谁啊|是啥|是什么|什么东西|图|字|写的|写着|穿的|穿着|拿着|手里|背景|"
+                     r"长什么样|长啥样|什么颜色|哪个|截图|屏幕")
+
+
+def why_not_watched(e) -> str:
+    """39.1 视频没看成的原因，写成给她看的一句短话（写进那条消息里，她就不会以为自己看过）。"""
+    s = str(e or "")
+    if re.search(r"412|风控|-352|-412|-403", s):
+        return "B 站这会儿拦着不让看"
+    if re.search(r"time(d)? ?out|超时|connect|connection|network|name or service|temporary failure", s, re.I):
+        return "网络没连上"
+    if re.search(r"拿不到视频信息|-404|啥都木有|稿件不可见", s):
+        return "视频可能删了或者不公开"
+    return "没点开"
+
+
+VIDEO_SEEN_NOTE = ("（他发给你看的视频你刚点开看完，看到的内容在下面“群里最近分享的视频”里：像朋友那样说说感想，"
+                   "可以提到具体哪一段、哪个梗，一两句；没看到的别编。）")
+VIDEO_FAIL_NOTE = "（他发给你看的视频你没看成，那条消息后面写着原因：照实说没点开，可以就着标题聊一句，或者让他说说讲了啥。）"
+
+
 def clean_query(text: str, names: list[str]) -> str:
     t = re.sub(r"\[[^\]]*\]", " ", text or "")
     t = re.sub(r"@\S+", " ", t)
@@ -251,11 +274,115 @@ class NetMixin:
         except Exception as e:  # noqa: BLE001
             log.info("整理搜到的东西失败：%s", e)
 
-    async def watch_video(self, gid: int, info: dict, to_her: bool = False, who: str = ""):
+    def note_watching(self, gid: int, info: dict, task, mid, who: str = "", to_her: bool = True) -> None:
+        """39.1 记下正在点开看的视频是哪条消息带来的：有人叫她看这个视频时，回话那边等看完再回（wait_videos）。
+        to_her：那条消息是不是冲她发的（@她 / 回她 / 叫她）。不是冲她发的不用等——别人顺手分享的视频不能耽误她回别人的话。"""
+        bv = str((info or {}).get("bv") or "")
+        if not bv or mid is None:
+            return
+        book = self.__dict__.setdefault("_watching", {}).setdefault(gid, {})
+        for k in [k for k, w in book.items() if w["task"].done() and time.time() - w["at"] > 600]:
+            book.pop(k, None)                              # 早就看完、也没人等的：清掉
+        book[bv] = {"task": task, "mid": mid, "title": str(info.get("title") or ""), "who": who, "at": time.time(),
+                    "to_her": bool(to_her)}
+
+    def _silent_now(self, gid: int) -> bool:
+        """现在是不是不该出声：小屋里让这个群先别说话，或者在免打扰时段（半夜被叫到是早上再回）。"""
+        from aigroup.core.schedule import in_quiet
+        return bool((hasattr(self, "muted") and self.muted(gid)) or in_quiet(self.brain.now(), self.cfg.get("quiet_hours")))
+
+    async def wait_videos(self, gid: int) -> bool:
+        """39.1 被叫到、这一批消息里有正在点开看的视频：先看完再回，最多等 video_wait_seconds 秒；等了 agent_filler_after 秒
+        还没看完，先用她的口气回一句（“我点开看看”，和要查资料时先回一句是同一套：10 分钟一次、3 分钟里已经说了 2 条就不发）。
+        以前是马上回——视频还没看完，只能空说“这就去看”，或者研究员自己去开短链、开不了就说“打不开”——看完再补一句，一来一回三四条。
+        看完了（或者没看成）返回 True，并在这次回话的提示里加一句“刚看完 / 没看成”；
+        没有要等的、等到点还没看完返回 False（照常回，看完以后 watch_video 再补一句）。"""
+        st, g = self._st(gid), self.gk(gid)
+        secs = float(g.get("video_wait_seconds", 75) or 0)
+        book = self.__dict__.get("_watching", {}).get(gid) or {}
+        if not st.batch_mentioned or secs <= 0 or not book or self._silent_now(gid):
+            return False                                   # 静音 / 半夜：这一批本来就不回，不用等，更不能先回一句
+        mids = {t[0] for t in st.batch_texts}
+        mine = {bv: w for bv, w in book.items() if w["mid"] in mids and w["to_her"]}
+        if not mine:
+            return False
+        tasks = [w["task"] for w in mine.values()]
+        if any(not t.done() for t in tasks):
+            w0 = next(iter(mine.values()))
+            log.info("群 %s：%s 叫她看视频《%s》，先看完再回（最多等 %d 秒）", gid, w0["who"] or "有人", w0["title"][:20], secs)
+            first = float(g.get("agent_filler_after", 8) or 0)
+            if (g.get("agent_filler", True) and hasattr(self, "_agent_filler") and 0 < first < secs
+                    and not (hasattr(self, "hushed") and self.hushed(gid))):
+                _, pending = await asyncio.wait(tasks, timeout=first)
+                if pending:
+                    await self._agent_filler(gid, f"点开看{w0['who'] or '他'}发的视频《{w0['title'][:24]}》")
+                    secs -= first
+            _, pending = await asyncio.wait(tasks, timeout=max(0.05, secs))
+            if pending:
+                log.info("群 %s：等到点了视频还没看完，先回", gid)
+                return False
+        ok = any(not t.cancelled() and t.exception() is None and t.result() for t in tasks)
+        st.talk_note = (getattr(st, "talk_note", "") or "") + (VIDEO_SEEN_NOTE if ok else VIDEO_FAIL_NOTE)
+        for bv in mine:
+            book.pop(bv, None)
+        return True
+
+    def _video_mark(self, gid: int, mid, title: str = "", gist: str = "", why: str = "") -> bool:
+        """39.1 把那条消息后面的“你正在点开看”换成结果：看完了写讲的是什么；没看成写原因，并说清楚没看过视频本身。
+        以前没看成什么都不改，那条消息就一直挂着“正在点开看”。mid：那条消息的编号（qq_msg_id）。"""
+        from aigroup.net.links import VIDEO_PENDING
+        if mid is None:
+            return False
+        row = self.db.conn.execute("SELECT id, content FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? "
+                                   "ORDER BY id DESC LIMIT 1", (gid, mid)).fetchone()
+        old = str(row["content"] or "") if row else ""
+        if VIDEO_PENDING not in old:
+            return False
+        say = re.sub(r"[\[\]\s]+", " ", str(gist or "")).strip(" 。")[:60]
+        new = (f"你点开看过了，讲的是：{say}" if say else
+               f"你点开没看成（{str(why or '没点开')[:24]}），只看到了标题和简介，没看过视频本身")
+        k = old.find(f"《{title[:16]}") if title else -1          # 一条消息里有两个视频：换这个视频后面的那一处
+        k = old.find(VIDEO_PENDING, max(0, k))
+        if k < 0:
+            k = old.find(VIDEO_PENDING)
+        text = old[:k] + new + old[k + len(VIDEO_PENDING):]
+        if len(text) > 500:                                      # 一条消息最多存 500 字：先把简介去掉，免得结尾被截掉
+            text = re.sub(r"，简介：[^\]]*?(?=，你点开)", "", text)
+        self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (text[:500], row["id"]))
+        self.db.conn.commit()
+        return True
+
+    def video_sweep(self, gid: int, now: float | None = None) -> int:
+        """39.1 程序重启时正看到一半的视频：那条消息会一直挂着“你正在点开看”。启动补消息时把 15 分钟以前、两天以内还挂着的
+        改成“没看成（中途断了）”。返回改了几条。"""
+        from aigroup.net.links import VIDEO_PENDING
+        now = now or time.time()
+        busy = {w["mid"] for w in (self.__dict__.get("_watching", {}).get(gid) or {}).values() if not w["task"].done()}
+        rows = self.db.conn.execute("SELECT id, qq_msg_id, content FROM qq_group_messages WHERE group_id=? AND role='user' "
+                                    "AND ts>? AND ts<? AND content LIKE ?",
+                                    (gid, now - 2 * 86400, now - 900, f"%{VIDEO_PENDING}%")).fetchall()
+        n = 0
+        for r in rows:
+            if r["qq_msg_id"] in busy:
+                continue
+            new = str(r["content"]).replace(VIDEO_PENDING, "你点开没看成（中途断了），只看到了标题和简介，没看过视频本身")
+            self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (new[:500], r["id"]))
+            n += 1
+        if n:
+            self.db.conn.commit()
+            log.info("群 %s：%d 条消息里的视频上次没看完（程序重启了），标成没看成", gid, n)
+        return n
+
+    async def watch_video(self, gid: int, info: dict, to_her: bool = False, who: str = "", mid=None, quiet: bool = False):
         """4.4 群友发了 B 站视频：点开“看”——字幕、弹幕、热评整理成要点，以后聊到就能接；
-        是发给她看的（@她 / 回她）就看完说两句感想。"""
+        是发给她看的（@她 / 回她）就看完说两句感想。
+        39.1 mid：是哪条消息带来的（看完 / 没看成以后把那条消息里的“正在点开看”换掉）；quiet：只看不说（她不在时别人发的）。"""
         bv = info.get("bv")
-        if not bv or not self.g.get("watch_videos", True) or getattr(self, "links", None) is None:
+        if not bv or getattr(self, "links", None) is None:
+            return None
+        ttl = str(info.get("title") or "")
+        if not self.g.get("watch_videos", True):
+            self._video_mark(gid, mid, ttl, why="没点开")
             return None
         part = int(info.get("p") or 1)
         ckey = f"qq_video_{bv}" + (f"_p{part}" if part > 1 else "")
@@ -264,26 +391,37 @@ class NetMixin:
             cache = None                                   # 15.0 以前看过的只有要点：重新看一遍（这次带画面和原话）
         if not cache:
             if not self._allow("video", 10):
+                log.info("群 %s：这一小时看的视频够多了，%s 先不看", gid, bv)
+                self._video_mark(gid, mid, ttl, why="这会儿刷得太多，没点开")
                 return None
-            from aigroup.net.bili import ASR, Bili
+            from aigroup.net.bili import ASR, FRAMES_MAX, Bili
             b = Bili(self.links.fetch_bytes, self.brain.llm, ASR(self.cfg), grid=bool(self.g.get("video_grid", True)))
+            t0 = time.time()
             try:
-                w = await b.watch(bv, part, int(self.g.get("video_frames", 8) or 0))
+                w = await asyncio.wait_for(b.watch(bv, part, int(self.g.get("video_frames", 8) or 0),
+                                                   int(self.g.get("video_frames_max", FRAMES_MAX) or FRAMES_MAX)), WATCH_MAX)
                 s = await b.summarize(w)
             except Exception as e:  # noqa: BLE001
-                log.info("视频 %s 没看成：%s", bv, e)
+                log.info("视频 %s 没看成：%s", bv, repr(e) if isinstance(e, asyncio.TimeoutError) else e)
+                self._video_mark(gid, mid, ttl, why="太长了没看完" if isinstance(e, asyncio.TimeoutError) else why_not_watched(e))
                 return None
             if not s.get("gist"):
+                log.info("视频 %s 没看成：没整理出讲了什么", bv)
+                self._video_mark(gid, mid, ttl, why="没看明白讲了什么")
                 return None
+            look = w.get("look") or {}
             cache = {"title": w["title"], "block": Bili.describe(w, s), "gist": str(s["gist"])[:80],
                      "keys": [k for k in (s.get("keys") or []) if isinstance(k, str)][:5],
                      "points": [str(x) for x in (s.get("points") or [])][:6], "subtitle": bool(w.get("subtitle") or w.get("heard")),
                      "lines": str(w.get("subtitle") or w.get("heard") or "")[:6000],      # 15.0 原话（带时间），追问时翻
-                     "frames": list(w.get("frames") or [])[:16], "author": w.get("author", ""), "ts": time.time(),
-                     "bv": bv, "cid": w.get("cid"), "dur": w.get("dur")}                 # 31.0 追问时放大看要用
+                     "frames": list(w.get("frames") or [])[:30], "author": w.get("author", ""), "ts": time.time(),
+                     "bv": bv, "cid": w.get("cid"), "dur": w.get("dur"),                 # 31.0 追问时放大看要用
+                     "look": look, "heard_to": w.get("heard_to") or 0}                   # 39.1 画面怎么看的、看了几格、声音听到哪
             self.db.set(ckey, cache)
-            log.info("群 %s：看了视频《%s》（%s，画面 %d 张）", gid, cache["title"][:30],
-                     "有字幕或语音" if cache["subtitle"] else "没听到内容", len(cache["frames"]))
+            log.info("群 %s：看了视频《%s》（%s，%s，画面 %d 格%s，用了 %d 秒）", gid, cache["title"][:30], w.get("duration") or "?",
+                     "有字幕或语音" if cache["subtitle"] else "没听到内容", int(look.get("n") or 0),
+                     {"scan": "·按切点截图", "shots": "·剧情图", "even": "·均匀截图"}.get(look.get("how"), ""), time.time() - t0)
+        self._video_mark(gid, mid, ttl or cache["title"], gist=cache["gist"])
         vids = [v for v in (self.db.get(f"qq_videos_{gid}") or []) if v.get("bv") != bv]
         vids.append({"ts": time.time(), "bv": bv, "p": part, "key": ckey, "title": cache["title"], "block": cache["block"],
                      "who": who})
@@ -294,7 +432,9 @@ class NetMixin:
             kn.add(gid, cache["title"][:20], [cache["title"][:16], *cache["keys"]], summary[:160], "video")
         about = (not to_her and self.g.get("video_about_her", True) and self.video_about_her(gid, cache)
                  and not (hasattr(self, "hushed") and self.hushed(gid)))
-        if to_her or about:
+        if to_her and mid is not None and any(t[0] == mid for t in self._st(gid).batch_texts):
+            to_her = False                                 # 39.1 那条消息还没轮到回（回话那边在等看完，见 wait_videos）：回的时候自然带上看到的，这里不另说一遍
+        if (to_her or about) and not quiet and not self._silent_now(gid):     # 39.1 半夜看完的不出声（早上补回时已经知道内容了）
             st = self._st(gid)
             why = (f"{who or '有人'}发了个视频给你看，你刚看完（下面“群里最近分享的视频”里有你看到的内容）。"
                    "像朋友那样说说感想，可以提到具体哪一段、哪个梗，一两句话；没看到的画面别编")
@@ -335,33 +475,37 @@ class NetMixin:
 
     async def video_zoom(self, gid: int, query: str) -> bool:
         """31.0 有人问视频某个时间“画面上 / 那个镜头 / 那里是啥”，而那附近（±20 秒）没有看过的画面：
-        对那几秒截 4 张拼一张 2×2 放大看一次，记进这个视频的画面里（video_detail 会翻出来）。一个群一小时最多 3 次。"""
+        对那几秒截 4 张拼一张 2×2 放大看一次，记进这个视频的画面里（video_detail 会翻出来）。一个群一小时最多 6 次。
+        39.1 没说时间、说的是内容（“他说到退款那里画面上写的啥”）也行：拿他话里的词去台词里找是哪一段（认不准就不看）。"""
         if not query or int(self.g.get("video_frames", 8) or 0) <= 0 or getattr(self, "links", None) is None:
             return False
-        from aigroup.net.bili import ASR, Bili, ask_time, line_time
+        from aigroup.net.bili import ASR, Bili, ask_time, line_time, say_time
         vids = [v for v in (self.db.get(f"qq_videos_{gid}") or []) if time.time() - float(v.get("ts") or 0) < 6 * 3600]
         hit = self._video_hit(vids, query) if vids else None
         if not hit or not hit.get("cid") or not hit.get("bv"):
             return False
         t = ask_time(query, hit.get("lines", ""))
-        if t is None or not re.search(r"画面|镜头|看到|那里|那段|那个|是谁|是啥|是什么|什么东西|图|字", query):
+        if t is None:                                       # 39.1 没说时间、说的是内容（“他说到退款那里”）：去台词里找是哪一段
+            t = say_time(query, hit.get("lines", ""))
+        if t is None or not ZOOM_RX.search(query):
             return False
         fr = list(hit.get("frames") or [])
         if any((ft := line_time(f"[{f.get('t')}]")) is not None and abs(ft - t) <= 20 for f in fr if f.get("zoom")) or \
                 any((ft := line_time(f"[{f.get('t')}]")) is not None and abs(ft - t) <= 3 for f in fr):
             return False
-        if not self._allow(f"video_zoom_{gid}", 3):
+        if not self._allow(f"video_zoom_{gid}", 6):
             return False
         b = Bili(self.links.fetch_bytes, self.brain.llm, ASR(self.cfg))
         try:
-            got = await b.zoom(str(hit["bv"]), int(hit["cid"]), t, int(hit.get("dur") or 0), hit.get("title", ""), query)
+            got = await b.zoom(str(hit["bv"]), int(hit["cid"]), t, int(hit.get("dur") or 0), hit.get("title", ""), query,
+                               str(hit.get("lines") or ""))
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：视频放大看没成：%s", gid, e)
             return False
         if not got:
             return False
         key = hit.pop("_key")
-        hit["frames"] = (fr + got)[-24:]
+        hit["frames"] = (fr + got)[-40:]
         self.db.set(key, hit)
         log.info("群 %s：放大看了《%s》%02d:%02d 附近 %d 张", gid, hit.get("title", "")[:20], t // 60, t % 60, len(got))
         return True
@@ -373,6 +517,9 @@ class NetMixin:
         if not hit or not (hit.get("lines") or hit.get("frames")):
             return ""
         t = ask_time(query, hit.get("lines", ""))
+        if t is None:
+            from aigroup.net.bili import say_time
+            t = say_time(query, hit.get("lines", ""))
         lines = [ln for ln in str(hit.get("lines") or "").splitlines() if ln.strip()]
         fr = list(hit.get("frames") or [])
         if t is not None:
@@ -387,7 +534,8 @@ class NetMixin:
         body = "\n".join(lines)
         if len(body) > 1600:                                       # 太长：头、中、尾各留一点
             body = body[:700] + "\n……\n" + body[len(body) // 2: len(body) // 2 + 400] + "\n……\n" + body[-500:]
-        fb = "\n".join(f"- {f['t']}：{f['see']}" for f in fr[:8])
+        step = max(1, -(-len(fr) // 10))
+        fb = "\n".join(f"- {f['t']}：{f['see']}" for f in fr[::step][:10])
         return (f"# 《{hit.get('title', '')}》里说的话（你看的时候记下的，带时间）\n{body or '（没听到内容）'}"
                 + (f"\n# 你看到的画面\n{fb}" if fb else "") + "\n（只说这里有的，没有的就说没注意到）")
 
@@ -400,6 +548,7 @@ class NetMixin:
         if not title:
             return
         summary = re.sub(r"^\[链接：|\]$", "", desc).strip()[:150]
+        summary = re.sub(r"[，,]?\s*你正在点开看", "", summary)          # 39.1 “正在点开看”是那一刻的事，不记进知道的事里
         self.knowledge.add(gid, title[:20], [title[:16]], summary, "link")
 
     async def weekly_reflect(self, force: bool = False) -> int:

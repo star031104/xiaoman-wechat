@@ -18,6 +18,13 @@
 
 全部是规则和 ffmpeg / numpy / Pillow，不多调模型；看图从“N 张图”变成“1 张图”。
 缺 ffmpeg / numpy / Pillow、视频太长（> scan_max 秒）、扫描失败时，调用方退回原来的均匀撒点。
+
+39.1（照着别人看视频的做法改的，见 CHANGELOG）：
+- 一张大宫格里每格只有 384×216，画面上的字看不清：改成几张小拼图（sheets），每张最多 6 格、每格 640×360，
+  每张图里的编号自己从 1 数（全片连着编号时，看图模型在第二张以后常常还是从 1 数，格子就对错了）；
+  竖屏视频用竖的格子。短视频大约 5 秒一格（最多 24 格），不再固定 9 格。
+- 每格那段时间说的话按时间比例截（lines_in）：听写带了秒以后，一行话不会原样塞给好几格。
+- 太长扫不动的片子用 B 站自己的剧情图（进度条预览那种，整片每隔几秒一张小图）：cut_sheet 切出小图、pick_tiles 在全片均匀地挑清楚的。
 """
 from __future__ import annotations
 
@@ -34,6 +41,9 @@ CUT_EVERY = 1.5          # 目标：大约 1.5 秒一个切点
 CUT_FLOOR = 12.0         # 切点分数下限（0~255 刻度）
 SNAP = 0.30              # 格子边界吸附到切点时，最多挪动理想格长的 30%
 CELL_W, CELL_H = 384, 216
+SHEET_W, SHEET_H = 640, 360          # 39.1 小拼图里一格多大（竖屏视频反过来）
+SHEET_CELLS = 6                      # 一张小拼图几格
+ROW_MAX = 30.0                       # 带时间的台词，一行最多算说了这么多秒
 
 
 def available() -> bool:
@@ -221,31 +231,45 @@ def pick_moment(cell: tuple[float, float], t: list[float], sharp: list[float], c
     return round(best, 2)
 
 
-def talk_from_lines(lines: str) -> list[tuple[float, int]]:
-    """“[mm:ss] 一大段话”→ [(秒, 字数)]（一行的字数平均摊到到下一行之前）。"""
+def _timed_rows(lines: str, end: float | None = None, keep_empty: bool = False) -> list[tuple[float, float, str]]:
+    """“[mm:ss] 一段话”→ [(开始, 结束, 话)]：一行说到下一行开始、最多 ROW_MAX 秒（听写一段最长 30 秒；中间没人说话的那段
+    识别不出东西、不占行，不能把上一行的话摊到那儿去）；最后一行说到 end（片长），不知道片长就算 20 秒。"""
     from aigroup.net.bili import line_time
     rows = [(line_time(ln), ln.split("]", 1)[-1].strip()) for ln in (lines or "").splitlines()]
-    rows = [(s, x) for s, x in rows if s is not None]
+    rows = [(s, x) for s, x in rows if s is not None and (x or keep_empty)]
     out = []
     for j, (s, x) in enumerate(rows):
-        e = rows[j + 1][0] if j + 1 < len(rows) else s + 20
+        if j + 1 < len(rows):
+            e = min(rows[j + 1][0], s + ROW_MAX)
+        else:
+            e = min(float(end), s + ROW_MAX) if end and end > s else s + 20
+        out.append((float(s), float(max(e, s + 1)), x))
+    return out
+
+
+def talk_from_lines(lines: str, end: float | None = None) -> list[tuple[float, int]]:
+    """“[mm:ss] 一大段话”→ [(秒, 字数)]（一行的字数平均摊到到下一行之前）。"""
+    out = []
+    for s, e, x in _timed_rows(lines, end, keep_empty=True):
         span = max(1, int(e - s))
         per = max(1, len(x) // span)
         out += [(float(s + k), per) for k in range(span)]
     return out
 
 
-def lines_in(lines: str, a: float, b: float, limit: int = 60) -> str:
-    """这一格 [a, b) 里说的话（按行的时间算；一行盖住这一格也算）。"""
-    from aigroup.net.bili import line_time
-    rows = [(line_time(ln), ln.split("]", 1)[-1].strip()) for ln in (lines or "").splitlines()]
-    rows = [(s, x) for s, x in rows if s is not None and x]
+def lines_in(lines: str, a: float, b: float, limit: int = 60, end: float | None = None, pad: float = 2.0) -> str:
+    """这一格 [a, b) 里说的话。一行话比这一格长时，按时间比例只取落在这一格里的那一截（前后各放宽 pad 秒）——
+    以前整行都给，一分钟一行的听写会让好几格拿到同一段话。"""
     got = []
-    for j, (s, x) in enumerate(rows):
-        e = rows[j + 1][0] if j + 1 < len(rows) else s + 20
-        if s < b and e > a:
-            got.append(x)
-    txt = "".join(got)
+    for s, e, x in _timed_rows(lines, end):
+        lo, hi = max(a - pad, s), min(b + pad, e)
+        if hi <= lo:
+            continue
+        i0, i1 = int(len(x) * (lo - s) / (e - s)), -int(-len(x) * (hi - s) // (e - s))
+        part = x[i0:i1].strip("，,。 ")
+        if part:
+            got.append(part)
+    txt = "，".join(got)
     return (txt[:limit] + "…") if len(txt) > limit else txt
 
 
@@ -264,7 +288,8 @@ def _font(size: int):
         return ImageFont.load_default()
 
 
-def compose(shots: list[tuple[int, bytes, str]], cols: int | None = None, cell_w: int = CELL_W, cell_h: int = CELL_H) -> bytes:
+def compose(shots: list[tuple[int, bytes, str]], cols: int | None = None, cell_w: int = CELL_W, cell_h: int = CELL_H,
+            num_scale: float = 0.22, label_scale: float = 0.10, quality: int = 80) -> bytes:
     """[(编号, jpeg, 右下角的字)] → 一张宫格 JPEG。编号烧在左上角（格高 ~22%，小模型数格子会数错、读数字很准）。"""
     from PIL import Image, ImageDraw
     n = len(shots)
@@ -275,7 +300,7 @@ def compose(shots: list[tuple[int, bytes, str]], cols: int | None = None, cell_w
     gap = 4
     W, H = cols * cell_w + (cols + 1) * gap, rows * cell_h + (rows + 1) * gap
     sheet = Image.new("RGB", (W, H), (20, 20, 20))
-    big, small = _font(max(18, int(cell_h * 0.22))), _font(max(12, int(cell_h * 0.10)))
+    big, small = _font(max(18, int(cell_h * num_scale))), _font(max(12, int(cell_h * label_scale)))
     d = ImageDraw.Draw(sheet)
     for k, (num, jpg, label) in enumerate(shots):
         x0, y0 = gap + (k % cols) * (cell_w + gap), gap + (k // cols) * (cell_h + gap)
@@ -291,8 +316,124 @@ def compose(shots: list[tuple[int, bytes, str]], cols: int | None = None, cell_w
             d.text((x0 + cell_w - tw - 6, y0 + cell_h - small.size - 6), label, font=small, fill=(255, 255, 255),
                    stroke_width=2, stroke_fill=(0, 0, 0))
     out = io.BytesIO()
-    sheet.save(out, "JPEG", quality=80)
+    sheet.save(out, "JPEG", quality=quality)
     return out.getvalue()
+
+
+def _portrait(shots: list[tuple[int, bytes, str]]) -> bool:
+    """这些截图多数是竖的（手机拍的竖屏视频）。"""
+    from PIL import Image
+    tall = n = 0
+    for _, jpg, _ in shots[:6]:
+        try:
+            w, h = Image.open(io.BytesIO(jpg)).size
+        except Exception:  # noqa: BLE001
+            continue
+        n += 1
+        tall += h > w * 1.1
+    return n > 0 and tall * 2 > n
+
+
+def _long_side(shots: list[tuple[int, bytes, str]]) -> int:
+    from PIL import Image
+    best = 0
+    for _, jpg, _ in shots[:6]:
+        try:
+            best = max(best, *Image.open(io.BytesIO(jpg)).size)
+        except Exception:  # noqa: BLE001
+            continue
+    return best
+
+
+def sheets(shots: list[tuple[int, bytes, str]], per: int = SHEET_CELLS) -> list[tuple[bytes, list[int]]]:
+    """39.1 [(编号, jpeg, 右下角的字)] → 几张小拼图 [(JPEG, 这张里按顺序是哪几个编号)]。编号 0 留给封面。
+    每张最多 per 格、横屏 2 列 × 3 行（每格 640×360）、竖屏 3 列 × 2 行（每格 360×640）：格子大了，画面上的字才看得清。
+    烧在图上的数字每张自己从 1 数（封面是 0）：第 j 个数字对应返回的列表里第 j 个不是 0 的编号。"""
+    if not shots:
+        return []
+    per = max(1, int(per))
+    tall = _portrait(shots)
+    long_side = _long_side([s for s in shots if s[0] != 0] or shots)
+    big = SHEET_W if long_side > 520 else 480                # 剧情图的小图只有 480×270：格子也用这么大，不留黑边
+    cw, ch = (big * 9 // 16, big) if tall else (big, big * 9 // 16)
+    pages = -(-len(shots) // per)
+    size = -(-len(shots) // pages)                           # 每张摊匀：19 格分 4 张是 5、5、5、4，不是 6、6、6、1
+    out = []
+    for i in range(0, len(shots), size):
+        part = shots[i:i + size]
+        cols = min(len(part), 3 if tall else 2)
+        local, j = [], 0
+        for ident, jpg, label in part:
+            j += ident != 0
+            local.append((j if ident != 0 else 0, jpg, label))
+        img = compose(local, cols=cols, cell_w=cw, cell_h=ch, num_scale=0.07 if tall else 0.13,
+                      label_scale=0.045 if tall else 0.08, quality=82)       # 格子大了，编号和时间不用那么大，少挡画面
+        if img:
+            out.append((img, [k for k, _, _ in part]))
+    return out
+
+
+# ---------------- 5. B 站的剧情图（进度条预览用的那种小图拼版） ----------------
+def cut_sheet(data: bytes, n: int, cols: int, rows: int, w: int = 0, h: int = 0) -> list[tuple[bytes, float]]:
+    """一张剧情图拼版（每行 cols 张小图，最多 rows 行）→ 前 n 张小图 [(jpeg, 清晰度)]。
+    w × h：接口说的每张小图多大（只用长宽比）；最后一张拼版的行数可能不满，所以高度不按“总高 ÷ rows”算。"""
+    import numpy as np
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    cols, rows = max(1, cols), max(1, rows)
+    tw = im.width // cols
+    th = max(1, round(tw * h / w)) if w > 0 and h > 0 else im.height // rows
+    out = []
+    for k in range(max(0, n)):
+        x, y = (k % cols) * tw, (k // cols) * th
+        if x + tw > im.width or y + th > im.height:
+            break
+        tile = im.crop((x, y, x + tw, y + th))
+        g = np.asarray(tile.resize((SCAN_W, SCAN_H)).convert("L"), dtype=np.float32)
+        lap = (-4 * g[1:-1, 1:-1] + g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:])
+        b = io.BytesIO()
+        tile.save(b, "JPEG", quality=88)
+        out.append((b.getvalue(), float(lap.var())))
+    return out
+
+
+def pick_tiles(times: list[float], sharp: list[float], k: int, must: list[float] | None = None) -> list[int]:
+    """在全片的小图里挑 k 张：按时间等分成 k 段，每段挑最清楚的一张（纯黑、糊成一片的转场不要）；
+    must 里的时刻（弹幕最热闹的地方）所在的那一段，改挑离它最近的那张。返回下标，按时间排好。"""
+    n = min(len(times), len(sharp))
+    if n == 0 or k <= 0:
+        return []
+    if n <= k:
+        return list(range(n))
+    t0, t1 = float(times[0]), float(times[n - 1])
+    span = max(1e-6, t1 - t0)
+    bins: list[list[int]] = [[] for _ in range(k)]
+    for i in range(n):
+        bins[min(k - 1, int((times[i] - t0) / span * k))].append(i)
+    want = {}
+    for m in must or []:
+        if t0 <= m <= t1:
+            want.setdefault(min(k - 1, int((m - t0) / span * k)), m)
+    out = []
+    for j, b in enumerate(bins):
+        if not b:
+            continue
+        if j in want:
+            out.append(min(b, key=lambda i: abs(times[i] - want[j])))
+        else:
+            mid = (times[b[0]] + times[b[-1]]) / 2
+            out.append(max(b, key=lambda i: (sharp[i] > 1.0, round(sharp[i], 1), -abs(times[i] - mid))))
+    return sorted(set(out))
+
+
+def spans_of(times: list[float], duration: float) -> list[tuple[float, float]]:
+    """每张截图管哪一段：相邻两张的正中间分界（第一张从 0 开始，最后一张到片尾）。"""
+    out = []
+    for i, t in enumerate(times):
+        a = 0.0 if i == 0 else (times[i - 1] + t) / 2
+        b = float(duration) if i + 1 == len(times) else (t + times[i + 1]) / 2
+        out.append((round(a, 2), round(max(b, a + 0.5), 2)))
+    return out
 
 
 def zoom_times(t: float, duration: float, k: int = 4, span: float = 6.0) -> list[float]:

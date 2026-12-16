@@ -283,6 +283,17 @@ class Toolbox:
             off = max(0, int(a.get("offset") or 0))
         except (TypeError, ValueError):
             off = 0
+        if not re.search(r"BV[0-9A-Za-z]{10}", url) and hasattr(self.links, "read"):
+            from urllib.parse import urlparse
+
+            from aigroup.net.links import BILI_SHORT, host_in
+            if host_in(urlparse(url).hostname or "", BILI_SHORT):     # 39.1 B 站短链：先认出 BV 号（短链跳过去的网页机房读不了）
+                try:
+                    bv = (await self.links.read(url)).get("bv")
+                except Exception:  # noqa: BLE001
+                    bv = None
+                if bv:
+                    url = f"https://www.bilibili.com/video/{bv}"
         if re.search(r"BV[0-9A-Za-z]{10}", url) and ("bilibili.com" in url or "b23.tv" in url):
             return await self.t_bili({"action": "video", "bv": url, "at": a.get("find") or ""})
         m = re.match(r"https?://(?:www\.)?liquipedia\.net/([a-z0-9]+)/([^?#]+)", url)
