@@ -120,7 +120,8 @@ def _images(ob):
 
 
 # ---------------- 整条路 ----------------
-def test_deep_research_end_to_end(cfg, brain):
+def _deep_once(cfg, brain):
+    """有人让她认真查 → 后台查完 → 交付。返回 (gc, ob, 她先回那一句时拿到的提示, 假模型)。"""
     llm = DeepLLM(route=msg(calls=[call("research", goal="某模型新版的社区测试和评价", depth="report")]))
     gc, ob = _setup(cfg, brain, llm)
     _run(gc, _msg(FRIEND, "小王", "这新模型出了有两天了", 1))
@@ -133,7 +134,14 @@ def test_deep_research_end_to_end(cfg, brain):
         await asyncio.gather(*list(gc._bg), return_exceptions=True)
         return blk
     ob.sent.clear()
-    block = asyncio.run(go())
+    return gc, ob, asyncio.run(go()), llm
+
+
+def test_deep_research_end_to_end(cfg, brain, monkeypatch):
+    # 真画长图要机器上有中文字体（GitHub 的机器上没有）：这条测的是整条路，图用假的；真画在 test_report_image 里（没字体时那条自己会让开）
+    monkeypatch.setattr("aigroup.agent.report_image.render_report",
+                        lambda rep, meta="", by="", font_file="": b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+    gc, ob, block, llm = _deep_once(cfg, brain)
     assert "你接了个要认真查的活" in block and "先回他一句短的" in block and "别给结论" in block
     ss = gc.deep_sessions(GROUP)
     assert len(ss) == 1 and gc.deep_running(GROUP) is None
@@ -153,6 +161,17 @@ def test_deep_research_end_to_end(cfg, brain):
     kinds = [x[0] for x in llm.log]
     assert kinds.count("scope") == 1 and kinds.count("write") == 1 and ("write", True) in llm.log
     assert all("forum" in x[2] and "recall" not in x[2] for x in llm.log if x[0] == "sub")     # 子研究员有看帖子的工具
+
+
+def test_deep_delivers_text_only_without_cjk_font(cfg, brain, monkeypatch):
+    """机器上没有中文字体（Linux 没装 fonts-noto-cjk）：长图不画，结论照样说，记录里 image 是 False。"""
+    monkeypatch.setattr("aigroup.agent.report_image._fonts", lambda prefer="": None)
+    gc, ob, _, _ = _deep_once(cfg, brain)
+    ss = gc.deep_sessions(GROUP)
+    assert len(ss) == 1 and ss[0]["image"] is False and ss[0]["n_findings"] == 4
+    assert any("83.3" in t for t in _texts(ob)) and not _images(ob)
+    last = gc.db.conn.execute("SELECT content FROM qq_group_messages WHERE group_id=? ORDER BY id DESC LIMIT 1", (GROUP,)).fetchone()
+    assert "调研长图" not in last["content"]
 
 
 def test_sub_researcher_must_open_pages(cfg, brain):
