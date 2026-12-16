@@ -453,8 +453,13 @@ def test_cut_sheet_and_pick_tiles():
 
 
 def test_long_video_uses_videoshot(monkeypatch):
-    """一个小时的片子扫不动：用 B 站的剧情图铺满全片（以前只均匀截 8 张）。时间表的第一个数是占位的。"""
+    """一个小时的片子扫不动：用 B 站的剧情图铺满全片（以前只均匀截 8 张）。时间表的第一个数是占位的。
+    这条路不用 ffmpeg（只要 numpy 和 Pillow）：当成没装 ffmpeg 来测。"""
     from aigroup.net import bili as B
+    from aigroup.net import storyboard as sb
+    monkeypatch.setattr(B.shutil, "which", lambda x: None)
+    monkeypatch.setattr(sb.shutil, "which", lambda x: None)
+    assert sb.can_draw() and not sb.available()
 
     class Seer:
         vision = True

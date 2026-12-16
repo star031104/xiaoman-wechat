@@ -46,13 +46,19 @@ SHEET_CELLS = 6                      # 一张小拼图几格
 ROW_MAX = 30.0                       # 带时间的台词，一行最多算说了这么多秒
 
 
-def available() -> bool:
+def can_draw() -> bool:
+    """拼图、切剧情图只要 numpy 和 Pillow（不用 ffmpeg）。"""
     try:
         import numpy  # noqa: F401
         from PIL import Image  # noqa: F401
     except Exception:  # noqa: BLE001
         return False
-    return bool(shutil.which("ffmpeg"))
+    return True
+
+
+def available() -> bool:
+    """扫全片、从视频流里截图：还要 ffmpeg。"""
+    return can_draw() and bool(shutil.which("ffmpeg"))
 
 
 # ---------------- 1. 扫描 ----------------

@@ -674,7 +674,7 @@ class Bili:
         """39.1 片子太长扫不动（或者扫描 / 截图没成）：用剧情图铺满全片，等分成 n 段、每段挑一张清楚的，弹幕最热闹的地方优先。
         以前超过 30 分钟只均匀截 8 张（90 分钟的片子 11 分钟才一张）。返回和 _cells_scan 一样。"""
         from aigroup.net import storyboard as sb
-        if not sb.available():
+        if not sb.can_draw():                                # 这条路不用 ffmpeg：没装 ffmpeg 的机器也能看画面
             return []
         try:
             vs = await self.videoshot(bv, cid)
