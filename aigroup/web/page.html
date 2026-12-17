@@ -169,6 +169,21 @@ mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
 .tm .cells i{width:5px;height:10px;border-radius:2px;background:var(--line-2)}
 .tm .cells i.on{background:var(--c)}
 .tmore{display:flex;justify-content:center;padding-top:10px}
+/* 40.1 调研报告、每一轮怎么挑的 */
+.rep{margin-top:var(--sp-3);padding:var(--sp-4);border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);line-height:1.65}
+.rep h4{margin:var(--sp-4) 0 var(--sp-2);font-size:var(--fs-sm);color:var(--ink-2)}.rep h4:first-child{margin-top:0}
+.rep .verdict{padding:10px 12px;border-left:3px solid var(--accent);background:var(--accent-soft);color:var(--accent-ink);border-radius:var(--r-sm);font-weight:600}
+.rep ul,.rep ol{margin:0;padding-left:1.4em}.rep li{margin:4px 0;word-break:break-word}
+.rep .cite{font-size:var(--fs-micro);color:var(--ink-3);margin-left:6px}.rep .cite a{color:inherit;margin-right:2px}
+.rep .srcs li{font-size:var(--fs-meta)}.rep .srcs li:target{background:var(--accent-soft)}
+.cands{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.cands>li{padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
+.cands>li.on{border-color:var(--accent-line);background:var(--accent-soft)}
+.cands>li.veto .ctext{color:var(--ink-3)}
+.cands .ctext{word-break:break-word}.cands .meta{margin-top:3px}
+.tctx{margin:6px 0;white-space:pre-line;padding-left:10px;border-left:2px solid var(--line-2)}
+#turnList .aud,#deepList .aud,.rep{overflow-wrap:anywhere;min-width:0}      /* 群里贴的长网址、一长串字母数字：在卡片里折行，别把手机上的卡片撑宽 */
+.turns{max-height:720px}
 .downbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:var(--bad);color:#fff;font-size:14px}
 .downbar b{font-weight:700}.downbar span{flex:1;min-width:180px}.downbar .btn{background:#fff;color:var(--bad);border-color:#fff}
 .whyrow{display:grid;grid-template-columns:7.5em 1fr 3em;gap:8px;align-items:center;font-size:13px;padding:3px 0}
@@ -309,6 +324,7 @@ mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
 .knob .top-l{flex-wrap:wrap}
 .knob .lb{min-width:8em}
 .knob .input.wide{width:100%;flex-basis:100%} .knob .input.short{width:140px}
+.knob select.ksel{height:34px;width:auto;min-width:140px;max-width:min(100%,300px)}
 .evbars{display:flex;gap:6px;align-items:flex-end;height:110px}
 .evbars>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px}
 .evbars i{display:block;width:100%;max-width:42px;background:var(--s1);border-radius:6px 6px 2px 2px}
@@ -495,7 +511,7 @@ body.on-home .alerts{display:none}
       </div>
     </div>
     <div class="card c7">
-      <div class="card-h"><h3><span data-i="cal"></span>这几天的安排</h3><span class="sp"></span><span class="hint">每天早上自己排，群里聊起来前后一致</span></div>
+      <div class="card-h"><h3><span data-i="cal"></span>这几天的安排</h3><span class="sp"></span><span class="hint">每天早上自己排。聊天时她只知道“这会儿在干嘛”那一行，被问到才说</span></div>
       <div class="card-b scrollbox" id="plans"></div>
     </div>
     <div class="card c6">
@@ -536,8 +552,18 @@ body.on-home .alerts{display:none}
       <div class="card-b"><ul class="rows" id="exList"></ul></div>
     </div>
     <div class="card c5">
-      <div class="card-h"><h3><span data-i="book"></span>群里的黑话</h3><span class="sp"></span><span class="hint">离开这个群就看不懂的才算</span></div>
-      <div class="card-b"><ul class="rows" id="jgList"></ul></div>
+      <div class="card-h"><h3><span data-i="book"></span>群里的黑话</h3><span class="sp"></span><span class="hint">离开这个群就看不懂的才算；圈子里的外号、简称也可以自己加</span></div>
+      <div class="card-b"><ul class="rows" id="jgList"></ul>
+        <div class="form2"><input class="input" id="jgTerm" placeholder="词，比如：打瓦" maxlength="16">
+          <input class="input" id="jgMean" placeholder="指谁 / 什么意思" maxlength="60">
+          <button class="btn sm" id="jgAdd">加一个词</button></div>
+        <details class="more" id="glossBox"><summary>按话题生成一批候选（外号、简称、行话）</summary>
+          <div class="small muted mt">她会认真查一遍这个话题（几分钟、几十次搜索），把查到的对照列在下面。查来的可能有错，所以一条都不会自动生效：你点“用”才算数，意思可以先改再点。</div>
+          <div class="form2"><input class="input" id="glTopic" placeholder="话题，比如：无畏契约职业圈选手和战队的外号、简称" maxlength="60">
+            <button class="btn sm" id="glGo">去查</button></div>
+          <div class="small muted mt" id="glStat"></div>
+          <ul class="rows" id="glList"></ul>
+        </details></div>
     </div>
     <div class="card c12">
       <div class="card-h"><h3><span data-i="book"></span>群梗词条</h3><span class="sp"></span><span class="hint">聊到关键词才告诉她这个梗的意思；提过以后“冷却”条消息内不再提</span></div>
@@ -556,7 +582,7 @@ body.on-home .alerts{display:none}
     </div>
     <div class="card c6" id="feedCard">
       <div class="card-h"><h3><span data-i="bars"></span>她会去刷的话题</h3><span class="sp"></span><span class="hint" id="feedStat">从大家画像里的兴趣 / 在意整理的；分享后有人接会加分、冷场会减分；点 × 删掉</span></div>
-      <div class="card-b"><div class="chips" id="feedInts"></div><ul class="rows" id="feedCands" style="margin-top:10px"></ul></div>
+      <div class="card-b"><div id="feedHead"></div><div class="chips" id="feedInts"></div><ul class="rows" id="feedCands" style="margin-top:10px"></ul></div>
     </div>
     <div class="card c12">
       <div class="card-h"><h3><span data-i="book"></span>存的表情包</h3><span class="sp"></span><span class="hint">群里被 2 个以上的人发过的才存；意思是从大家什么时候发它猜的</span></div>
@@ -680,7 +706,8 @@ body.on-home .alerts{display:none}
     </div>
     <div class="card c12 qcard" id="calibCard">
       <div class="card-h"><h3><span data-i="star"></span>给她的话打分</h3><span class="sp"></span><span class="hint" id="calibStat">你打的分会当成每周评测的标准；攒够 10 条，每周看评委和你一致不一致</span></div>
-      <div class="card-b"><div class="small muted" style="margin-bottom:8px">1 很差 · 2 不太行 · 3 一般 · 4 挺好 · 5 就是她。看的是“像不像她、这时候这么说合不合适”。键盘 Shift + 1~5 给第一条打分。</div><div id="calibBox"></div></div>
+      <div class="card-b"><div class="small muted" style="margin-bottom:8px">1 很差 · 2 不太行 · 3 一般 · 4 挺好 · 5 就是她。看的是“像不像她、这时候这么说合不合适”。键盘 Shift + 1~5 给第一条打分。</div>
+        <div class="small" id="calibUse" style="margin-bottom:8px"></div><div id="calibBox"></div></div>
     </div>
     <div class="card c12 qcard" id="pairCard">
       <div class="card-h"><h3><span data-i="quote"></span>帮她挑一句</h3><span class="sp"></span><span class="hint" id="pairStat">两种说法里哪个更像她？你挑的会用来教她（AI 腔检测器）</span></div>
@@ -737,6 +764,17 @@ body.on-home .alerts{display:none}
     <div class="card c6" id="agentCard">
       <div class="card-h"><h3><span data-i="search"></span>她查过什么</h3><span class="sp"></span><span class="hint" id="agentStat">回话前先想一想要不要查：每次查了几轮、多久、交了什么简报</span></div>
       <div class="card-b"><ul class="rows scrollbox" id="agentList"><li class="empty">还没查过</li></ul></div>
+    </div>
+    <div class="card c12" id="deepCard">
+      <div class="card-h"><h3><span data-i="search"></span>调研报告</h3><span class="sp"></span><span class="hint" id="deepStat">有人让她认真查一件事时写的整份报告：群里只发了几句和一张长图，这里能点开来源核对</span></div>
+      <div class="card-b"><div class="scrollbox turns" id="deepList"><div class="empty">还没有</div></div></div>
+    </div>
+    <div class="card c12" id="turnsCard">
+      <div class="card-h"><h3><span data-i="route"></span>每一轮她写了什么、怎么挑的</h3>
+        <div class="seg" id="turnSeg"><button data-t="" class="on">全部</button><button data-t="changed">发的不是第一句</button><button data-t="quiet">写了没发</button></div>
+        <span class="sp"></span><span class="hint" id="turnStat">她每轮换着角度写几句，规则和裁判各自扣分，发扣得最少的那句</span></div>
+      <div class="card-b"><div class="scrollbox turns" id="turnList"><div class="empty">还没有</div></div>
+        <div class="tmore" id="turnMore" hidden><button class="btn sm" id="turnMoreBtn">更早的</button></div></div>
     </div>
     <div class="card c12" id="checksCard">
       <div class="card-h"><h3><span data-i="heart"></span>每周额外检查</h3><span class="sp"></span><span class="hint">评委准不准、问她自己会不会改口、带着情绪会不会附和、说话像不像群友、提示词哪段有用</span></div>
@@ -1538,7 +1576,7 @@ async function loadLearn(){
     :'<li class="empty">还没有词条（整理群聊时会把群梗、黑话自动加进来，也可以自己写）</li>';
   document.querySelectorAll("[data-lore]").forEach(b=>b.onclick=async()=>{const body={id:+b.dataset.lore};if(b.dataset.del){if(!confirm("删掉这条？"))return;body.delete=true}else body.status=b.dataset.st;
     try{const x=await api("/api/lore",body);toast(x.message||x.error);loadLearn()}catch(e){toast("出错了："+e.message)}});
-  Promise.allSettled([loadPair(),loadLabel(),loadHumane(),loadAgent(),loadCalib(),loadChecks(),loadRules(),loadLedger(),loadFeed()]).then(markEmpty);
+  Promise.allSettled([loadPair(),loadLabel(),loadHumane(),loadAgent(),loadCalib(),loadChecks(),loadRules(),loadLedger(),loadFeed(),loadDeep(),loadTurns(),loadGloss()]).then(markEmpty);
 
   document.querySelectorAll("[data-stk]").forEach(b=>b.onclick=async()=>{try{const x=await api("/api/learned/sticker",{id:+b.dataset.stk,status:b.dataset.st});toast(x.message);loadLearn()}catch(e){toast("出错了："+e.message)}});
   document.querySelectorAll("[data-lk]").forEach(b=>b.onclick=async()=>{
@@ -1621,7 +1659,9 @@ document.addEventListener("keydown",e=>{if(cur!=="learn"||LABM!=="one"||!LAB||e.
   const v=k==="y"?"1":k==="m"?"2":k==="n"?"0":k==="s"?"skip":null;if(v===null)return;e.preventDefault();answerLabel(v)});
 
 /* ============ 性格开关 ============ */
-const KGROUPS=[["说话多少",["talkativeness","max_per_10min","max_bubbles","cooldown_seconds","unprompted_per_day"]],
+const KGROUPS=[["说话多少",["talkativeness","max_per_10min","max_bubbles","cooldown_seconds","unprompted_per_day","budget_mode","budget_ask_free"]],
+  ["有内容才说（40.0）",["skip_empty","policy_style","cand_style","judge_style","judge_taste","good_examples","len_unit","answer_len_max","answer_bubbles","late_rethink","prompt_slim","now_line","person_chars","ai_jokes","sleepy_from_hour","avoid_about_only"]],
+  ["查到的说出来、认真查（40.0）",["brief_asked","deep_research","deep_per_day","deep_minutes","deep_subs","deep_image","deep_bubbles","deep_followup_hours","deep_keep_days","headlines","sports_live"]],
   ["回复节奏（像真人）",["pace","typing_chars_per_sec"]],["怎么想",["plan_json","gate_judge","rethink_max","learn","quality_check","candidates","memory_recall","profile_detail"]],
   ["小动作",["repeat_chance","react_chance","welcome_chance","night_catch_up","see_images","hear_voice","voice_reply","stickers","typo_rate","poke_back_chance","update_signature"]],
   ["像真人（2.2）",["lore","mood","human_latency","explore_rate"]],["群冷了冒个泡",["idle_hours","idle_chance","idle_gap_hours","active_hours"]],
@@ -1636,7 +1676,10 @@ const KGROUPS=[["说话多少",["talkativeness","max_per_10min","max_bubbles","c
   ["20.x 说话时机、守住人格、联网整合",["typing_abort","drift_anchor","number_check","ledger","feed","feed_min","rel_tone"]],
   ["每周评测",["weekly_eval"]]];
 let K={},KG="all";
-const kfmt=(it,v)=>it.kind==="bool"?(v?"开":"关"):it.kind==="str"?v:/chance|talkativeness|typo_rate|explore_rate/.test(it.key)?Math.round(v*100)+"%":/factor|boost|pace/.test(it.key)?"×"+(+v).toFixed(2).replace(/\.?0+$/,""):String(v);
+/* 40.1 几选一的开关画成下拉框；现在的值不在列表里（比如 config.yaml 里手写的）也照样列出来，不会一打开就被改掉 */
+const kopts=it=>{const cs=it.choices||[],v=String(it.value??"");return cs.some(c=>c[0]===v)?cs:[[v,(v||"（空）")+"（现在的值，不在可选里）"],...cs]};
+const klabel=(it,v)=>{const c=(it.choices||[]).find(c=>c[0]===String(v??""));return c?c[1]:v};
+const kfmt=(it,v)=>it.kind==="bool"?(v?"开":"关"):it.choices?klabel(it,v):it.kind==="str"?v:/chance|talkativeness|typo_rate|explore_rate/.test(it.key)?Math.round(v*100)+"%":/factor|boost|pace/.test(it.key)?"×"+(+v).toFixed(2).replace(/\.?0+$/,""):String(v);
 async function loadEval(){let E;try{E=await api("/api/eval")}catch(e){return}
   const H=(E.hist||[]).slice(-12);
   $("evHist").innerHTML=H.length?`<div class="small muted" style="margin-bottom:6px">每周平均分（淡色的是用旧人设时评的）${E.running?" · 正在评…":""}</div>`+
@@ -1685,6 +1728,7 @@ async function loadKnobs(){
   $("knobs").innerHTML=GR.map(([t,keys],gi)=>`<div class="kgroup" id="kg_${gi}"><div class="sec-t">${esc(t)}</div><div class="knobs">${keys.map(k=>{const it=K[k];
     const dis=gm&&it.global_only?"disabled":"";
     const ctl=it.kind==="bool"?`<label class="switch" aria-label="${esc(it.label)}"><input type="checkbox" data-k="${k}" ${it.value?"checked":""} ${dis}><span></span></label>`
+      :it.choices?`<select class="input ksel" data-k="${k}" aria-label="${esc(it.label)}" ${dis}>${kopts(it).map(c=>`<option value="${esc(c[0])}" ${c[0]===String(it.value??"")?"selected":""}>${esc(c[1])}</option>`).join("")}</select>`
       :it.kind==="str"?`<input class="input ${k==="group_note"?"wide":"short"}" data-k="${k}" value="${esc(it.value||"")}" ${dis}>`
       :`<span class="val" id="v_${k}">${esc(kfmt(it,it.value))}</span>`;
     return `<div class="knob ${it.changed?"changed":""}${gm&&it.global_only?" off":""}" id="k_${k}"><div class="top-l"><span class="lb">${esc(it.label)}</span>${ctl}</div>
@@ -1710,6 +1754,10 @@ async function loadHumane(){let h;try{h=await api(`/api/humane?gid=${LSEL}`)}cat
 let CAL=[];
 async function loadCalib(){let r;try{r=await api(`/api/calib/next?gid=${LSEL}`)}catch(e){return}
   CAL=r.items||[];const c=r.calib||{};
+  const tu=r.taste||{};                                     /* 40.1 你的分现在直接管她怎么说：例子库、裁判的口味 */
+  $("calibUse").innerHTML=`<b>你的分现在有两个直接的用处</b>：打 4～5 分的，会当例子放进她的提示词；打高分和低分的，会给挑句子的裁判当口味样本。`
+    +(tu.n?`这个群你一共打过 ${tu.n} 句（高分 ${tu.hi} 句、低分 ${tu.lo} 句），最近一次是 ${fmtDay(tu.last)}。`:"这个群你还没打过分。")
+    +(tu.on?"":tu.off?" 裁判参考你的分这一项现在关着。":" 高分的不到 3 句，裁判那边还用不上。");
   $("calibStat").textContent=`你打了 ${r.n} 条`+(c.rho!=null?` · 评委和你的一致程度 ${c.rho}（${c.trusted?"可信":"还不可信，要 ≥ 0.6"}）`:(r.n<10?` · 再打 ${10-r.n} 条就能校准评委`:" · 下周一评测时校准"));
   $("calibBox").innerHTML=CAL.length?CAL.map((x,i)=>`<div class="lab-item" data-ci="${i}"><div class="lab-q">${x.context.map(esc).join("<br>")}</div>
     <div class="lab-did">她说：<b>${esc(x.said)}</b></div><div class="lab-acts">${[1,2,3,4,5].map(v=>`<button class="btn ${v>=4?"":"ghost"}" data-cs="${v}">${v}</button>`).join("")}</div></div>`).join("")
@@ -1767,6 +1815,10 @@ async function loadFeed(){let r;try{r=await api(`/api/feed?gid=${LSEL}`)}catch(e
   $("feedInts").innerHTML=(r.interests||[]).map(x=>`<span class="tag" title="${esc((x.who||[]).join("、"))}">${esc(x.topic)} <b>${x.w}</b> <a href="#" data-fr="${esc(x.topic)}" aria-label="删掉">×</a></span>`).join("")||'<span class="small muted">还没整理（每晚整理一次）</span>';
   $("feedCands").innerHTML=(r.cands||[]).map(x=>`<li><span>${esc(x.title)}</span><span class="small muted">${esc(x.topic)} · ${esc(x.date)} · 分 ${x.score}${x.novelty<1?" · 后续":""}</span></li>`).join("")||'<li class="empty">候选池是空的（每 6 小时在后台刷一次）</li>';
   $("feedStat").textContent=r.last?`上次刷：${new Date(r.last*1000).toLocaleString()}`:"还没刷过";
+  const H=r.headlines||[];                                  /* 40.1 这会儿放进提示词的那几条标题 */
+  $("feedHead").innerHTML=r.headlines_on===false?'<div class="small muted mb">“每天刷真标题当谈资”关着：她聊天时没有“今天刷到的”这一块</div>'
+    :H.length?`<div class="small mb"><b>她今天刷到的</b><span class="muted">（聊天时她知道这 ${H.length} 条标题，也只知道标题）</span></div><ul class="rows mb">${H.map(h=>`<li><span class="tag ${h.when==="今天"?"ok":""}">${esc(h.when)}</span><div class="grow">${safeUrl(h.url)?`<a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">${esc(h.title)}</a>`:esc(h.title)}<div class="meta">${esc(h.topic)}${h.site?" · "+esc(h.site):""}</div></div></li>`).join("")}</ul>`
+    :'<div class="small muted mb">今天还没刷到新的（上午、傍晚各刷一次；刷到了会放进她的提示词）</div>';
   document.querySelectorAll("[data-fr]").forEach(a=>a.onclick=async e=>{e.preventDefault();try{await api("/api/feed/remove",{gid:LSEL,topic:a.dataset.fr});loadFeed()}catch(err){toast("出错了："+err.message)}})}
 /* 19.0 她查过什么 */
 async function loadAgent(){let a;try{a=await api(`/api/agent?gid=${LSEL}`)}catch(e){return}
@@ -1780,6 +1832,77 @@ async function loadAgent(){let a;try{a=await api(`/api/agent?gid=${LSEL}`)}catch
     <div class="meta">${fmtDay(x.ts)} ${fmtTime(x.ts)} · ${x.rounds} 轮 · ${x.seconds} 秒${x.thinking?" · 开了思考":""}${x.forced?" · 到点交卷":""}${b.confidence?" · 把握 "+esc({high:"高",medium:"中",low:"低"}[b.confidence]||b.confidence):""}</div>
     ${b.premise?`<div class="small">前提：${esc(b.premise)}</div>`:""}${pts.map(p=>`<div class="small">· ${esc(p)}</div>`).join("")}${b.unknown?`<div class="small muted">没查到：${esc(b.unknown)}</div>`:""}
     ${src?`<div class="meta">来源：${src}</div>`:""}<details class="more"><summary>每一步</summary>${(x.steps||[]).map(s=>`<div class="meta">${esc(s)}</div>`).join("")||'<div class="meta">没用工具</div>'}</details></div></li>`}).join("")||'<li class="empty">还没查过（被问到最近的事、数据、新闻时她会先查一下）</li>'}
+/* ---------- 40.1 调研报告：列表、点开看整份（来源带链接，只有你自己看得到）、看长图 ---------- */
+const safeUrl=u=>/^https?:\/\//i.test(String(u||""))?u:"";     /* 查来的网址是外面来的：只认 http / https */
+async function loadDeep(){let d;try{d=await api(`/api/deep?gid=${LSEL}`)}catch(e){return}
+  const run=d.running;
+  $("deepStat").textContent=(d.on?"开着":d.enabled?"开着，但现在的模型不支持工具调用":"没开（性格开关 → 认真查）")+` · 今天认真查了 ${d.today||0} / ${d.per_day||0} 次 · 报告留 ${d.keep_days||30} 天`
+    +(run?` · 正在查「${run.goal}」（${Math.max(0,Math.round((Date.now()/1000-run.ts)/60))} 分钟了）`:"");
+  $("deepList").innerHTML=(d.items||[]).map(x=>`<div class="aud"><div><b>${esc(x.title||x.goal)}</b></div>
+    ${x.verdict?`<div class="audsaid">${esc(x.verdict)}</div>`:""}
+    <div class="meta">${fmtDay(x.ts)} ${fmtTime(x.ts)}${x.asker?" · "+esc(x.asker)+" 让查的":""} · 查了 ${Math.round(x.seconds)} 秒 · 搜 ${x.searches} 次 · 打开 ${x.pages} 个网页 · ${x.n_findings} 条发现 · ${x.n_sources} 个来源${x.dropped?` · 核对时删了 ${x.dropped} 处对不上的`:""}</div>
+    <div class="lrow-acts mt"><button class="btn sm" data-deep="${x.id}">看整份</button><a class="btn sm ghost" href="api/deep/image?gid=${LSEL}&id=${x.id}" target="_blank" rel="noopener">看长图</a>${x.image?"":'<span class="meta">当时群里没发出长图</span>'}</div>
+    <div class="rep" id="rep${x.id}" hidden></div></div>`).join("")||'<div class="empty">还没有（群里有人 @ 她说“认真查一下 / 调研一下……”，查完才会有）</div>';
+  document.querySelectorAll("[data-deep]").forEach(b=>b.onclick=()=>openDeep(+b.dataset.deep,b))}
+async function openDeep(id,btn){const box=$("rep"+id);if(!box.hidden){box.hidden=true;btn.textContent="看整份";return}
+  let s;try{s=await api(`/api/deep/report?gid=${LSEL}&id=${id}`)}catch(e){return toast("出错了："+e.message)}
+  const r=s.report||{},src=r.sources||[],li=a=>a.map(x=>`<li>${esc(x)}</li>`).join("");
+  const cite=c=>(c||[]).length?`<span class="cite">${c.map(n=>`<a href="#src${id}-${+n}">[${+n}]</a>`).join("")}</span>`:"";
+  box.innerHTML=`<h4>问的是</h4><div>${esc(s.question||s.goal||"")}</div>`
+    +(r.verdict?`<h4>结论</h4><div class="verdict">${esc(r.verdict)}</div>`:"")
+    +((r.summary||[]).length?`<h4>先说要紧的</h4><ol>${li(r.summary)}</ol>`:"")
+    +(r.sections||[]).map(sec=>`<h4>${esc(sec.h||"")}</h4><ul>${(sec.points||[]).map(p=>`<li>${esc(p.text)}${cite(p.cite)}</li>`).join("")}</ul>`).join("")
+    +((r.disagree||[]).length?`<h4>说法不一样的地方</h4><ul>${li(r.disagree)}</ul>`:"")
+    +((r.unknowns||[]).length?`<h4>没查到 / 说不准的</h4><ul>${li(r.unknowns)}</ul>`:"")
+    +(src.length?`<h4>来源（${src.length} 个。她在群里不发链接；这里的链接是给你核对用的）</h4><ol class="srcs">${src.map(x=>`<li id="src${id}-${+x.n}" value="${+x.n}">${esc(x.site||"")}${x.site&&x.title?" · ":""}${safeUrl(x.url)?`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title||x.url)}</a>`:esc(x.title||"")}${x.date?" · "+esc(x.date):""}${x.opened?"":' <span class="muted">（只看了摘要，没打开原文）</span>'}</li>`).join("")}</ol>`:"")
+    +((s.subs||[]).length?`<h4>分头查的几块</h4><ul>${s.subs.map(x=>`<li>${esc(x.q)}<span class="cite">${x.rounds} 轮 · ${Math.round(x.seconds)} 秒 · 打开 ${x.opened} 个原文 · 交了 ${x.findings} 条${x.forced?" · 到点交卷":x.full?" · 轮数用满":""}${x.error?" · 没查成："+esc(x.error):""}</span></li>`).join("")}</ul>`:"");
+  box.hidden=false;btn.textContent="收起"}
+/* ---------- 40.1 每一轮：她写了哪几句、各扣了什么、带了什么新东西、排第几、最后发了哪句 ---------- */
+let TURN_ONLY="",TURN_NEXT=0;
+const OUTC={say:["发了","ok"],skip:["没说",""],react:["只贴了表情",""],blocked:["被拦下","hot"],parse_fail:["模型的回复没看懂","hot"],
+  defer:["先放着",""],late:["作废",""],burst:["没发",""],send_fail:["没发出去","hot"]};
+const pen1=v=>(+v).toFixed(1).replace(/\.0$/,"");
+function turnHtml(t){const o=OUTC[t.outcome]||[t.outcome||"?",""];
+  const ctx=(t.context||[]).map(c=>`${c.her?"她":esc(c.who)}：${esc(c.text)}`).join("\n");
+  const cands=(t.cands||[]).map(c=>{const on=t.outcome==="say"&&t.chosen===c.k,veto=(c.hard||[]).length>0;
+    const parts=[["规则",c.rule],["裁判",c.judge],["长度",c.len]].filter(x=>x[1]).map(x=>`${x[0]} ${pen1(x[1])}`);
+    const bits=[c.pos!=null?`群友最想接的排第 ${c.pos+1}`:"",c.adds?(c.adds==="无"?"没带新东西":"带了："+esc(c.adds)):"",c.score!=null?`底分 ${pen1(c.score)}`:"",
+      c.total!=null?`一共扣 ${pen1(c.total)} 分`+(parts.length?`（${parts.join("，")}）`:""):""].filter(Boolean);
+    const why=[...(c.hard||[]),...(c.hits||[])];
+    return `<li class="${on?"on":""}${veto?" veto":""}"><div class="ctext">${on?'<span class="tag ok">发的这句</span> ':veto?'<span class="tag hot">一票否决</span> ':""}${esc(c.text)}</div>
+      ${bits.length?`<div class="meta">${bits.join(" · ")}</div>`:""}${why.length?`<div class="meta">${why.map(esc).join("；")}</div>`:""}</li>`}).join("");
+  const allVeto=(t.cands||[]).length>0&&t.cands.every(c=>(c.hard||[]).length>0);
+  const why=t.outcome==="say"?(t.chosen>0?"发的不是她写的第一句":""):t.empty?"几句都没带新东西，所以没说":t.silence?"裁判觉得这时候不说更好"
+    :allVeto?"几句都被一票否决":t.skip?"最好的那句扣分也太多":esc(t.note||"");
+  return `<div class="aud"><div class="meta"><span class="tag ${o[1]}">${o[0]}</span> ${fmtDay(t.ts)} ${fmtTime(t.ts)} · ${t.mentioned?"有人叫她":"没人叫她，自己想接"}${t.answer?" · 按“回答”算（不按闲聊的长度卡）":""}${t.seconds?` · 这一轮 ${t.seconds} 秒`:""}${why?` · <b>${why}</b>`:""}</div>
+    ${t.why?`<div class="small muted">起因：${esc(t.why)}</div>`:""}${ctx?`<div class="small muted tctx">${ctx}</div>`:""}
+    ${cands?`<ol class="cands">${cands}</ol>`:(t.sent||[]).length?`<div class="audsaid">她：${t.sent.map(esc).join(" / ")}</div>`:""}
+    ${t.think?`<details class="more"><summary>她当时想的</summary><div class="small">${esc(t.think)}</div></details>`:""}</div>`}
+async function loadTurns(more){let d;try{d=await api(`/api/turns?gid=${LSEL}&n=20${TURN_ONLY?"&only="+TURN_ONLY:""}${more&&TURN_NEXT?"&before="+TURN_NEXT:""}`)}catch(e){return}
+  const w=d.week||{};
+  $("turnStat").textContent=`这 7 天写了 ${w.turns||0} 轮、发了 ${w.said||0} 轮；${w.changed||0} 轮发的不是她写的第一句，${w.empty||0} 轮因为没带新东西没说，${w.vetoed||0} 句被一票否决 · 记录留 ${d.keep_days} 天`;
+  const html=(d.items||[]).map(turnHtml).join("");
+  if(more)$("turnList").insertAdjacentHTML("beforeend",html);else $("turnList").innerHTML=html||'<div class="empty">这一类还没有</div>';
+  TURN_NEXT=d.next||0;$("turnMore").hidden=!d.more}
+document.querySelectorAll("#turnSeg button").forEach(b=>b.onclick=()=>{TURN_ONLY=b.dataset.t;document.querySelectorAll("#turnSeg button").forEach(x=>x.classList.toggle("on",x===b));loadTurns()});
+$("turnMoreBtn").onclick=()=>loadTurns(true);
+/* ---------- 40.1 黑话：手动加一个词；按话题生成候选，逐条点“用 / 不要” ---------- */
+let GLT=null;
+async function loadGloss(){let g;try{g=await api(`/api/glossary?gid=${LSEL}`)}catch(e){return}
+  clearTimeout(GLT);const run=g.running,C=g.cands||[];
+  $("glStat").textContent=!g.on?"认真查没开（或者现在的模型不支持工具调用），生成不了":run?`正在查「${run.topic}」（${Math.max(0,Math.round((Date.now()/1000-run.ts)/60))} 分钟了；查完候选会出现在下面）`
+    :(g.error?g.error+" · ":"")+(g.topic&&g.ts?`上次查的是「${g.topic}」（${fmtDay(g.ts)} ${fmtTime(g.ts)}）${C.length?`，还有 ${C.length} 条没处理`:""} · `:"")+`今天还能生成 ${g.left} 次`;
+  $("glGo").disabled=!g.on||!!run||g.left<=0;
+  $("glList").innerHTML=C.map((c,i)=>`<li><div class="grow"><b>${esc(c.term)}</b><input class="input" style="width:100%;margin-top:4px" data-glm="${i}" value="${esc(c.meaning)}" maxlength="60" aria-label="${esc(c.term)} 的意思"></div>
+    <div class="lrow-acts"><button class="btn sm pri" data-glp="${i}" data-ok="1">用</button><button class="btn sm ghost" data-glp="${i}" data-ok="0">不要</button></div></li>`).join("");
+  document.querySelectorAll("[data-glp]").forEach(b=>b.onclick=async()=>{const c=C[+b.dataset.glp],ok=b.dataset.ok==="1";
+    try{const x=await api("/api/glossary/pick",{gid:LSEL,term:c.term,ok,meaning:document.querySelector(`[data-glm="${b.dataset.glp}"]`).value});toast(x.message||x.error);
+      if(x.ok){ok?loadLearn():loadGloss()}}catch(e){toast("出错了："+e.message)}});
+  if(run)GLT=setTimeout(loadGloss,15000);
+  if(C.length||run)$("glossBox").open=true}
+$("glGo").onclick=async()=>{try{const x=await api("/api/glossary/build",{gid:LSEL,topic:$("glTopic").value});toast(x.message||x.error);if(x.ok){$("glTopic").value="";loadGloss()}}catch(e){toast("出错了："+e.message)}};
+$("jgAdd").onclick=async()=>{try{const x=await api("/api/learned/add",{gid:LSEL,term:$("jgTerm").value,meaning:$("jgMean").value});toast(x.message||x.error);
+  if(x.ok){$("jgTerm").value="";$("jgMean").value="";loadLearn()}}catch(e){toast("出错了："+e.message)}};
 let BLIND=null;
 $("blindNew").onclick=async()=>{try{BLIND=await api(`/api/blind?gid=${LSEL}`)}catch(e){return toast("出错了："+e.message)}
   const it=BLIND.items||[];$("blindActs").hidden=!it.length;

@@ -167,11 +167,12 @@ class FeedMixin:
         self.db.set(k, now)
         self._spawn(self.feed_refresh(gid, k=int(g.get("headlines_topics", 3) or 3)))
 
-    def headlines_block(self, gid: int, n: int | None = None) -> str:
-        """40.0 “你今天刷到的”：候选池里今天、昨天的真标题，一件事只列一条，最多 n 条。"""
+    def headlines_rows(self, gid: int, n: int | None = None) -> list[dict]:
+        """40.0 “你今天刷到的”：候选池里今天、昨天的真标题，一件事只列一条、一个话题最多两条，最多 n 条。
+        返回 [{title, topic, site, url, date, when}]（when = 今天 / 昨天）；提示词和小屋用的是同一份。"""
         g = self.gk(gid)
         if not g.get("headlines", True) or not g.get("feed", True):
-            return ""
+            return []
         n = int(g.get("headlines_n", 4) or 4) if n is None else n
         try:
             self._feed_init()
@@ -179,7 +180,10 @@ class FeedMixin:
                 "SELECT id, topic, title, url, date, event_id, shared FROM qq_feed WHERE group_id=? AND ts>? ORDER BY date DESC, id DESC",
                 (gid, time.time() - 3 * 86400)).fetchall()]
         except Exception:  # noqa: BLE001
-            return ""
+            return []
+        from urllib.parse import urlparse
+
+        from aigroup.net.links import site_name
         today = self.brain.now().date()
         w = {x["topic"]: float(x["w"]) for x in self.feed_interests(gid)}
         seen_ev, seen_topic, out = set(), {}, []
@@ -191,17 +195,19 @@ class FeedMixin:
                 continue
             seen_ev.add(ev)
             seen_topic[r["topic"]] = seen_topic.get(r["topic"], 0) + 1
-            from urllib.parse import urlparse
-
-            from aigroup.net.links import site_name
             site = site_name(urlparse(str(r["url"] or "")).hostname or "") if r.get("url") else ""
-            out.append(f"- （{'今天' if age < 1 else '昨天'}{'，' + site if site else ''}）{str(r['title'])[:60]}")
+            out.append({"title": str(r["title"])[:60], "topic": str(r["topic"] or ""), "site": site, "url": str(r.get("url") or ""),
+                        "date": str(r["date"] or ""), "when": "今天" if age < 1 else "昨天"})
             if len(out) >= n:
                 break
-        if not out:
+        return out
+
+    def headlines_block(self, gid: int, n: int | None = None) -> str:
+        rows = self.headlines_rows(gid, n)
+        if not rows:
             return ""
         return ("# 你今天刷到的（真看到的标题，你只看了标题；群里正好聊到相关的可以顺口提一句，没聊到别硬提，标题以外的细节别编）\n"
-                + "\n".join(out))
+                + "\n".join(f"- （{r['when']}{'，' + r['site'] if r['site'] else ''}）{r['title']}" for r in rows))
 
     async def feed_refresh(self, gid: int, k: int | None = None) -> int:
         self._feed_init()

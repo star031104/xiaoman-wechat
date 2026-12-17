@@ -253,6 +253,26 @@ class Learner:
         return bool(t) and (t in self.blocked or any(t in b or b in t for b in self.blocked if len(b) >= 2 and len(t) >= 2)
                             and bool(re.fullmatch(r"[\u4e00-\u9fff]{1,3}总|[\u4e00-\u9fff]{2,4}", t)))
 
+    def put_term(self, gid: int, term: str, meaning: str, src: str = "manual") -> str:
+        """40.1 你在小屋里手动加的、或者从“按话题生成的候选”里点了“用”的词：直接算确认过的（status = ok），聊到时她看得懂。
+        返回空串 = 记下了；否则是没记的原因。群友的名字、外号和她自己的名字不收（提示词里本来就不把名字当行话解释）。"""
+        term, meaning = str(term or "").strip(), re.sub(r"\s+", " ", str(meaning or "")).strip()
+        if not (1 <= len(term) <= 16 and 2 <= len(meaning) <= 60):
+            return "词 1～16 个字，意思 2～60 个字"
+        if self._is_name(term):
+            return "这是群友的名字或外号（或者她自己的名字），不当行话记"
+        ensure_columns(self.db.conn, "qq_jargon", {"src": "TEXT NOT NULL DEFAULT ''"})
+        now = time.time()
+        old = self.db.conn.execute("SELECT id FROM qq_jargon WHERE group_id=? AND term=?", (gid, term)).fetchone()
+        if old:
+            self.db.conn.execute("UPDATE qq_jargon SET meaning=?, src=?, is_jargon=1, status='ok', updated=? WHERE id=?",
+                                 (meaning, src, now, old["id"]))
+        else:
+            self.db.conn.execute("INSERT INTO qq_jargon(group_id, term, count, meaning, examples, is_jargon, status, src, created, updated) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?,?)", (gid, term, 1, meaning, "[]", 1, "ok", src, now, now))
+        self.db.conn.commit()
+        return ""
+
     def prompt_block(self, gid: int, recent_text: str) -> str:
         return "\n\n".join(x for x in (self.expressions_block(gid), self.jargon_block(gid, recent_text)) if x)
 

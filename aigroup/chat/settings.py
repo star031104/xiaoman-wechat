@@ -374,6 +374,8 @@ DEFAULTS = {
     # ---- 40.0 提示词瘦身（docs/说话规则.md “提示词里放什么”） ----
     "prompt_slim": True,             # 不再放：谁和谁常聊的统计、上周走样、编出来的今天安排；每个人的画像压到 person_chars 字；
                                      # 天气只在聊到天气 / 出门时给；预读里“哈哈哈就是在笑”这种不写；不相干的旧记忆不给。False = 39.x 的拼法
+    "now_line": True,                # 40.1 瘦身以后整份“今天的安排”不给她看了，可小屋首页还写着她“正在：……”：只把这会儿在干嘛那一行给她，
+                                     # 被问到“在干嘛”才照这个说（不主动提、不展开编）；关掉 = 她完全不知道小屋里那份安排
     "person_chars": 450,             # prompt_slim 开着时“群里的人”里每个人最多多少字（39.x 是 800）
     "sleepy_from_hour": 1,           # 几点以后才会“困了、回得短”（到早上 6 点）；群里晚上最热闹，22 点就犯困等于最热闹时最没话。-1 = 不看钟点（39.x）
     "sports_live": True,             # 群里在聊比赛时把赛事数据接口的赛程比分带进提示词（后台拉，不让这一轮多等）
@@ -398,6 +400,7 @@ DEFAULTS = {
     "deep_bubbles": 4,               # 交结果时这一轮最多几条
     "deep_len_max": 220,             # 交结果时这一轮合起来超过这么多字才算太长
     "deep_followup_hours": 24,       # 报告留多久：这段时间里有人追问，直接照报告答
+    "deep_keep_days": 30,            # 40.1 报告在存档里留几天（小屋“调研报告”里翻着看；和上面那个“追问照报告答”的时限是两回事）
     "deep_reuse_hours": 6,           # 这么多小时内又让查同一个题目：不重查，直接用上一份
     "answer_bubbles": 3,             # 被叫去查、刚查完时这一轮最多几条（平时是 max_bubbles）
     "brief_asked": True,             # 有人叫她查的：告诉她把查到的说清楚（两三条，带数字和名字），别缩成一句评语
@@ -464,7 +467,7 @@ DEAD_KNOBS = ("interject_chance", "owner_chance", "interest_boost", "question_bo
 
 # 小屋里能调的“性格开关”：键 → (标签, 类型, 最小, 最大, 步长, 说明)
 KNOBS = {
-    "persona_version": ("人设版本", "str", None, None, None, "v2 = 33.0 新人设（只拦底线、偏心老大、按钮梗）；v1 = 旧人设，点一下就能切回去"),
+    "persona_version": ("人设版本", "str", None, None, None, "新人设 = 33.0 起的那版（只拦底线、偏心老大、按钮梗）；旧人设随时能切回去"),
     "fav_name": ("她叫你什么", "str", None, None, None, "偏心对象（把她拉进群的人）在她嘴里的叫法"),
     "chat_temperature": ("说话的随机度", "float", 0.5, 1.5, 0.05, "v2 主回复的温度；高一点更活，太高会乱说"),
     "longing": ("想念老大", "bool", None, None, None, "他隔很久冒头她先阴阳一句；一整天不见会 @ 他一次、带一件具体的事，一周最多一次（连续 3 次没理就歇 7 天）"),
@@ -477,7 +480,7 @@ KNOBS = {
     "member_records_cmd": ("群友查 / 删自己的记录", "bool", None, None, None, "群里发 /我的记录 看她记了多少；/删除我的记录 确认 全删"),
     "talkativeness": ("话痨度", "float", 0, 1, 0.05, "最近 1 小时里留给她的发言份额；她说多了会自动收紧"),
     "max_per_10min": ("10 分钟最多说几轮", "int", 1, 30, 1, "被叫到时放宽到两倍"),
-    "max_bubbles": ("一次最多几条", "int", 1, 5, 1, "一轮回复最多拆成几条消息"),
+    "max_bubbles": ("一次最多几条", "int", 1, 5, 1, "闲聊时一轮回复最多拆成几条。有人问她事、她刚查完的那一轮另算（“被叫去查时最多几条”“交调研结果最多几条”），两种都还受“3 分钟最多 3 条”管"),
     "cooldown_seconds": ("两次插话最短间隔（秒）", "int", 0, 1800, 10, "没被叫到时"),
     "pace": ("回复节奏倍数", "float", 0, 3, 0.1, "看到消息、打字的等待时间都乘它；0 = 秒回"),
     "instant": ("看到就回", "bool", None, None, None, "不装作没看到、不模拟打字；关掉才按“回复节奏倍数”等"),
@@ -509,7 +512,7 @@ KNOBS = {
     "critic_v2": ("自检分清玩笑和事实", "bool", None, None, None, "26.0 玩笑、看法不拿去对资料；只指毛病不写替换句"),
     "rewrite_minimal": ("重写只改有毛病的字", "bool", None, None, None, "26.0 保留原来的接法、语气、玩笑；改不了就不说"),
     "meme_sure": ("读懂时梗的把握要求", "float", 0.5, 0.95, 0.05, "低于这个的梗提醒她别硬接；按抽查会自动调"),
-    "check_critic": ("统一自检", "str", None, None, None, "on 拦 / shadow 只记录 / off 关；按抽查会自动调"),
+    "check_critic": ("统一自检", "str", None, None, None, "拦：不过关的不发；只记录：照发，只记一笔；按抽查会自动调"),
     "topic_watch": ("每天跟进群里在聊的事", "bool", None, None, None, "30.0 每天 10 点后查一次最新进展"),
     "mood": ("持续的心情", "bool", None, None, None, "被夸、被怼、没人理会影响她一阵子（半衰期 2 小时）"),
     "human_latency": ("按群友的节奏回", "bool", None, None, None, "从这个群群友自己的回复间隔里抽“看到消息”要多久"),
@@ -579,15 +582,15 @@ KNOBS = {
     "stop_minutes": ("/stop 默认停几分钟", "int", 1, 1440, 10, "32.0 /stop 后面没写分钟时"),
     "share_min_score": ("分享评分卡门槛", "int", 0, 20, 1, "新鲜 / 相关 / 有意思 / 可信 / 能聊 各 0~4 分，加起来到这个数才分享"),
     "agent_prefilter": ("查资料前先用规则筛", "bool", None, None, None, "没有问句、时间、数字、比赛、链接这类信号就不调“想一想”，回得更快"),
-    "listener_mode": ("听者", "str", None, None, None, "auto：先只记录，和你的标注一致率够了自动接管；on：直接管；shadow：只记录；off：不用"),
+    "listener_mode": ("听者", "str", None, None, None, "默认先只记录，和你的标注一致率够了自动接管；也可以直接让它管、一直只记录，或者不用"),
     "listener_agree": ("听者接管要的一致率", "float", 0.5, 0.95, 0.05, ""),
     "listener_margin": ("听者比她自己准多少就接管", "float", 0, 0.5, 0.01, "和你一致率比她现在的做法高这么多（且 ≥ 60%）也接管"),
     "listener_min_each": ("接管前每类要几条标注", "int", 5, 100, 1, "“该接”“时机不对”各要这么多"),
     "listener_panel": ("两个模型一起判", "bool", None, None, None, "配了 routes.listener2 才有用；意见不一就先等等"),
     "move_cooldown": ("接法别老一样", "bool", None, None, None, "半小时里同一种接法用过 2 次就提醒她换一种"),
     "move_cooldown_minutes": ("接法冷却（分钟）", "int", 5, 120, 5, ""),
-    "length_match": ("长度靠拢群友", "bool", None, None, None, "告诉她群里一条一般几个字；主动说太长就换短的"),
-    "length_max_ratio": ("主动说最多是群友的几倍长", "float", 1.5, 6, 0.5, ""),
+    "length_match": ("长度靠拢群友", "bool", None, None, None, "告诉她群友一条、一口气（连着发的几条合起来）一般多少字；闲聊时写得太长的那句会被扣分。有人问她、她刚查完时不按这个卡（看“回答最多多少字”）"),
+    "length_max_ratio": ("主动说最多是群友的几倍长", "float", 1.5, 6, 0.5, "只在“太长按什么量”选了“一条比一条”（39.x 的量法）时才用；默认的“一轮合起来比”不看它"),
     "talk_control": ("群里一句话调话量", "bool", None, None, None, "有人冲她说“少说点 / 多说点”就照做"),
     "talk_control_hours": ("一句话管多久（小时）", "float", 0.5, 24, 0.5, "群主说的管到明早"),
     "share_target": ("她最多占平均份额的多少", "float", 0, 2, 0.1, "3 个活跃的人时平均份额是 25%；0 = 不管"),
@@ -624,23 +627,24 @@ KNOBS = {
     "waited_once": ("接话一轮只免一次冷却", "bool", None, None, None, "对方接着说话时她可以马上接一句，再来就照常等冷却（36.2）"),
     "room_rules": ("局面判断规则兜底", "bool", None, None, None, "她刚说完就被回“？”算嫌她、说“很久以前的事”算纠正、带“哈哈”算在笑（36.4）"),
     "venting_one_reply": ("有人吐槽只接一句", "bool", None, None, None, "没人叫她时 3 分钟里只接一句，先听他说（36.2）"),
-    "good_examples": ("例子库给几条", "int", 0, 5, 1, "复核标了“好”的她的话里，和眼下同一种局面（在问她 / 发了图 / 在吐槽 / 闲聊）的那几次放进提示词（只看接法，不照搬）；0 = 不给"),
+    "good_examples": ("例子库给几条", "int", 0, 5, 1, "你在小屋里亲手打过 4～5 分的、每天复核标了“好”的她的话里，和眼下同一种局面（在问她 / 发了图 / 在吐槽 / 闲聊）的那几次放进提示词（只看接法，不照搬）；0 = 不给"),
     "sticker_text_max": ("文字后面跟表情包：这句最多几个字", "int", 0, 40, 1, "只有短反应（“离谱”“笑死”）后面才跟一张；正经话后面不跟。0 = 不限"),
     "longing_every_days": ("想念最多几天找他一次", "int", 0, 30, 1, "0 = 每天都可以"),
     "self_echo_minutes": ("同一个意思多久内不再说", "int", 0, 60, 1, "2 分钟内照旧；到这么多分钟内，一半的词相同也算说过了"),
     "cooldown_to_her": ("刚答完对方又冲她说时不等冷却", "bool", None, None, None, "一轮只一次，只回一句"),
     "budget_ask_free": ("额度用完时有人问大家还接几句", "int", 0, 5, 1, "“你们觉得……”“有啥推荐的吗”这种；每个时段额外接这么多句，0 = 不接（38.6）"),
-    "budget_mode": ("主动额度怎么算", "str", None, None, None, "day（默认）：只看当天总数，不按时段摊；soft：时段份额用完了、但这句很想说，每个时段还能再说一句；hard：时段份额到了就停"),
-    "len_unit": ("太长按什么量", "str", None, None, None, "turn（默认）：她这一轮合起来 比 群友一口气连着发的几条合起来；bubble：她的一条比群友的一条（39.x）"),
+    "budget_mode": ("主动额度怎么算", "str", None, None, None, "默认只看当天总数，不按时段摊。按时段摊有两种：份额用完了、但这句很想说，每个时段还能再说一句；或者到了就停"),
+    "len_unit": ("太长按什么量", "str", None, None, None, "默认拿她这一轮合起来，比群友一口气连着发的几条合起来；另一种是她的一条比群友的一条（39.x）"),
     "answer_len_max": ("回答最多多少字", "int", 30, 200, 10, "有人问她、让她查，或者她刚查完资料时，这一轮合起来超过这么多字才算太长"),
-    "cand_style": ("另外几种说法怎么写", "str", None, None, None, "angles（默认）：换角度；classic：接内容 / 接梗 / 最短的（38.3）"),
+    "cand_style": ("另外几种说法怎么写", "str", None, None, None, "默认每句换一个角度；另一种是 38.3 的写法：接内容 / 接梗 / 最短的"),
     "late_rethink": ("写稿时他又说了就重想", "bool", None, None, None, "没被叫到时，写到一半对方又说了一句：带着新话重想一次；关掉 = 直接作废"),
     "avoid_about_only": ("别碰的词只在说他本人时算", "bool", None, None, None, "关掉 = 老办法，这句话里出现那个词就算碰了雷区"),
-    "policy_style": ("四条原则用哪一版", "str", None, None, None, "40（默认）：每句带一样新东西、长短看这一刻要什么；39：39.x 的原文"),
-    "judge_style": ("挑句子的裁判怎么挑", "str", None, None, None, "rank（默认）：找毛病之外再问一句，把几句从“群友最想接”排到“最不想接”；score：只按四条原则各打 1~5 分（39.x）"),
+    "policy_style": ("四条原则用哪一版", "str", None, None, None, "默认是 40.0 的说法：每句带一样新东西、长短看这一刻要什么；也可以换回 39.x 的原文"),
+    "judge_style": ("挑句子的裁判怎么挑", "str", None, None, None, "默认在找毛病之外再问一句，把几句从“群友最想接”排到“最不想接”；另一种只按四条原则各打 1～5 分（39.x）"),
     "judge_taste": ("裁判参考你打过的分", "bool", None, None, None, "把你在小屋里亲手打过高分 / 低分的句子给裁判当口味样本"),
     "skip_empty": ("都没带新东西就不说", "bool", None, None, None, "没人叫她时，几句候选都只是附和、空话：这一轮不说"),
-    "prompt_slim": ("提示词瘦身", "bool", None, None, None, "不放谁和谁常聊、上周走样、编的今天安排；画像压短；天气只在聊到时给；不相干的旧记忆不给。关掉 = 39.x 的拼法"),
+    "prompt_slim": ("提示词瘦身", "bool", None, None, None, "不放谁和谁常聊、上周走样、编的一整天安排（只留“这会儿在干嘛”一行，另有开关）；画像压短；天气只在聊到时给；不相干的旧记忆不给。关掉 = 39.x 的拼法"),
+    "now_line": ("让她知道自己这会儿在干嘛", "bool", None, None, None, "小屋“这几天的安排”里此刻那一行：被问到在干嘛才照这个说，不主动提。关掉 = 她不知道那份安排（提示词瘦身开着时才用得上）"),
     "person_chars": ("每个人的画像最多多少字", "int", 200, 1300, 50, "提示词瘦身开着时用"),
     "sleepy_from_hour": ("几点以后才犯困", "int", -1, 5, 1, "到早上 6 点；-1 = 不看钟点，只按醒了多久算（39.x）"),
     "sports_live": ("聊比赛时带上赛况", "bool", None, None, None, "群里在聊比赛：赛程比分放进提示词（后台拉，不多等）；关掉 = 只有去查资料时才有"),
@@ -650,8 +654,10 @@ KNOBS = {
     "deep_minutes": ("认真查一次最多几分钟", "int", 3, 15, 1, ""),
     "deep_subs": ("认真查最多拆几个子问题", "int", 2, 6, 1, "每个子问题一个研究员，各查各的"),
     "deep_image": ("认真查完发长图", "bool", None, None, None, "完整报告画成一张长图；关掉 = 只在群里说几句"),
-    "deep_followup_hours": ("调研报告留几小时", "int", 1, 72, 1, "这段时间里有人追问，直接照报告答，不重查"),
+    "deep_followup_hours": ("追问照报告答的时限（小时）", "int", 1, 72, 1, "这段时间里有人追问，直接照报告答，不重查"),
+    "deep_keep_days": ("调研报告存档留几天", "int", 1, 365, 1, "小屋“调研报告”里能翻到多久以前的"),
     "answer_bubbles": ("被叫去查时最多几条", "int", 1, 5, 1, "刚查完资料回答他时这一轮最多拆成几条；平时照“一次最多几条”"),
+    "deep_bubbles": ("交调研结果最多几条", "int", 1, 5, 1, "认真查完回来说结果的那一轮；先回的那句也算在“3 分钟最多 3 条”里，所以实际常常是两条（结论一条、要点一条），再多的并进后一条"),
     "brief_asked": ("被叫去查时把查到的说清楚", "bool", None, None, None, "两三条：结论、最要紧的数字和名字、没查到什么；关掉 = 照旧只说最要紧的一两句"),
     "ai_jokes": ("可以拿自己是 AI 开玩笑", "bool", None, None, None, "群里聊到 AI、模型、升级时，她自嘲不算说幕后；关掉 = 一律不提"),
     "budget_soft_extra": ("份额用完后很想说时还能说几句", "int", 0, 3, 1, "每个时段（unprompted_window_hours）多放这么多句；0 = 不放（39.0）"),
@@ -681,6 +687,19 @@ def group_key(gid: int) -> str:
     return f"web_overrides_g{int(gid)}"
 
 
+# 40.1 几选一的开关：小屋里画成下拉框。以前是一个输入框，要手打 day / soft / rank 这种词，打错一个字母不报错、悄悄按默认走
+KNOB_CHOICES = {
+    "persona_version": (("v2", "新人设（33.0 起）"), ("v1", "旧人设")),
+    "budget_mode": (("day", "只看当天总数"), ("soft", "按时段摊；很想说的每个时段还能多说一句"), ("hard", "按时段摊；到了就停")),
+    "judge_style": (("rank", "多问一句“群友最想接哪句”"), ("score", "只按四条原则打分（39.x）")),
+    "policy_style": (("40", "40.0 的说法"), ("39", "39.x 的原文")),
+    "cand_style": (("angles", "换角度写"), ("classic", "接内容 / 接梗 / 最短的（38.3）")),
+    "len_unit": (("turn", "一轮合起来比"), ("bubble", "一条比一条（39.x）")),
+    "check_critic": (("on", "拦"), ("shadow", "只记录"), ("off", "关")),
+    "listener_mode": (("auto", "先记录，够准了自动接管"), ("on", "直接管"), ("shadow", "只记录"), ("off", "不用")),
+}
+
+
 def clean_knob(key: str, val):
     """把网页传来的值按类型和范围整理好；不认识 / 不合法返回 None。"""
     if key not in KNOBS:
@@ -691,6 +710,8 @@ def clean_knob(key: str, val):
             return bool(val) if not isinstance(val, str) else val.lower() in ("1", "true", "yes", "on")
         if kind == "str":
             s = str(val or "").strip()[:300 if key == "group_note" else 40]
+            if key in KNOB_CHOICES and s not in {c[0] for c in KNOB_CHOICES[key]}:
+                return None                                    # 40.1 几选一的只收列出来的那几个值
             return s or None
         v = float(val)
         v = max(float(lo), min(float(hi), v))
@@ -704,5 +725,8 @@ _MAIN = ("persona_version", "fav_name", "chat_temperature", "longing", "buttons"
          "active_hours", "idle_chance", "welcome_chance", "share_chance", "group_note", "owner_note", "call_names", "pace",
          "stickers", "see_images", "voice_reply", "hear_voice", "night_catch_up", "memory_recall", "profile_every",
          "agent", "agent_per_day", "search_per_hour", "read_turn", "meme_lookup", "critic_v2",
-         "dry_run", "send_per_day", "stop_cmd")
+         "dry_run", "send_per_day", "stop_cmd",
+         # 40.1 40.0 的新开关里最可能动的那几个（40.0 上线时全埋在“其他”里，要点“显示全部”才看得到）
+         "budget_mode", "skip_empty", "judge_style", "prompt_slim", "ai_jokes", "answer_bubbles",
+         "deep_research", "deep_per_day", "deep_image", "headlines")
 MAIN_KNOBS = tuple(k for k in _MAIN if k in KNOBS)

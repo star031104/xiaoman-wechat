@@ -364,9 +364,6 @@ def test_forums_search_and_thread():
                                                     "points": 412, "num_comments": 88, "created_at_i": 1765700000}]},
         "hn.algolia.com/api/v1/items/123": {"title": "New model released", "points": 412, "created_at_i": 1765700000,
                                             "children": [{"author": "bob", "text": "<p>refactoring is <i>much</i> better</p>", "children": []}]},
-        "reddit.com/search": {"data": {"children": [{"data": {"title": "It is good", "permalink": "/r/x/comments/abc/it/", "subreddit": "x",
-                                                                    "score": 1200, "num_comments": 300, "id": "abc", "created_utc": 1765700000,
-                                                                    "selftext": "long text"}}]}},
         "api.github.com/search/repositories": {"items": [{"full_name": "o/r", "html_url": "https://github.com/o/r", "stargazers_count": 999,
                                                            "description": "a repo", "pushed_at": "2026-12-10T00:00:00Z"}]},
         "api.github.com/search/issues": {"items": [{"title": "Bug", "html_url": "https://github.com/o/r/issues/7", "comments": 12,
@@ -379,8 +376,8 @@ def test_forums_search_and_thread():
     assert 'thread="hn:123"' in txt and "412 分" in txt and "88 条评论" in txt
     th = asyncio.run(f.thread("https://news.ycombinator.com/item?id=123"))
     assert "refactoring is much better" in format_thread(th) and "<p>" not in format_thread(th)
-    rd = asyncio.run(f.search("reddit", "new model"))
-    assert rd[0]["site"] == "Reddit r/x" and rd[0]["thread"] == "reddit:abc"
+    assert asyncio.run(f.search("reddit", "new model")) == []                     # 40.1 Reddit 拿掉了（接不上）：不去试
+    assert asyncio.run(f.thread("https://www.reddit.com/r/x/comments/abc/it/")) == {}
     gh = asyncio.run(f.search("github", "repo"))
     assert gh[0]["title"].endswith("（仓库）") and gh[1]["thread"] == "github:o/r#7" and "已关闭" in gh[1]["title"]
     assert asyncio.run(f.search("nope", "x")) == [] and "没搜到" in format_posts([], "v2ex")
@@ -396,15 +393,11 @@ def test_forum_tool_reports_failure_plainly(cfg):
         async def _get(self, *a, **kw):
             raise RuntimeError("连不上")
     tb = Toolbox(cfg, Down(), None)
-    out = asyncio.run(tb.run("forum", {"source": "reddit", "query": "x"}))
-    assert "Reddit 这次没打开" in out and "site=reddit.com" in out
-
-    class Refused(Down):
-        async def _get(self, *a, **kw):
-            raise RuntimeError("Client error '403 Blocked' for url 'https://www.reddit.com/search.json'")
-    out = asyncio.run(Toolbox(cfg, Refused(), None).run("forum", {"source": "reddit", "query": "x"}))
-    assert "拒绝了没登录的请求" in out and "reddit_id" in out               # 被拒绝就照实说、指路官方接口，不去绕
+    out = asyncio.run(tb.run("forum", {"source": "hn", "query": "x"}))
+    assert "Hacker News 这次没打开" in out and "site=news.ycombinator.com" in out
     assert "source 只能是" in asyncio.run(tb.run("forum", {"source": "weibo", "query": "x"}))
+    out = asyncio.run(tb.run("forum", {"source": "reddit", "query": "x"}))        # 40.1 模型照老习惯点了 Reddit：直接告诉它没有这个来源，不去连
+    assert "source 只能是 hn / github / v2ex" in out
 
 
 def test_tweet_token_and_reader():
@@ -425,13 +418,14 @@ def test_proxy_hosts_go_through_proxy_first(cfg, monkeypatch):
     from aigroup.net import links as L
     cfg["proxy"] = "http://127.0.0.1:7890"
     r = L.LinkReader(cfg)
-    assert r.via_proxy("https://www.reddit.com/search.json") and r.via_proxy("https://news.ycombinator.com/item?id=1")
+    assert r.via_proxy("https://x.com/a/status/1") and r.via_proxy("https://news.ycombinator.com/item?id=1")
+    assert not r.via_proxy("https://www.reddit.com/search.json")                 # 40.1 Reddit 不在名单里了
     assert not r.via_proxy("https://hn.algolia.com/api/v1/search?query=x")       # 搜索接口直连就通
     assert not r.via_proxy("https://www.bilibili.com/video/BV1xx") and not r.via_proxy("https://api.deepseek.com/v1")
     cfg2 = {**cfg, "net": {**(cfg.get("net") or {}), "proxy_hosts": []}}
-    assert not L.LinkReader(cfg2).via_proxy("https://www.reddit.com/")
+    assert not L.LinkReader(cfg2).via_proxy("https://github.com/o/r")
     cfg3 = {**cfg, "proxy": ""}
-    assert not L.LinkReader(cfg3).via_proxy("https://www.reddit.com/")          # 没配代理：照旧直连
+    assert not L.LinkReader(cfg3).via_proxy("https://github.com/o/r")           # 没配代理：照旧直连
     order = []
 
     class Boom(httpx.AsyncClient):
@@ -446,45 +440,14 @@ def test_proxy_hosts_go_through_proxy_first(cfg, monkeypatch):
 
     async def pub(url, proxy=None):
         asked.append(url)
-        return "reddit" not in url                         # 被墙的域名：本机解析出来不是公网地址
+        return "x.com" not in url                          # 被墙的域名：本机解析出来不是公网地址
     monkeypatch.setattr(L.httpx, "AsyncClient", Boom)
     monkeypatch.setattr(L, "is_public", pub)
-    for url in ("https://www.reddit.com/r/x", "https://www.example.cn/a"):
+    for url in ("https://x.com/a/status/1", "https://www.example.cn/a"):
         order.clear()
         try:
             asyncio.run(r._get(url))
         except RuntimeError:
             pass
-        assert order == (["http://127.0.0.1:7890", None] if "reddit" in url else [None, "http://127.0.0.1:7890"])
-    assert asked.count("https://www.reddit.com/r/x") == 1          # 走代理那一趟不看本机解析；直连那一趟照查（查出不是公网就不连）
-
-
-def test_reddit_official_api_when_app_configured(monkeypatch):
-    import httpx
-
-    from aigroup.net.forums import Forums
-    posts = {"data": {"children": [{"data": {"title": "t", "permalink": "/r/x/comments/abc/t/", "subreddit": "x", "score": 5,
-                                             "num_comments": 2, "id": "abc", "created_utc": 1765700000, "selftext": ""}}]}}
-    links = FakeLinks({"oauth.reddit.com/search": posts})
-    seen = {}
-
-    class TokenClient:
-        def __init__(self, *a, **kw):
-            seen["proxy"] = kw.get("proxy")
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, auth=None, data=None):
-            seen.update(url=url, auth=auth, data=data)
-            return httpx.Response(200, json={"access_token": "tok123", "expires_in": 3600}, request=httpx.Request("POST", url))
-    monkeypatch.setattr(httpx, "AsyncClient", TokenClient)
-    f = Forums(links, reddit=("my-id", "my-secret"))
-    r = asyncio.run(f.search("reddit", "new model"))
-    assert r[0]["thread"] == "reddit:abc" and "oauth.reddit.com/search" in links.asked[0]
-    assert seen["auth"] == ("my-id", "my-secret") and seen["data"] == {"grant_type": "client_credentials"} and seen["proxy"] == links.proxy
-    asyncio.run(f.search("reddit", "another"))
-    assert "url" in seen and sum(1 for u in links.asked if "oauth.reddit.com" in u) == 2      # 令牌只拿一次
+        assert order == (["http://127.0.0.1:7890", None] if "x.com" in url else [None, "http://127.0.0.1:7890"])
+    assert asked.count("https://x.com/a/status/1") == 1            # 走代理那一趟不看本机解析；直连那一趟照查（查出不是公网就不连）

@@ -71,6 +71,10 @@ class GroupHome:
         r.add_get("/api/audit/next", self.audit_next)         # 38.7 每周抽 30 句：复核打的分你同不同意
         r.add_post("/api/audit/answer", self.audit_answer)
         r.add_get("/api/agent", self.agent_view)               # 19.0 她查过什么：每次查了几轮、多久、简报
+        r.add_get("/api/turns", self.turns_view)               # 40.1 每一轮：她写了哪几句、各扣了什么分、最后发了哪句
+        r.add_get("/api/deep", self.deep_list)                 # 40.1 调研报告（认真查的存档）：列表、整份、长图
+        r.add_get("/api/deep/report", self.deep_one)
+        r.add_get("/api/deep/image", self.deep_image)
         r.add_get("/api/humane", self.humane)                 # 19.1 像人的几个指标
         r.add_get("/api/blind", self.blind_new)               # 20.0 盲测
         r.add_post("/api/blind", self.blind_answer)
@@ -104,6 +108,10 @@ class GroupHome:
         r.add_post("/api/restart", self.restart)
         r.add_get("/api/learned", self.learned)
         r.add_post("/api/learned/set", self.learned_set)
+        r.add_post("/api/learned/add", self.learned_add)          # 40.1 手动加一个词
+        r.add_get("/api/glossary", self.glossary_get)             # 40.1 按话题生成词表候选：状态、开始、逐条“用 / 不要”
+        r.add_post("/api/glossary/build", self.glossary_build)
+        r.add_post("/api/glossary/pick", self.glossary_pick)
         r.add_get("/api/gate", self.gate_info)
         r.add_post("/api/learned/sticker", self.sticker_set)
         r.add_get("/api/sticker", self.sticker_file)
@@ -311,7 +319,8 @@ class GroupHome:
         from aigroup.eval.calib import next_items, scored
         gid = self._gid(req)
         return web.json_response({"items": next_items(self.db, gid, 5), "n": len(scored(self.db, 1000)),
-                                  "calib": self.db.get("judge_calib") or {}})
+                                  "calib": self.db.get("judge_calib") or {},
+                                  "taste": self.gc.taste_stats(gid) if hasattr(self.gc, "taste_stats") else {}})
 
     async def calib_answer(self, req):
         d = await self._json(req)
@@ -389,7 +398,9 @@ class GroupHome:
         if not hasattr(gc, "feed_interests"):
             return web.json_response({"interests": [], "cands": []})
         return web.json_response({"interests": gc.feed_interests(gid), "cands": gc.feed_candidates(gid)[:8],
-                                  "last": self.db.get(f"feed_last_{gid}") or 0})
+                                  "last": self.db.get(f"feed_last_{gid}") or 0,
+                                  "headlines": gc.headlines_rows(gid) if hasattr(gc, "headlines_rows") else [],      # 40.1 这会儿放进提示词的那几条
+                                  "headlines_on": bool(gc.gk(gid).get("headlines", True) and gc.gk(gid).get("feed", True))})
 
     async def feed_remove(self, req):
         d = await self._json(req)
@@ -399,6 +410,165 @@ class GroupHome:
             return web.json_response({"ok": False, "error": "参数不对"}, status=400)
         self.gc.remove_interest(gid, t)
         return web.json_response({"ok": True})
+
+    # ---------------- 40.1 词表：手动加、按话题生成候选 ----------------
+    async def learned_add(self, req):
+        d = await self._json(req)
+        gid = self._gid(req, d)
+        learner = getattr(self.gc, "learner", None)
+        if learner is None:
+            return web.json_response({"ok": False, "error": "学词那一块没开"})
+        err = learner.put_term(gid, str(d.get("term") or ""), str(d.get("meaning") or ""), src="manual")
+        return web.json_response({"ok": not err, "message": "记下了：聊到这个词时她看得懂" if not err else "", "error": err})
+
+    async def glossary_get(self, req):
+        gid = self._gid(req)
+        if not hasattr(self.gc, "glossary_state"):
+            return web.json_response({"on": False, "cands": []})
+        return web.json_response(self.gc.glossary_state(gid))
+
+    async def glossary_build(self, req):
+        d = await self._json(req)
+        gid = self._gid(req, d)
+        err = self.gc.glossary_build(gid, str(d.get("topic") or "")) if hasattr(self.gc, "glossary_build") else "这个版本没有这个功能"
+        return web.json_response({"ok": not err, "error": err,
+                                  "message": "开始查了：要几分钟、几十次搜索。查完候选会出现在这里，一条都不会自动生效" if not err else ""})
+
+    async def glossary_pick(self, req):
+        d = await self._json(req)
+        gid = self._gid(req, d)
+        err = self.gc.glossary_pick(gid, str(d.get("term") or ""), bool(d.get("ok")), str(d.get("meaning") or ""))
+        return web.json_response({"ok": not err, "error": err, "message": ("记下了" if d.get("ok") else "不要了") if not err else ""})
+
+    # ---------------- 40.1 每一轮怎么挑的 ----------------
+    @staticmethod
+    def _turn_row(r, context: list) -> dict:
+        """qq_trace 的一行 → 给小屋看的一轮：几句候选（全文从 plan 里拿，扣分从 quality 里拿）、发了哪句、为什么没说。"""
+        from aigroup.chat.plan import lenient_json
+
+        def load(x, default):
+            try:
+                v = json.loads(x) if x else default
+            except ValueError:
+                return default
+            return v if isinstance(v, type(default)) else default
+        plan, sent, tm = load(r["plan"], {}), load(r["sent"], []), load(r["timing"], {})
+        q = load(r["quality"], {}) if str(r["quality"] or "").lstrip().startswith("{") else {}
+        raw = lenient_json(r["raw"] or "") if str(r["raw"] or "").lstrip().startswith("{") else None
+        full = [" / ".join(str(b) for b in c) if isinstance(c, list) else str(c) for c in (plan.get("cands") or [])]
+        cands = []
+        for c in q.get("cands") or []:
+            k = c.get("k")
+            text = full[k] if isinstance(k, int) and 0 <= k < len(full) else str(c.get("text") or "")
+            cands.append({"k": k, "text": text[:400], "rule": c.get("rule"), "judge": c.get("judge"), "len": c.get("len"),
+                          "total": c.get("total"), "hits": c.get("hits") or [], "hard": c.get("hard") or [],
+                          "adds": c.get("adds") or "", "pos": c.get("pos"), "score": c.get("score")})
+        if not cands:                                # 没走到挑句子那一步（只写了一句 / 被拦 / 没解析出来）：把她写的那句列出来
+            say = plan.get("say") or []
+            if say:
+                cands = [{"k": 0, "text": " / ".join(str(b) for b in say)[:400], "rule": None, "judge": None, "len": None, "total": None,
+                          "hits": [], "hard": [], "adds": "", "pos": None, "score": None}]
+        chosen = q.get("chosen") if isinstance(q.get("chosen"), int) else None
+        return {"id": int(r["id"]), "ts": float(r["ts"]), "mentioned": bool(r["mentioned"]), "why": r["why"] or "",
+                "outcome": r["outcome"] or "", "sent": [str(x) for x in sent][:6], "chosen": chosen,
+                "answer": bool(q.get("answer")), "empty": bool(q.get("empty")), "silence": bool(q.get("silence")),
+                "skip": bool(q.get("skip")), "note": "" if q else str(r["quality"] or "")[:160],
+                "think": str((raw or {}).get("think") or "")[:200] if isinstance(raw, dict) else "",
+                "cands": cands, "context": context, "seconds": tm.get("total")}
+
+    async def turns_view(self, req):
+        """她每一轮写了哪几句、每句被扣了什么、带了什么新东西、排第几，最后发了哪句或者为什么没说（qq_trace，库里留 14 天）。
+        only=changed 只看“发的不是她写的第一句”的；only=quiet 只看写了没发的（只贴了表情的不算）。before 往前翻。"""
+        from aigroup.chat.trace import KEEP_DAYS
+        gid = self._gid(req)
+        try:
+            n = max(1, min(60, int(req.query.get("n") or 30)))
+            before = float(req.query.get("before") or 0) or time.time() + 1
+        except ValueError:
+            raise web.HTTPBadRequest(text="参数不对")
+        only = str(req.query.get("only") or "")
+        out, cursor, scanned = [], before, 0
+        while len(out) < n and scanned < 600:        # 过滤以后不够就接着往前翻，最多翻 600 轮
+            rows = self._q("SELECT id, ts, mentioned, why, raw, plan, sent, quality, outcome, timing FROM qq_trace "
+                           "WHERE group_id=? AND ts<? ORDER BY ts DESC LIMIT 60", (gid, cursor))
+            if not rows:
+                break
+            for r in rows:
+                scanned += 1
+                cursor = float(r["ts"])
+                t = self._turn_row(r, [])
+                if only == "changed" and not (t["outcome"] == "say" and t["chosen"] not in (None, 0)):
+                    continue
+                if only == "quiet" and t["outcome"] in ("say", "react"):
+                    continue
+                out.append(t)
+                if len(out) >= n:
+                    break
+        for t in out:                                # 这一轮开始前群里最后几句（她开始想的时刻 = 记下的时刻 - 这一轮花的秒数）
+            start = t["ts"] - float(t["seconds"] or 8) + 0.5
+            ctx = self._q("SELECT name, content, role FROM qq_group_messages WHERE group_id=? AND ts<=? ORDER BY ts DESC, id DESC LIMIT 4", (gid, start))
+            t["context"] = [{"who": c["name"] or "", "text": str(c["content"] or "")[:160], "her": c["role"] == "assistant"} for c in reversed(ctx)]
+        wk = time.time() - 7 * 86400
+        stat = {"turns": 0, "said": 0, "changed": 0, "empty": 0, "vetoed": 0}
+        for r in self._q("SELECT quality, outcome FROM qq_trace WHERE group_id=? AND ts>?", (gid, wk)):
+            stat["turns"] += 1
+            stat["said"] += r["outcome"] == "say"
+            try:
+                q = json.loads(r["quality"]) if str(r["quality"] or "").lstrip().startswith("{") else {}
+            except ValueError:
+                q = {}
+            stat["changed"] += bool(r["outcome"] == "say" and isinstance(q.get("chosen"), int) and q["chosen"] > 0)
+            stat["empty"] += bool(q.get("empty"))
+            stat["vetoed"] += sum(1 for c in (q.get("cands") or []) if c.get("hard"))
+        return web.json_response({"items": out, "more": bool(out) and scanned < 600 and bool(
+            self._q("SELECT 1 FROM qq_trace WHERE group_id=? AND ts<? LIMIT 1", (gid, cursor))), "next": cursor, "week": stat,
+            "keep_days": KEEP_DAYS})
+
+    # ---------------- 40.1 调研报告 ----------------
+    async def deep_list(self, req):
+        """认真查的存档：开没开、今天用了几次、手上有没有正在查的，和最近的报告（抬头 + 几个数）。"""
+        gid = self._gid(req)
+        gc = self.gc
+        if not hasattr(gc, "deep_reports"):
+            return web.json_response({"on": False, "items": []})
+        g = gc.gk(gid)
+        run = gc.deep_running(gid)
+        return web.json_response({
+            "on": bool(gc.deep_on(gid)), "enabled": bool(g.get("deep_research", True)),
+            "today": int(self.db.get(gc._deep_day_key(gid), 0) or 0), "per_day": int(g.get("deep_per_day", 3) or 0),
+            "keep_days": int(g.get("deep_keep_days", 30) or 30), "image_on": bool(g.get("deep_image", True)),
+            "running": ({"goal": run.get("goal", ""), "asker": run.get("asker", ""), "ts": run.get("ts")} if run else None),
+            "items": gc.deep_reports(gid, 40)})
+
+    def _deep_get(self, req) -> dict:
+        gid = self._gid(req)
+        try:
+            rid = int(req.query.get("id") or 0)
+        except ValueError:
+            raise web.HTTPBadRequest(text="缺少报告编号")
+        ss = self.gc.deep_report(rid, gid) if hasattr(self.gc, "deep_report") else None
+        if not ss:
+            raise web.HTTPNotFound(text="没有这份报告（可能已经过了存档的天数）")
+        return ss
+
+    async def deep_one(self, req):
+        """一整份：题目、结论、要点、分节（每条引的是第几个来源）、说法不一的、没查到的、全部来源（带网址——小屋只有你自己看）、
+        每个子问题查了多少。"""
+        ss = self._deep_get(req)
+        ss.pop("task", None)
+        return web.json_response(ss)
+
+    async def deep_image(self, req):
+        """长图：照存档里的报告现画一张（和发到群里的是同一个画法；图本身不存）。"""
+        ss = self._deep_get(req)
+        from aigroup.agent.deep import report_meta
+        from aigroup.agent.report_image import render_report
+        day = datetime.fromtimestamp(float(ss.get("ts") or time.time()), self.cfg.tz).strftime("%Y-%m-%d")
+        png = await asyncio.to_thread(render_report, ss.get("report") or {}, report_meta(ss, day), self.brain.persona.name,
+                                      str((self.cfg.get("net") or {}).get("font_file") or ""))
+        if not png:
+            raise web.HTTPNotFound(text="长图没画出来（这台机器没有中文字体？Linux 装 fonts-noto-cjk）")
+        return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
     async def humane(self, req):
         """19.1 像人的几个指标（这一周）：该说没说、不该说却说、搭话接住、当天重复、没人理还追发。"""
@@ -1032,7 +1202,7 @@ class GroupHome:
         return gid
 
     async def settings_get(self, req):
-        from aigroup.chat.settings import GLOBAL_ONLY, MAIN_KNOBS
+        from aigroup.chat.settings import GLOBAL_ONLY, KNOB_CHOICES, MAIN_KNOBS
         gid = self._knob_gid(req.query.get("gid"))
         over = self.db.get("web_overrides") or {}
         base = {**defaults_for(self.cfg.get('channel')), **chan_group(self.cfg)}
@@ -1048,6 +1218,8 @@ class GroupHome:
                 items.append({"key": k, "label": label, "kind": kind, "min": lo, "max": hi, "step": step, "hint": hint,
                               "value": self.gc.gk(gid).get(k), "base": self.gc.g.get(k), "changed": k in gover,
                               "global_only": k in GLOBAL_ONLY, "main": k in MAIN_KNOBS})
+            if k in KNOB_CHOICES:                              # 40.1 几选一的：页面画成下拉框
+                items[-1]["choices"] = [list(c) for c in KNOB_CHOICES[k]]
         return web.json_response({"items": items, "gid": gid})
 
     async def settings_set(self, req):

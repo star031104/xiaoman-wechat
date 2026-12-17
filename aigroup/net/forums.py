@@ -2,15 +2,15 @@
 
 都是公开接口、不用登录：
 - hn      Hacker News（hn.algolia.com 的搜索接口；帖子、分数、评论数，thread 看热评）
-- reddit  Reddit（帖子、分数、评论数，thread 看热评）。Reddit 对机房 / 代理出口的未登录请求多半直接拒绝（403）：
-          正规的办法是在 reddit.com/prefs/apps 注册一个应用，把 client id / secret 写进 config.yaml 的 net.reddit_id / net.reddit_secret，
-          这里就改走它的官方接口（oauth.reddit.com，只读、应用身份）。没填就试公开的 search.json，被拒绝就照实说。不去绕它的拦截。
 - github  GitHub（搜仓库 / issue；thread 看一个 issue 的正文和评论）
 - v2ex    V2EX（sov2ex 的搜索接口）
 - X 上的单条帖子：tweet(url) 走 X 给网页嵌入用的公开接口（只能看一条，不能搜）
 
 国外的几个机房直连不通：取网页用 LinkReader._get，域名在 net.proxy_hosts 里的会先走代理（见 net/links.py）。
 哪个打不开就照实说打不开，让研究员换 web_search 带 site 去搜，不编。
+
+40.1 Reddit 拿掉了：它对没登录的请求直接拒绝（403），官方接口 2025-11 起不能自己注册拿到、要先申请等批准
+（另有报道说 2026-10-31 起新申请也不收了）——接不上，留着只会让研究员每次白试一次，这里也不去绕它的拦截。
 """
 from __future__ import annotations
 
@@ -25,10 +25,9 @@ from urllib.parse import quote, urlparse
 
 log = logging.getLogger("aigroup.forums")
 
-SOURCES = ("hn", "reddit", "github", "v2ex")
-NAMES = {"hn": "Hacker News", "reddit": "Reddit", "github": "GitHub", "v2ex": "V2EX", "x": "X（推特）"}
+SOURCES = ("hn", "github", "v2ex")
+NAMES = {"hn": "Hacker News", "github": "GitHub", "v2ex": "V2EX", "x": "X（推特）"}
 TAG = re.compile(r"<[^>]+>")
-REDDIT_UA = "linux:aigroup-research:40.0 (read-only search for a private chat assistant)"
 
 
 def _clean(s: str, n: int = 300) -> str:
@@ -88,41 +87,9 @@ TWEET_RE = re.compile(r"https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0
 
 
 class Forums:
-    def __init__(self, links, reddit: tuple[str, str] | None = None):
+    def __init__(self, links):
         self.links = links                       # LinkReader：只访问公网、国外站点先走代理
         self._cache: dict[str, tuple[float, object]] = {}
-        self.reddit_id, self.reddit_secret = (str(x or "").strip() for x in (reddit or ("", "")))
-        self._reddit_tok: tuple[float, str] = (0.0, "")
-
-    async def _reddit_token(self) -> str:
-        """Reddit 官方接口的应用令牌（client_credentials，只读）；没配 id / secret 返回空串。"""
-        if not (self.reddit_id and self.reddit_secret):
-            return ""
-        if self._reddit_tok[1] and time.time() < self._reddit_tok[0]:
-            return self._reddit_tok[1]
-        import httpx
-        px = getattr(self.links, "proxy", None) or None
-        async with httpx.AsyncClient(proxy=px, timeout=12, headers={"User-Agent": REDDIT_UA}) as c:
-            r = await c.post("https://www.reddit.com/api/v1/access_token", auth=(self.reddit_id, self.reddit_secret),
-                             data={"grant_type": "client_credentials"})
-            r.raise_for_status()
-            d = r.json()
-        tok = str(d.get("access_token") or "")
-        self._reddit_tok = (time.time() + max(60, int(d.get("expires_in") or 3600) - 120), tok)
-        return tok
-
-    async def _reddit_json(self, path: str):
-        """path 形如 /search?q=…：配了应用就走官方接口，没配就试公开的 .json。"""
-        tok = await self._reddit_token()
-        if tok:
-            return await self._json("https://oauth.reddit.com" + path, {"Authorization": f"bearer {tok}", "User-Agent": REDDIT_UA})
-        base, _, qs = path.partition("?")
-        try:
-            return await self._json(f"https://www.reddit.com{base}.json?{qs}")
-        except Exception as e:  # noqa: BLE001
-            if "403" in str(e) or "429" in str(e):
-                raise RuntimeError("Reddit 拒绝了没登录的请求（要在 config.yaml 的 net 里填 reddit_id / reddit_secret 走它的官方接口）") from e
-            raise
 
     async def _json(self, url: str, headers: dict | None = None):
         hit = self._cache.get(url)
@@ -154,20 +121,6 @@ class Forums:
                  "score": int(h.get("points") or 0), "comments": int(h.get("num_comments") or 0),
                  "text": _clean(h.get("story_text"), 240), "thread": f"hn:{h.get('objectID')}"}
                 for h in (d.get("hits") or []) if h.get("title")]
-
-    async def _s_reddit(self, q: str, days: int, n: int) -> list[dict]:
-        t = "week" if 0 < days <= 7 else "month" if 0 < days <= 31 else "year" if 0 < days <= 366 else "all"
-        d = await self._reddit_json(f"/search?q={quote(q)}&sort=relevance&t={t}&limit={n}&raw_json=1")
-        out = []
-        for c in ((d.get("data") or {}).get("children") or []):
-            x = c.get("data") or {}
-            if not x.get("title"):
-                continue
-            out.append({"title": _clean(x.get("title"), 120), "url": "https://www.reddit.com" + str(x.get("permalink") or ""),
-                        "site": f"Reddit r/{x.get('subreddit') or ''}", "date": _day(x.get("created_utc")),
-                        "score": int(x.get("score") or 0), "comments": int(x.get("num_comments") or 0),
-                        "text": _clean(x.get("selftext"), 240), "thread": f"reddit:{x.get('id')}"})
-        return out
 
     async def _s_github(self, q: str, days: int, n: int) -> list[dict]:
         h = {"Accept": "application/vnd.github+json"}
@@ -206,22 +159,17 @@ class Forums:
 
     # ---------------- 看一个帖子的热评 ----------------
     async def thread(self, ref: str, k: int = 12) -> dict:
-        """ref 是 search 结果里的 thread（hn:123 / reddit:abc / github:owner/repo#12），或者帖子的网址。"""
+        """ref 是 search 结果里的 thread（hn:123 / github:owner/repo#12），或者帖子的网址。"""
         ref = str(ref or "").strip()
         m = re.search(r"news\.ycombinator\.com/item\?id=(\d+)", ref)
         if m:
             ref = f"hn:{m.group(1)}"
-        m = re.search(r"reddit\.com/(?:r/[^/]+/)?comments/([a-z0-9]+)", ref)
-        if m:
-            ref = f"reddit:{m.group(1)}"
         m = re.search(r"github\.com/([^/]+/[^/]+)/(?:issues|pull)/(\d+)", ref)
         if m:
             ref = f"github:{m.group(1)}#{m.group(2)}"
         kind, _, key = ref.partition(":")
         if kind == "hn" and key.isdigit():
             return await self._t_hn(key, k)
-        if kind == "reddit" and re.fullmatch(r"[a-z0-9]+", key):
-            return await self._t_reddit(key, k)
         if kind == "github" and "#" in key:
             return await self._t_github(key, k)
         return {}
@@ -234,16 +182,6 @@ class Forums:
                 "text": _clean(d.get("text"), 600),
                 "comments": [{"by": str(c.get("author") or ""), "score": 0, "text": _clean(c.get("text"), 420),
                               "replies": len(c.get("children") or [])} for c in kids[:k]]}
-
-    async def _t_reddit(self, key: str, k: int) -> dict:
-        d = await self._reddit_json(f"/comments/{key}?limit={k + 6}&sort=top&raw_json=1")
-        post = (((d[0].get("data") or {}).get("children") or [{}])[0].get("data") or {}) if isinstance(d, list) and d else {}
-        kids = [c.get("data") or {} for c in (((d[1].get("data") or {}).get("children")) or [])] if isinstance(d, list) and len(d) > 1 else []
-        return {"title": _clean(post.get("title"), 120), "url": "https://www.reddit.com" + str(post.get("permalink") or ""),
-                "site": f"Reddit r/{post.get('subreddit') or ''}", "date": _day(post.get("created_utc")),
-                "score": int(post.get("score") or 0), "text": _clean(post.get("selftext"), 600),
-                "comments": [{"by": str(c.get("author") or ""), "score": int(c.get("score") or 0), "text": _clean(c.get("body"), 420),
-                              "replies": 0} for c in kids if c.get("body")][:k]}
 
     async def _t_github(self, key: str, k: int) -> dict:
         repo, _, num = key.partition("#")

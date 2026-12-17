@@ -33,12 +33,12 @@ async def probe(cfg) -> int:
     f = Forums(links)
     print(f"代理：{'配了' if links.proxy else '没配'}；先走代理的域名：{'、'.join(links.proxy_hosts) or '（无）'}")
     bad = 0
-    for src, q in (("hn", "DeepSeek"), ("reddit", "DeepSeek"), ("github", "deepseek"), ("v2ex", "DeepSeek")):
+    for src, q in (("hn", "DeepSeek"), ("github", "deepseek"), ("v2ex", "DeepSeek")):
         t = time.time()
         try:
             r = await asyncio.wait_for(f.search(src, q, days=30), 25)
             print(f"  {src:7s} 通，{len(r)} 条，{time.time() - t:.1f} 秒" + (f"；第一条：{r[0]['title'][:40]}（{r[0]['date']}）" if r else ""))
-            if src in ("hn", "reddit") and r and r[0].get("thread"):
+            if src == "hn" and r and r[0].get("thread"):
                 t = time.time()
                 th = await asyncio.wait_for(f.thread(r[0]["thread"]), 25)
                 print(f"  {src:7s} 帖子热评 通，{len(th.get('comments') or [])} 条评论，{time.time() - t:.1f} 秒")

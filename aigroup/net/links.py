@@ -32,8 +32,8 @@ BILI_SHORT = ("b23.tv", "b23.wtf", "bili2233.cn", "bili22.cn", "bili23.cn", "bil
 BILI_HOSTS = ("bilibili.com", *BILI_SHORT)
 # 40.0 机房直连不通的国外站点：先走代理（config.yaml 的 proxy；代理那边要把这些域名分到能出国的线路上）。
 # 只有“读网页 / 看社区帖子”走，聊天的大模型接口不走。net.proxy_hosts 可以换成自己的名单，写成 [] = 不走
-PROXY_HOSTS = ("reddit.com", "redd.it", "x.com", "twitter.com", "twimg.com", "github.com", "githubusercontent.com",
-               "ycombinator.com")           # Hacker News 的搜索接口（hn.algolia.com）机房直连是通的，不用走
+PROXY_HOSTS = ("x.com", "twitter.com", "twimg.com", "github.com", "githubusercontent.com",
+               "ycombinator.com")           # Hacker News 的搜索接口（hn.algolia.com）机房直连是通的，不用走；40.1 Reddit 拿掉了（接不上）
 VIDEO_PENDING = "你正在点开看"            # 写在 [链接：B站视频…] 的最后；看完 / 没看成以后 knowledge.watch_video 会把它换掉
 SITE_NAMES = {"bilibili.com": "B站", **{h: "B站" for h in BILI_SHORT}, "zhihu.com": "知乎", "weixin.qq.com": "公众号",
               "xiaohongshu.com": "小红书", "xhslink.com": "小红书", "douyin.com": "抖音", "weibo.com": "微博",

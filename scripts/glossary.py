@@ -1,6 +1,7 @@
 """40.0 领域词表：一个圈子里的外号、简称、行话（选手的外号、战队的简称、游戏里的说法……），存进“群里的词”，聊到时她看得懂。
 
 词表就是 qq_jargon 里确认过的词（status = ok）。每天傍晚的复核也会往里加；这个脚本是手动看、加、删，和按话题批量生成候选。
+40.1 起小屋“她学到的 → 群里的黑话”里也能做这几件事（加一个词、按话题生成候选再逐条点“用 / 不要”），不用登服务器。
 
 用法（在服务器上；改的是线上库，改之前先看一眼 list）：
     python scripts/glossary.py --home home/wechat list
@@ -24,13 +25,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-
-EXTRACT = """下面是一份调研报告里的要点，题目是「{topic}」。从里面抽出“外号 / 简称 / 行话 → 指的是谁、什么意思”的对照。
-只抽报告里明确写了对应关系的；拿不准的不要；一个词一条。
-只输出 JSON：{{"terms": [{{"term": "外号或简称（1~12 个字）", "meaning": "指谁 / 什么意思（30 字以内）"}}]}}
-
-{points}"""
-
 
 def db_of(home: Path, write: bool = False):
     p = home / "data" / "group.db"
@@ -62,10 +56,8 @@ def put(c, gid: int, term: str, meaning: str, src: str = "glossary"):
 async def build(home: Path, topic: str) -> list[dict]:
     """真去查一遍这个话题的外号对照（走认真查），再从报告里抽成对照表。只返回候选，不写库。"""
     os.environ["AIGROUP_HOME"] = str(home)
-    from aigroup.agent.deep import DeepBudget
     from aigroup.brain import GroupBrain
     from aigroup.chat.group import GroupChat
-    from aigroup.chat.plan import lenient_json
     from aigroup.core.config import load_config
     from aigroup.wechat.bot import WeChatBot
     cfg = load_config(home / "config.yaml")
@@ -78,23 +70,7 @@ async def build(home: Path, topic: str) -> list[dict]:
     ob.send_group, ob.call = nope, nope
     gc = GroupChat(cfg, brain, ob, 0, [ob.gid(g) for g in ob.groups], [])
     gid = sorted(gc.groups)[0]
-    t0 = time.time()
-    g = gc.gk(gid)
-    budget = DeepBudget(searches=int(g.get("deep_searches", 60)), pages=int(g.get("deep_pages", 24)), deadline=t0 + 8 * 60)
-    goal = f"{topic}：圈子里常用的外号、简称、行话，各指的是谁 / 什么意思（要有出处）"
-    s = await gc._deep_work(gid, goal, "", goal, budget, t0)
-    rep = (s or {}).get("report") or {}
-    points = [p["text"] for sec in rep.get("sections") or [] for p in sec.get("points") or []] + list(rep.get("summary") or [])
-    if not points:
-        return []
-    raw = await brain.llm.chat([{"role": "user", "content": EXTRACT.format(topic=topic, points="\n".join(f"- {x}" for x in points))}],
-                               role="helper", temperature=0.0, max_tokens=1500, json_mode=True)
-    d = lenient_json(raw or "") or {}
-    out = []
-    for t in d.get("terms") or []:
-        term, meaning = str(t.get("term") or "").strip(), str(t.get("meaning") or "").strip()
-        if 1 <= len(term) <= 12 and 2 <= len(meaning) <= 60 and not gc.learner._is_name(term):
-            out.append({"term": term, "meaning": meaning})
+    out = await gc.glossary_candidates(gid, topic)             # 40.1 和小屋“按话题生成候选”用的是同一段
     for task in list(getattr(gc, "_bg", []) or []):
         task.cancel()
     brain.db.conn.close()

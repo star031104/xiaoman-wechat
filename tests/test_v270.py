@@ -107,4 +107,5 @@ def test_profile_line_caps_keep_must():
 
 def test_main_knobs_listed():
     from aigroup.chat.settings import KNOBS, MAIN_KNOBS
-    assert 20 <= len(MAIN_KNOBS) <= 40 and all(k in KNOBS for k in MAIN_KNOBS) and "talkativeness" in MAIN_KNOBS
+    # 40.1 上限从 40 放到 45：开关总数从当时的 141 个涨到两百多个，40.0 那批里最常动的十个要常显（以前全埋在“其他”里）
+    assert 20 <= len(MAIN_KNOBS) <= 45 and all(k in KNOBS for k in MAIN_KNOBS) and "talkativeness" in MAIN_KNOBS

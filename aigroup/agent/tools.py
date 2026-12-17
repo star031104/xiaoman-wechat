@@ -83,11 +83,11 @@ SCHEMAS = {
             "city": {"type": "string", "description": "城市名，比如 珠海、Tokyo"},
         }, "required": ["city"]}},
     "forum": {
-        "description": "看社区里大家真实在说什么（帖子、分数、评论数，还能点进去看热评）：hn = Hacker News，reddit = Reddit，"
+        "description": "看社区里大家真实在说什么（帖子、分数、评论数，还能点进去看热评）：hn = Hacker News，"
                        "github = GitHub（仓库和 issue），v2ex = V2EX。问“社区评价 / 口碑 / 大家怎么看 / 有没有翻车”时比搜新闻稿准；"
                        "国外社区用英文搜。先 query 搜帖子，再把结果里的 thread 编号填进 thread 看那个帖子下面的热评。",
         "parameters": {"type": "object", "properties": {
-            "source": {"type": "string", "enum": ["hn", "reddit", "github", "v2ex"]},
+            "source": {"type": "string", "enum": ["hn", "github", "v2ex"]},
             "query": {"type": "string", "description": "搜什么（国外社区写英文，比如 DeepSeek V4 coding benchmark）"},
             "days": {"type": "integer", "description": "只要最近几天的帖子；0 = 不限"},
             "thread": {"type": "string", "description": "看一个帖子的热评：填搜索结果里的 thread（比如 hn:12345），或者帖子网址；填了就不用 query"},
@@ -242,8 +242,7 @@ class Toolbox:
     def forums(self):
         if self._forums is None:
             from aigroup.net.forums import Forums
-            net = dict((self.cfg or {}).get("net") or {})
-            self._forums = Forums(self.links, reddit=(net.get("reddit_id") or "", net.get("reddit_secret") or ""))
+            self._forums = Forums(self.links)
         return self._forums
 
     def bili(self):
@@ -324,8 +323,8 @@ class Toolbox:
                 tw = {}
             if tw:
                 return format_thread(tw)
-        if re.search(r"news\.ycombinator\.com/item\?id=\d+|reddit\.com/(?:r/[^/]+/)?comments/[a-z0-9]+", url) and hasattr(self.links, "_get"):
-            try:                                                       # 40.0 HN / Reddit 的帖子：直接拿帖子和热评（网页是脚本加载的）
+        if re.search(r"news\.ycombinator\.com/item\?id=\d+", url) and hasattr(self.links, "_get"):
+            try:                                                       # 40.0 HN 的帖子：直接拿帖子和热评（网页是脚本加载的）
                 th = await self.forums().thread(url)
             except Exception as e:  # noqa: BLE001
                 log.info("帖子没读到 %s：%s", url, str(e)[:80])
@@ -427,7 +426,7 @@ class Toolbox:
                 days = 0
             return format_posts(await f.search(src, q, days), src)
         except Exception as e:  # noqa: BLE001
-            site = {"hn": "news.ycombinator.com", "reddit": "reddit.com", "github": "github.com", "v2ex": "v2ex.com"}[src]
+            site = {"hn": "news.ycombinator.com", "github": "github.com", "v2ex": "v2ex.com"}[src]
             return f"（{NAMES[src]} 这次没打开：{str(e)[:70]}；改用 web_search 带 site={site} 搜）"
 
     async def t_calc(self, a: dict) -> str:

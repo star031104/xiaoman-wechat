@@ -367,6 +367,20 @@ class ChooseMixin:
                 + "\n".join(f"- {x}" for x in hi)
                 + ("\n# 给过低分的几句\n" + "\n".join(f"- {x}" for x in lo) if lo else ""))
 
+    def taste_stats(self, gid: int) -> dict:
+        """40.1 小屋“给她的话打分”那张卡片上写的：你亲手打过多少句、高分低分各多少、最近一次是哪天、裁判那边现在用不用得上。"""
+        try:
+            rows = self.db.conn.execute("SELECT said, score, ts FROM qq_human_score WHERE group_id=? AND (src='' OR src IS NULL)",
+                                        (gid,)).fetchall()
+        except Exception:  # noqa: BLE001
+            rows = []
+        ok = [r for r in rows if not str(r["said"] or "").startswith("[")]
+        hi = sum(1 for r in ok if int(r["score"] or 0) >= 4 and 4 <= len(str(r["said"]).strip()) <= 70)
+        lo = sum(1 for r in ok if int(r["score"] or 0) <= 2 and 2 <= len(str(r["said"]).strip()) <= 70)
+        off = not self.gk(gid).get("judge_taste", True)
+        return {"n": len(rows), "hi": hi, "lo": lo, "last": max((float(r["ts"] or 0) for r in rows), default=0.0),
+                "off": off, "on": hi >= 3 and not off}
+
     async def choose(self, gid: int, cands: list[list[str]], *, recent: list[str], sim: float, qargs: dict, focus=None,
                      target_uid=None, target_row: dict | None = None, mentioned: bool = False, web: str = "",
                      answer: bool = False, answer_max: float | None = None, empty_skip: bool = True) -> dict:
@@ -406,6 +420,12 @@ class ChooseMixin:
             jp, jh = judge_penalty(jc, float(g.get("rank_step", 0.7) or 0), float(g.get("empty_pen", 0.8) or 0))
             if jc and "adds" in jc:
                 r["adds"] = jc["adds"]
+            if jc and "pos" in jc:                         # 40.1 小屋的“每一轮”页要看：排第几、底分几分
+                r["pos"] = int(jc["pos"])
+            if jc and jc.get("abs") is not None:
+                r["score"] = float(jc["abs"])
+            elif jc and "pos" not in jc and jc.get("score") is not None:
+                r["score"] = float(jc["score"])
             lp, why_len = 0.0, ""
             if g.get("length_match", True):
                 if by_turn:
@@ -421,7 +441,8 @@ class ChooseMixin:
             r["total"] = round(r["rule"] + jp + lp, 2)
         for r in rows:
             r.setdefault("total", None)
-        res = {"table": [{x: r.get(x) for x in ("k", "text", "rule", "judge", "len", "total", "hard", "hits", "adds")} for r in rows],
+        res = {"table": [{x: r.get(x) for x in ("k", "text", "rule", "judge", "len", "total", "hard", "hits", "adds", "pos", "score")}
+                         for r in rows],
                "judge": j, "hard_all": not ok, "hard_reasons": list(dict.fromkeys(h for r in rows for h in r["hard"]))[:4],
                "rows": rows, "answer": bool(answer)}
         if not ok:
@@ -467,7 +488,10 @@ class ChooseMixin:
         cands = [{"k": c.get("k"), "text": str(c.get("text") or "")[:80], "rule": c.get("rule"), "judge": c.get("judge"),
                   "len": c.get("len"), "total": c.get("total"), "hard": [str(h)[:40] for h in (c.get("hard") or [])[:2]],
                   "hits": [str(h)[:50] for h in (c.get("hits") or [])[:4]],
-                  **({"adds": str(c["adds"])[:20]} if c.get("adds") else {})} for c in (res.get("table") or [])[:4]]
+                  **({"adds": str(c["adds"])[:20]} if c.get("adds") else {}),
+                  **({"pos": c["pos"]} if c.get("pos") is not None else {}),               # 40.1 排第几（0 = 群友最想接）
+                  **({"score": c["score"]} if c.get("score") is not None else {})}         # 40.1 底分（1~5）
+                 for c in (res.get("table") or [])[:4]]
         d = {"chosen": chosen, "skip": bool(res.get("skip")), "silence": bool(res.get("silence")), "cands": cands}
         if res.get("answer"):                              # 40.0 这一轮按“回答”算的（长度不按闲聊卡）
             d["answer"] = True

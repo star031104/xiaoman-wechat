@@ -42,7 +42,7 @@ SCOPE_PROMPT = """现在是 {now}（北京时间）。群里有人让「{name}�
 {{"title": "报告标题，15 个字以内",
  "question": "把群友想知道的事用一句完整的话重说一遍（什么 / 哪段时间 / 想得到什么；是群友在问，不是「{name}」在问，别写成她想知道）",
  "known": ["他自己在群里已经说过、已经知道的（别当新发现再说一遍），没有就空列表"],
- "subs": [{{"q": "一个子问题：能单独去查、和别的不重叠", "where": "去哪找最准（官方公告 / 数据站和榜单 / 英文社区 Reddit、Hacker News、GitHub / 中文社区 B 站、知乎、V2EX / 媒体评测 / 论文）", "done": "查到什么算答完"}}],
+ "subs": [{{"q": "一个子问题：能单独去查、和别的不重叠", "where": "去哪找最准（官方公告 / 数据站和榜单 / 英文社区 Hacker News、GitHub、X / 中文社区 B 站、知乎、V2EX / 媒体评测 / 论文）", "done": "查到什么算答完"}}],
  "final": "最后的报告要回答清楚哪几点"}}
 subs 写 {lo}~{hi} 个：合起来刚好盖住问题，不多也不少；能并行查、谁也不用等谁。
 问的是“评价 / 口碑 / 怎么样 / 对比”的：原始数据（榜单、测试数字、价格）一块，中文社区的真实反馈一块，英文社区的真实反馈一块，负面的 / 翻车的 / 质疑的单独一块。
@@ -52,7 +52,7 @@ SUB_SYSTEM = """现在是 {now}（北京时间）。你是研究小组里的一�
 
 做法：
 1. 第 1 轮就并行发 2~4 个不同角度的搜索（中文 / 英文、带 site / 不带、带 days / 不带）；有专用工具就用专用的：
-   forum 看社区帖子和下面的热评（hn / reddit / github / v2ex，国外社区用英文搜），bili 看 B 站视频和评论，esports / scores 看比赛，calc 算数。
+   forum 看社区帖子和下面的热评（hn / github / v2ex，国外社区用英文搜），bili 看 B 站视频和评论，esports / scores 看比赛，calc 算数。
 2. 摘要只是线索。**至少打开 {pages} 个最好的来源读原文**（read_url 打开网页，forum 的 thread 看帖子热评，bili 的 video 看视频），
    把具体的数字、原话、日期抄下来。没打开过原文的说法，opened 写 false。
 3. 每一轮调工具之前，正文先写一行「记下：…」，把上一轮读到的要紧数字 / 原话 / 出处抄一遍——更早的工具结果后面会被压缩掉，只有你记下的还在。
@@ -109,7 +109,7 @@ WRITE_PROMPT = """现在是 {now}（北京时间）。你是带队的研究员�
 sections 写 3~5 段，每段 2~5 条。"""
 
 NUM_RE = re.compile(r"\d+(?:[.,]\d+)*%?")
-REF_ID = re.compile(r"\s*\b(?:hn|reddit|github):[\w/#.\-]+(?:\s*[、,，和]\s*(?=(?:hn|reddit|github):))?")   # 工具里的帖子编号：不进报告
+REF_ID = re.compile(r"\s*\b(?:hn|github):[\w/#.\-]+(?:\s*[、,，和]\s*(?=(?:hn|github):))?")   # 工具里的帖子编号：不进报告
 _GENERIC = {"app", "pro", "max", "the", "and", "for", "new", "api", "web", "com", "www", "http", "https"}   # 太泛的词不拿来认“在追问哪份报告”
 _OPEN_OK = "<资料"
 
@@ -398,8 +398,67 @@ def deep_block(s: dict, fresh: bool = True, asker: str = "") -> str:
     return "\n".join(lines)
 
 
+# 40.1 报告存档：kv 里那份（deep_sessions_群号）只留两天、5 份，是给追问用的；小屋里要翻着看、要核对来源，另存一张表
+REPORTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS qq_deep_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, ts REAL NOT NULL,
+  goal TEXT, title TEXT, asker TEXT, verdict TEXT, session TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_deep_reports ON qq_deep_reports(group_id, ts);
+"""
+
+
+GLOSSARY_EXTRACT = """下面是一份调研报告里的要点，题目是「{topic}」。从里面抽出“外号 / 简称 / 行话 → 指的是谁、什么意思”的对照。
+只抽报告里明确写了对应关系的；拿不准的不要；一个词一条。
+只输出 JSON：{{"terms": [{{"term": "外号或简称（1~12 个字）", "meaning": "指谁 / 什么意思（30 字以内）"}}]}}
+
+{points}"""
+GLOSSARY_PER_DAY = 2            # 按话题生成候选走的是认真查那条道（几分钟、几十次搜索）：每个群每天最多这么多次
+
+
+def report_meta(session: dict, day: str) -> str:
+    """长图抬头那一行：哪天、查了几分钟、打开了几个网页、用了几条发现。"""
+    mins = max(1, round(float(session.get("seconds") or 0) / 60))
+    return f"{day} · 查了 {mins} 分钟 · 打开了 {session.get('pages', 0)} 个网页 · 用了 {session.get('n_findings', 0)} 条发现"
+
+
 class DeepMixin:
     """挂在 GroupChat 上：用到 self.brain.llm（chat / chat_tools）、self.toolbox()、self.speak、self.ob、self.db、self.gk。"""
+
+    def _deep_init(self):
+        if not getattr(self, "_deep_tbl", False):
+            self.db.conn.executescript(REPORTS_SCHEMA)
+            self.db.conn.commit()
+            self._deep_tbl = True
+
+    def deep_reports(self, gid: int, limit: int = 30) -> list[dict]:
+        """40.1 存档里的调研报告（新的在前），给小屋列出来：只带抬头和几个数，整份用 deep_report 取。"""
+        self._deep_init()
+        out = []
+        for r in self.db.conn.execute("SELECT id, ts, goal, title, asker, verdict, session FROM qq_deep_reports WHERE group_id=? "
+                                      "ORDER BY ts DESC LIMIT ?", (gid, max(1, min(100, int(limit))))).fetchall():
+            try:
+                ss = json.loads(r["session"] or "{}")
+            except ValueError:
+                ss = {}
+            rp = ss.get("report") or {}
+            out.append({"id": int(r["id"]), "ts": float(r["ts"]), "goal": r["goal"] or "", "title": r["title"] or "", "asker": r["asker"] or "",
+                        "verdict": r["verdict"] or "", "seconds": ss.get("seconds") or 0, "pages": ss.get("pages") or 0,
+                        "searches": ss.get("searches") or 0, "n_findings": ss.get("n_findings") or 0,
+                        "dropped": int(ss.get("dropped") or 0) + int(ss.get("dropped_points") or 0),
+                        "n_sources": len(rp.get("sources") or []), "image": bool(ss.get("image"))})
+        return out
+
+    def deep_report(self, rid: int, gid: int | None = None) -> dict | None:
+        """存档里的一整份（session：题目、报告、来源带网址、每个子问题查了多少）。"""
+        self._deep_init()
+        r = self.db.conn.execute("SELECT id, group_id, ts, session FROM qq_deep_reports WHERE id=?", (int(rid),)).fetchone()
+        if not r or (gid is not None and int(r["group_id"]) != int(gid)):
+            return None
+        try:
+            ss = json.loads(r["session"] or "{}")
+        except ValueError:
+            return None
+        return {**ss, "id": int(r["id"]), "gid": int(r["group_id"]), "ts": float(r["ts"])}
 
     def deep_on(self, gid: int) -> bool:
         return bool(self.gk(gid).get("deep_research", True)) and self.agent_on(gid)
@@ -649,10 +708,125 @@ class DeepMixin:
                                                                     for s in (rep.get("sources") or [])[:8]]}})
         return session
 
+    # ---------------- 40.1 词表：按话题生成候选（不自动生效，小屋里逐条确认） ----------------
+    async def glossary_candidates(self, gid: int, topic: str) -> list[dict]:
+        """真去查一遍这个话题的外号 / 简称 / 行话对照（走认真查那条道，不往群里说话），再从报告里抽成对照表。
+        只返回候选 [{term, meaning}]，不写库：查来的对照可能有错，得人看过再用。"""
+        from aigroup.chat.plan import lenient_json
+        g = self.gk(gid)
+        t0 = time.time()
+        budget = DeepBudget(searches=int(g.get("deep_searches", 60) or 60), pages=int(g.get("deep_pages", 24) or 24),
+                            deadline=t0 + float(g.get("deep_minutes", 8) or 8) * 60)
+        goal = f"{topic}：圈子里常用的外号、简称、行话，各指的是谁 / 什么意思（要有出处）"
+        s = await self._deep_work(gid, goal, "", goal, budget, t0)
+        rep = (s or {}).get("report") or {}
+        points = [p["text"] for sec in rep.get("sections") or [] for p in sec.get("points") or []] + list(rep.get("summary") or [])
+        if not points:
+            return []
+        raw = await self.brain.llm.chat([{"role": "user", "content": GLOSSARY_EXTRACT.format(topic=topic, points="\n".join(f"- {x}" for x in points))}],
+                                        role="helper", temperature=0.0, max_tokens=1500, json_mode=True)
+        d = lenient_json(raw or "") or {}
+        learner = getattr(self, "learner", None)
+        have = {r["term"] for r in self.db.conn.execute("SELECT term FROM qq_jargon WHERE group_id=? AND status='ok' AND meaning!=''", (gid,)).fetchall()}
+        out, seen = [], set()
+        for t in (d.get("terms") if isinstance(d, dict) else None) or []:
+            if not isinstance(t, dict):
+                continue
+            term, meaning = str(t.get("term") or "").strip(), str(t.get("meaning") or "").strip()
+            if (1 <= len(term) <= 12 and 2 <= len(meaning) <= 60 and term not in seen and term not in have
+                    and not (learner is not None and learner._is_name(term))):
+                seen.add(term)
+                out.append({"term": term, "meaning": meaning})
+        return out
+
+    def _glossary_key(self, gid: int) -> str:
+        return f"glossary_cands_{gid}"
+
+    def glossary_state(self, gid: int) -> dict:
+        """小屋看的：上一次生成的候选（还没点“用 / 不要”的）、是不是正在查、今天还能生成几次。"""
+        d = self.db.get(self._glossary_key(gid)) or {}
+        d = d if isinstance(d, dict) else {}
+        run = self.__dict__.setdefault("_gloss_running", {}).get(gid)
+        used = int(self.db.get(f"glossary_n_{gid}_{self.brain.now():%Y-%m-%d}", 0) or 0)
+        return {"topic": d.get("topic") or "", "ts": d.get("ts") or 0, "cands": list(d.get("cands") or []), "error": d.get("error") or "",
+                "running": ({"topic": run["topic"], "ts": run["ts"]} if run else None),
+                "left": max(0, GLOSSARY_PER_DAY - used), "per_day": GLOSSARY_PER_DAY, "on": bool(self.deep_on(gid))}
+
+    def glossary_build(self, gid: int, topic: str) -> str:
+        """起一个后台任务去生成候选。返回空串 = 开始了；否则是没开始的原因。"""
+        topic = re.sub(r"\s+", " ", str(topic or "")).strip()
+        if not (4 <= len(topic) <= 60):
+            return "话题写 4～60 个字，比如“无畏契约职业圈选手和战队的外号、简称”"
+        if not self.deep_on(gid):
+            return "认真查没开（或者现在的模型不支持调工具），生成不了"
+        runs = self.__dict__.setdefault("_gloss_running", {})
+        if runs.get(gid):
+            return "上一次还在查，等它查完"
+        if self.deep_running(gid):
+            return "她手上正在认真查别的事，等查完再生成"
+        k = f"glossary_n_{gid}_{self.brain.now():%Y-%m-%d}"
+        used = int(self.db.get(k, 0) or 0)
+        if used >= GLOSSARY_PER_DAY:
+            return f"今天已经生成过 {used} 次了（一次要几十次搜索，每天最多 {GLOSSARY_PER_DAY} 次）"
+        self.db.set(k, used + 1)
+        runs[gid] = {"topic": topic, "ts": time.time()}
+        # 占住“手上有个认真查的活”这个位置：这期间群里有人让她认真查别的，她会说手上这个先查完（两个一起跑太费）
+        self._deep_state()[gid] = {"ts": time.time(), "goal": f"整理词表：{topic}", "asker": "", "uid": 0}
+
+        async def run():
+            cands, err = [], ""
+            try:
+                cands = await self.glossary_candidates(gid, topic)
+                if not cands:
+                    err = "没查到能确定的对照（换个更具体的话题试试）"
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                err = f"没查成：{str(e)[:80]}"
+                log.warning("群 %s：词表候选「%s」没查成：%s", gid, topic[:30], e)
+            finally:
+                runs.pop(gid, None)
+                self._deep_state().pop(gid, None)
+            self.db.set(self._glossary_key(gid), {"topic": topic, "ts": time.time(), "cands": cands[:40], "error": err})
+            log.info("群 %s：词表候选「%s」查完了，%d 个待确认%s", gid, topic[:30], len(cands), f"（{err}）" if err else "")
+        self._spawn(run())
+        log.info("群 %s：开始按话题生成词表候选「%s」", gid, topic[:40])
+        return ""
+
+    def glossary_pick(self, gid: int, term: str, ok: bool, meaning: str = "") -> str:
+        """候选里的一条：ok = 用（写进“群里的词”，可以顺手改意思），否则不要。返回空串 = 办了；否则是原因。"""
+        d = self.db.get(self._glossary_key(gid)) or {}
+        cands = list((d if isinstance(d, dict) else {}).get("cands") or [])
+        hit = next((c for c in cands if c.get("term") == term), None)
+        if hit is None:
+            return "候选里没有这个词（可能已经处理过了）"
+        if ok:
+            learner = getattr(self, "learner", None)
+            if learner is None:
+                return "学词那一块没开"
+            err = learner.put_term(gid, term, meaning.strip() or str(hit.get("meaning") or ""), src="glossary")
+            if err:
+                return err
+        d["cands"] = [c for c in cands if c.get("term") != term]
+        self.db.set(self._glossary_key(gid), d)
+        return ""
+
     def _deep_save(self, gid: int, session: dict):
         keep = [s for s in (self.db.get(f"deep_sessions_{gid}") or []) if isinstance(s, dict)
                 and time.time() - float(s.get("ts") or 0) < 48 * 3600]
         self.db.set(f"deep_sessions_{gid}", ([session] + keep)[:5])
+        try:                                         # 40.1 另存一份进存档表：小屋里能翻着看、点开来源核对
+            self._deep_init()
+            rp = session.get("report") or {}
+            self.db.conn.execute("INSERT INTO qq_deep_reports(group_id, ts, goal, title, asker, verdict, session) VALUES (?,?,?,?,?,?,?)",
+                                 (gid, float(session.get("ts") or time.time()), str(session.get("goal") or "")[:300],
+                                  str(rp.get("title") or "")[:60], str(session.get("asker") or "")[:40], str(rp.get("verdict") or "")[:200],
+                                  json.dumps(session, ensure_ascii=False)))
+            days = float(self.gk(gid).get("deep_keep_days", 30) or 30)
+            self.db.conn.execute("DELETE FROM qq_deep_reports WHERE group_id=? AND ts<?", (gid, time.time() - days * 86400))
+            self.db.conn.commit()
+        except Exception as e:  # noqa: BLE001
+            log.info("群 %s：调研报告没存进存档（群里照发）：%s", gid, e)
 
     # ---------------- 交付 ----------------
     async def _deep_deliver(self, gid: int, session: dict, asker: str) -> bool:
@@ -662,8 +836,7 @@ class DeepMixin:
         png = None
         if g.get("deep_image", True):
             from aigroup.agent.report_image import render_report
-            mins = max(1, round(float(session.get("seconds") or 0) / 60))
-            meta = f"{self.brain.now():%Y-%m-%d} · 查了 {mins} 分钟 · 打开了 {session.get('pages', 0)} 个网页 · 用了 {session.get('n_findings', 0)} 条发现"
+            meta = report_meta(session, f"{self.brain.now():%Y-%m-%d}")
             png = await asyncio.to_thread(render_report, rep, meta, self.brain.persona.name,
                                           str((self.cfg.get("net") or {}).get("font_file") or ""))
         session["image"] = bool(png)

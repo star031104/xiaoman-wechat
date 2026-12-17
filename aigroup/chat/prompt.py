@@ -918,6 +918,13 @@ class PromptMixin:
         state = [f"现在是 {now:%H:%M}，{period_of_day(now.hour)}。{self.body_state(gid, now) if hasattr(self, 'body_state') else b.mood}"]
         if mood:
             state.append(mood)
+        g_ = self.gk(gid)
+        if g_.get("prompt_slim", True) and g_.get("now_line", True) and hasattr(self, "her_activity"):
+            # 40.1 瘦身以后整份安排不放了，只留这会儿这一行：小屋首页写着她“正在：……”，群里问她在干嘛得对得上
+            from aigroup.core.util import RANGE_RE
+            act = RANGE_RE.sub("", self.her_activity(now) or "").strip(" ：:，,。-—~·")
+            if act:
+                state.append(f"你今天的安排里，这会儿在：{act[:40]}。只有被问到“在干嘛”才照这个说；没人问别主动提，也别往下编细节。")
         first = self.db.conn.execute("SELECT MIN(ts) t FROM qq_group_messages WHERE role='assistant' AND ts>?",
                                      (datetime(now.year, now.month, now.day, tzinfo=now.tzinfo).timestamp(),)).fetchone()["t"]
         if first and time.time() - first > 20 * 60:     # 5.0 她今天早就在看手机聊天了：别再说“刚醒”“刚爬起来”
