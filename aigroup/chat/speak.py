@@ -15,6 +15,8 @@ from difflib import SequenceMatcher
 
 from aigroup.llm import schemas
 from aigroup.chat.gate import likelihood, talk_factor, threshold_ex
+from aigroup.chat.files import FILE_BRIEF
+from aigroup.chat.moment import Moment, read as read_moment
 from aigroup.chat.mood import Mood, turn_memory
 from aigroup.chat.plan import (
     admit_trim,
@@ -30,11 +32,13 @@ from aigroup.chat.plan import (
     to_segments,
 )
 from aigroup.chat.quality import make_typo
+from aigroup.chat.recap import RECAP_BRIEF
 from aigroup.chat.trace import new_trace
 from aigroup.chat.turn import Batch, Turn
 from aigroup.onebot import face_for, image_seg, reply_seg, text_seg
 
 log = logging.getLogger("aigroup.group")
+TYPO_FIX_CHANCE = 0.5        # 打错字以后补一句“*正确的字”的概率（41.0 起是常量；打不打错字还是开关 typo_rate）
 tlog = logging.getLogger("aigroup.text.group")       # 13.0 带聊天正文的：只进她家里的日志文件，不进控制台
 # 27.0 群友让她别提、别问、说压力大：还没发出去的那句要重新想
 STOP_RX = re.compile(r"别(再)?提(了|.{1,6}了)|别说了|别问了|闭嘴|压力(很|好|太)?大|不想(聊|说|提)|换个话题|能不能不(说|提)")
@@ -734,7 +738,8 @@ class SpeakMixin:
                 tn.note += ("（30.2）他说“在这 / 看这个”，可你这边根本没收到（聊天里没有图、链接、文件）：先回一句“没刷出来，你再发一下？”，"
                          "别说“我看了 / 回头看”；你自己查到的可以补一句，说清是“我自己查的”。")
         t_b = time.time()
-        tn.messages = await self.build_messages(gid, tn.mentioned, tn.owner_spoke, tn.who, tn.why, note=tn.note, interest=tn.interest,
+        tn.messages = await self.build_messages(gid, tn.mentioned, tn.owner_spoke, tn.who, tn.why,
+                                             note=tn.note + self.moment_of(tn).note, interest=tn.interest,
                                              query=tn.query, focus=tn.focus, web=tn.web,
                                              flags={"pestered"} if tn.may_ignore else None)
         if tn.gate_id:                                      # 20.1 这次去掉了哪段 / 加没加锚点：周报里比被接率
@@ -793,17 +798,15 @@ class SpeakMixin:
     async def _speak_plan(self, tn: Turn) -> bool | None:
         """读大模型写的计划：解析不了就不发原文；按计划点表情 / 不说 / 拿出几种说法和引用哪条。"""
         gid, st, b = tn.gid, tn.st, self.brain
-        tn.mb = 1 if tn.may_ignore else int(self.gk(gid)["max_bubbles"])
-        if (tn.mentioned and not tn.may_ignore and tn.web and FRESH_BRIEF in tn.web
-                and self.gk(gid).get("brief_asked", True)):
-            tn.mb = max(tn.mb, int(self.gk(gid).get("answer_bubbles", 3) or tn.mb))   # 40.0 被叫去查、刚查完：可以分两三条说清楚
-        if tn.web and DEEP_BRIEF in tn.web:
-            tn.mb = max(tn.mb, int(self.gk(gid).get("deep_bubbles", 4) or tn.mb))     # 40.0 交调研结果：两到四条
+        mo = self.moment_of(tn)                    # 41.0 先分清这一刻要哪种回应，再定这一轮最多几条（chat/moment.py）
+        tn.moment, tn.mb = mo.kind, mo.bubbles
         if time.time() - float(st.__dict__.get("admit_ts") or 0) < 120:
             tn.mb = 1                                         # 23.3 被纠正后认错：一句就够
         tn.use_plan = bool(self.gk(gid).get("plan_json", True))
         tn.tmap = self._tmap.get(gid, {}) if tn.use_plan else {}
         tn.plan = self.parse_plan(tn.raw) if tn.use_plan else None
+        if tn.plan is not None and tn.moment:
+            tn.plan["moment"] = tn.moment              # 存进回放：小屋“每一轮”、周报按种类看
         tn.quote, tn.target_uid = (tn.trigger if tn.mentioned else None), None
         tn.cands = []
         tn.sticker = ""
@@ -948,13 +951,26 @@ class SpeakMixin:
         if bb:
             tn.cands = [bb]
 
+    def moment_of(self, tn: Turn) -> Moment:
+        """41.0 这一刻要哪种回应（chat/moment.py）：看有没有被叫到、是不是刚查完、是不是她自己要说的、局面判断怎么说。"""
+        g = self.gk(tn.gid)
+        room = (tn.st.__dict__.get("room") or {}) if tn.st is not None else {}
+        fresh_room = room.get("d") if time.time() - float(room.get("ts") or 0) < 180 else None
+        return read_moment(mentioned=bool(tn.mentioned), may_ignore=bool(tn.may_ignore),
+                           fresh=bool(tn.web and any(k in tn.web for k in (FRESH_BRIEF, RECAP_BRIEF, FILE_BRIEF))),
+                           deep=bool(tn.web and DEEP_BRIEF in tn.web),
+                           own=bool(tn.why is not None or tn.must or tn.manual), asked=bool(tn.asked), room=fresh_room,
+                           max_bubbles=int(g["max_bubbles"]), answer_bubbles=int(g.get("answer_bubbles", 3) or 0),
+                           deep_bubbles=int(g.get("deep_bubbles", 4) or 0), brief_asked=bool(g.get("brief_asked", True)),
+                           on=bool(g.get("moment_caps", True)))
+
     def answering(self, tn: Turn) -> bool:
         """40.0 这一刻要的是内容还是一句闲聊（决定挑句子时长度怎么算）。算“在回答”的三种情况：
         - 她这一轮刚查过资料（提示词里有“你刚在手机上查了一下”那段）；
         - 被叫到，而且叫她的那句是在问事 / 让她办事；
         - 这一批里有人在问她 / 问大家，她这句的接法又是回答、判断、纠正、补充。
         12-15 被叫到“研究一下社区对新模型的评价”，带数字的首选被“太长”扣满 3 分，发出去的是最短最空的那句。"""
-        if tn.web and (FRESH_BRIEF in tn.web or DEEP_BRIEF in tn.web):
+        if tn.web and any(k in tn.web for k in (FRESH_BRIEF, DEEP_BRIEF, RECAP_BRIEF, FILE_BRIEF)):
             return True
         move = str((tn.plan or {}).get("move") or "")
         if tn.mentioned and (ASKING_RX.search(self._trigger_text(tn)) or move in ("回答", "判断", "纠正")):
@@ -1000,7 +1016,11 @@ class SpeakMixin:
             t_c = time.time()
             ckw = dict(recent=recent, sim=sim, qargs=qargs, focus=tn.focus, target_uid=tn.target_uid, target_row=tn.tgt_row,
                        mentioned=tn.mentioned, web=tn.web or "", answer=self.answering(tn),
-                       answer_max=(float(self.gk(gid).get("deep_len_max", 220) or 220) if tn.web and DEEP_BRIEF in tn.web else None),
+                       answer_max=(float(self.gk(gid).get("deep_len_max", 220) or 220) if tn.web and DEEP_BRIEF in tn.web
+                                   # 41.0 补课要把几件事说清楚：比平常的回答宽一些（1.5 倍）
+                                   else float(self.gk(gid).get("answer_len_max", 90) or 90) * 1.5
+                                   if tn.web and (RECAP_BRIEF in tn.web or FILE_BRIEF in tn.web)
+                                   else None),
                        empty_skip=bool(tn.why is None and not tn.must and not tn.manual))   # 提醒、答应过的事、冒泡不按“没带新东西”拦
             res = await self.choose(gid, tn.cands, **ckw) if tn.cands else {"i": -1, "score": 0.0, "hits": [], "skip": True,
                                                                       "hard_all": False, "table": [], "rows": []}
@@ -1116,9 +1136,8 @@ class SpeakMixin:
     def _shape_final(self, tn: Turn) -> bool | None:
         """认错只一句、3 分钟刷屏刹车、短的合成一条、出口（句号套话）、当着别人别叫昵称、偶尔打错字、隔得远点名。"""
         gid, st = tn.gid, tn.st
-        if self.gk(gid).get("admit_one_bubble", True):
-            # 38.7 “被纠正，认一句”就一句：这条路不过刷屏刹车，后面再跟一个气泡就成了两分钟 5 条（11-23）
-            tn.bubbles = admit_trim(tn.bubbles, time.time() - float(st.__dict__.get("admit_ts") or 0) <= 120, bool(tn.mentioned))
+        # 38.7 “被纠正，认一句”就一句：这条路不过刷屏刹车，后面再跟一个气泡就成了两分钟 5 条（11-23）
+        tn.bubbles = admit_trim(tn.bubbles, time.time() - float(st.__dict__.get("admit_ts") or 0) <= 120, bool(tn.mentioned))
         if tn.bubbles and self.gk(gid).get("burst_send_check", True) and time.time() - float(st.__dict__.get("admit_ts") or 0) > 120:
             # 31.2 发之前再数一遍她最近 3 分钟发了几条（含“我去看看”这种先回的）：合起来别超过 3 条。
             # 想的那几十秒里她可能已经发了别的；先回一句 + 两条答案也会凑成 3 条以上（10-29 一问三条、9 分钟 7 条）
@@ -1156,7 +1175,7 @@ class SpeakMixin:
             ty = make_typo(tn.bubbles[j])
             if ty:
                 tn.bubbles[j] = ty[0]
-                if random.random() < float(self.gk(gid).get("typo_fix_chance", 0)):
+                if random.random() < TYPO_FIX_CHANCE:
                     tn.bubbles.insert(j + 1, ty[1])
         if (tn.bubbles and tn.far_dist >= int(self.gk(gid).get("far_name_distance", 3) or 0) > 0 and tn.target_uid
                 and not getattr(self.ob, "can_quote", True) and not self.names_off(gid) and self.gk(gid).get("far_name", True)
@@ -1431,7 +1450,28 @@ class SpeakMixin:
             zoom_task = None
             if hasattr(self, "video_zoom") and texts:
                 zoom_task = asyncio.ensure_future(self.video_zoom(gid, " ".join(str(x or "") for x in texts[-3:])))   # 31.0 追问视频某个时间：放大看
-            if hasattr(self, "agent_on") and self.agent_on(gid):        # 19.0 先想一想：要不要查、要不要设提醒
+            if hasattr(self, "file_look") and texts and mentioned:
+                # 41.0 有人叫她看文件 / 问她文件里的事：打开（最多等 200 秒的 OCR），照文件答，不去联网查
+                try:
+                    t_f = time.time()
+                    web = await self.file_look(gid, mentioned) or None
+                    if web:
+                        tm["file"] = round(time.time() - t_f, 1)
+                except Exception as e:  # noqa: BLE001
+                    log.info("群 %s：看文件没成：%s", gid, e)
+                    web = None
+            if not web and hasattr(self, "recap_block") and texts:
+                # 41.0 有人问“刚才聊了啥 / 错过了什么”：翻聊天记录和现成的摘要给她，不去联网查
+                try:
+                    web = self.recap_block(gid) or None
+                    if web:
+                        tm["recap"] = 0.0
+                except Exception as e:  # noqa: BLE001
+                    log.info("群 %s：翻聊天记录没成：%s", gid, e)
+                    web = None
+            if web:
+                pass
+            elif hasattr(self, "agent_on") and self.agent_on(gid):      # 19.0 先想一想：要不要查、要不要设提醒
                 if hasattr(self, "agent_needed_ctx") and not self.agent_needed_ctx(gid, texts, mentioned):
                     web = self.agent_skip_block(gid)                    # 24.0 规则看着不像要查 / 设提醒：不调“想一想”
                     tm["think"] = 0.0
@@ -1482,9 +1522,7 @@ class SpeakMixin:
         m2 = messages + [{"role": "assistant", "content": raw or ""},
                          {"role": "user", "content": (
                              f"（系统：这句有问题：{why}。{extra}。重写，但只改有问题的那几个字：保留你原来的意思、接法、语气、玩笑和长短，"
-                             "别改成解释、道歉、“我这边看不到……”这种说明，也别换成另一件事；实在改不了就 act 写 skip。还是只输出同样格式的 JSON。）"
-                             if self.gk(gid).get("rewrite_minimal", True) else
-                             f"（系统：这句有问题：{why}。{extra}。换个说法重写，还是只输出同样格式的 JSON。）")}]
+                             "别改成解释、道歉、“我这边看不到……”这种说明，也别换成另一件事；实在改不了就 act 写 skip。还是只输出同样格式的 JSON。）")}]
         try:
             raw2 = await self.brain.llm.chat(m2, role=str(self.gk(gid).get("route") or "chat"), json_mode=True,
                                              schema=schemas.plan_for(m2))

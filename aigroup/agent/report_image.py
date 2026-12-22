@@ -106,8 +106,9 @@ class _Canvas:
         return len(wrap(self.d, s, self.font(size, bold), width - size // 2)) * int(size * gap)
 
 
-def render_report(rep: dict, meta: str = "", by: str = "", font_file: str = "") -> bytes | None:
-    """rep：{title, verdict, summary[], sections[{h, points[{text, cite[]}]}], disagree[], unknowns[], sources[{n, site, title, date}]}。"""
+def render_report(rep: dict, meta: str = "", by: str = "", font_file: str = "", label: str = "调研报告") -> bytes | None:
+    """rep：{title, verdict, summary[], sections[{h, points[{text, cite[]}]}], disagree[], unknowns[], sources[{n, site, title, date}]}。
+    label（41.0）：左上角那行小字（年度回顾也用这个画法，写“年度回顾”）。"""
     try:
         from PIL import Image  # type: ignore  # noqa: F401
     except Exception:  # noqa: BLE001
@@ -123,7 +124,7 @@ def render_report(rep: dict, meta: str = "", by: str = "", font_file: str = "") 
         # ---- 头 ----
         d.rectangle([0, 0, W, 14], fill=ACCENT)
         c.y = 70
-        c.text("调研报告", 26, ACCENT, bold=True, after=14)
+        c.text(str(label or "调研报告")[:12], 26, ACCENT, bold=True, after=14)
         c.text(str(rep.get("title") or "调研")[:40], 56, INK, bold=True, gap=1.32, after=14)
         if meta:
             c.text(meta, 26, SOFT, after=6)
@@ -196,7 +197,10 @@ def render_report(rep: dict, meta: str = "", by: str = "", font_file: str = "") 
             c.y += 16
         # ---- 尾 ----
         c.y += 20
-        c.text((f"{by}查的 · " if by else "") + "数字和原话都来自上面的来源，过几天可能就变了", 24, FAINT, after=0)
+        if str(label or "") == "年度回顾":
+            c.text((f"{by}数的 · " if by else "") + "都是照这个群的聊天记录数出来的，没有编", 24, FAINT, after=0)
+        else:
+            c.text((f"{by}查的 · " if by else "") + "数字和原话都来自上面的来源，过几天可能就变了", 24, FAINT, after=0)
         c.y += 64
         out = io.BytesIO()
         c.im.crop((0, 0, W, min(MAX_H, c.y))).save(out, "PNG")

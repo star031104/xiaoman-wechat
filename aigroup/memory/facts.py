@@ -338,9 +338,10 @@ def embed_profile(cfg) -> dict | None:
     llm = cfg.get("llm") or {}
     names = list((llm.get("routes") or {}).get("embed") or [])
     profiles = llm.get("profiles") or {}
+    from aigroup.llm.models import pay_allowed
     for n in names:
         p = dict(profiles.get(n) or {})
-        if not p:
+        if not p or not pay_allowed(llm, p):             # 41.0 llm.paid_ok：别家的向量接口要写明 free: true 才用（不用就退回按字面找）
             continue
         p["api_key"] = p.get("api_key") or (cfg.get("keys") or {}).get(p.get("key") or "", "")
         if p.get("use_proxy") and cfg.get("proxy"):

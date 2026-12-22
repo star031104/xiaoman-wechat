@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,6 +73,9 @@ class GroupHome:
         r.add_post("/api/audit/answer", self.audit_answer)
         r.add_get("/api/agent", self.agent_view)               # 19.0 她查过什么：每次查了几轮、多久、简报
         r.add_get("/api/turns", self.turns_view)               # 40.1 每一轮：她写了哪几句、各扣了什么分、最后发了哪句
+        r.add_get("/api/yearly", self.yearly_view)             # 41.0 年度回顾：数、预览长图、你点了才发到群里
+        r.add_get("/api/yearly/image", self.yearly_image)
+        r.add_post("/api/yearly/send", self.yearly_send)
         r.add_get("/api/deep", self.deep_list)                 # 40.1 调研报告（认真查的存档）：列表、整份、长图
         r.add_get("/api/deep/report", self.deep_one)
         r.add_get("/api/deep/image", self.deep_image)
@@ -105,6 +109,7 @@ class GroupHome:
         r.add_post("/api/llm/remove", self.llm_remove)
         r.add_get("/api/llm/health", self.llm_health)             # 39.0 外部接口体检、候场接口、陪跑对比、余额
         r.add_post("/api/llm/stage", self.llm_stage)
+        r.add_post("/api/llm/thinking", self.llm_thinking)        # 41.0 各用途的思考档
         r.add_post("/api/restart", self.restart)
         r.add_get("/api/learned", self.learned)
         r.add_post("/api/learned/set", self.learned_set)
@@ -178,7 +183,7 @@ class GroupHome:
         gc = self.gc
         try:
             if gc and any(gc.v2(g) for g in (gc.groups or [])):
-                return gc.v2_persona(), str(gc.g.get("persona_v2_file") or self.cfg.persona_file)
+                return gc.v2_persona(), str(getattr(gc, "_v2p_path", "") or gc.g.get("persona_v2_file") or self.cfg.persona_file)   # 41.0 v4 时是 .v4.md
         except Exception:  # noqa: BLE001
             pass
         return self.brain.persona, self.cfg.persona_file
@@ -245,10 +250,12 @@ class GroupHome:
         gid = self._gid(req)
         now = self.brain.now().timestamp()
         day0, wk0 = self._day_start(0), now - 7 * 86400
-        prev = quality(self.db, gid, wk0 - 7 * 86400, wk0)
+        prev, cur = quality(self.db, gid, wk0 - 7 * 86400, wk0), quality(self.db, gid, wk0, now)
+        same = prev["rubric"] == cur["rubric"]             # 41.0 打分口径换过版：两版的均分不比
         return web.json_response({"today": silence(self.db, gid, day0, now), "week": silence(self.db, gid, wk0, now),
-                                  "quality": quality(self.db, gid, wk0, now),
-                                  "prev": {"avg": prev["avg"], "scored": prev["scored"], "low": prev["low"]},
+                                  "quality": cur,
+                                  "prev": {"avg": prev["avg"] if same else None, "scored": prev["scored"], "low": prev["low"],
+                                           "rubric": prev["rubric"]},
                                   "main": main_metric(self.db, gid, wk0, now),
                                   "main_prev": main_metric(self.db, gid, wk0 - 7 * 86400, wk0),
                                   "talk": talk(self.db, gid, wk0, now), "talk_prev": talk(self.db, gid, wk0 - 7 * 86400, wk0)})
@@ -525,6 +532,69 @@ class GroupHome:
             "keep_days": KEEP_DAYS})
 
     # ---------------- 40.1 调研报告 ----------------
+    # ---------------- 41.0 年度回顾 ----------------
+    def _yearly(self, gid: int, year: int) -> dict:
+        from aigroup.eval.yearly import yearly, yearly_report
+        gc = self.gc
+
+        def name_of(uid, raw):
+            try:
+                return (gc.names_of(gid, uid) or [raw])[0] if hasattr(gc, "names_of") else raw
+            except Exception:  # noqa: BLE001
+                return raw
+        s = yearly(self.db, gid, year, self.cfg.tz, name_of, self.brain.persona.name)
+        return {"stats": s, "report": yearly_report(s)}
+
+    def _year(self, req, d: dict | None = None) -> int:
+        try:
+            y = int((d or {}).get("year") if d else req.query.get("year") or 0)
+        except (TypeError, ValueError):
+            y = 0
+        return y if 2020 <= y <= 2100 else datetime.now(self.cfg.tz).year
+
+    async def yearly_view(self, req):
+        gid, year = self._gid(req), self._year(req)
+        d = await asyncio.to_thread(self._yearly, gid, year)
+        return web.json_response({**d, "sent": self.db.get(f"yearly_sent_{gid}_{year}")})
+
+    def _yearly_png(self, gid: int, year: int) -> bytes | None:
+        from aigroup.agent.report_image import render_report
+        d = self._yearly(gid, year)
+        if not d["stats"].get("total"):
+            return None
+        return render_report(d["report"], f"{year}-01-01 ～ {year}-12-31 · 照聊天记录数出来的", self.brain.persona.name,
+                             str((self.cfg.get("net") or {}).get("font_file") or ""), label="年度回顾")
+
+    async def yearly_image(self, req):
+        gid, year = self._gid(req), self._year(req)
+        png = await asyncio.to_thread(self._yearly_png, gid, year)
+        if not png:
+            raise web.HTTPNotFound(text="这一年没有聊天记录，或者没有中文字体画不出来")
+        return web.Response(body=png, content_type="image/png")
+
+    async def yearly_send(self, req):
+        """把年度回顾的长图发到群里。只有你在小屋里点了才发；同一年发过一次就不再发（要重发加 again）。"""
+        d = await req.json()
+        gid, year = self._gid(req, d), self._year(req, d)
+        key = f"yearly_sent_{gid}_{year}"
+        if self.db.get(key) and not d.get("again"):
+            return web.json_response({"ok": False, "why": "这一年的已经发过了"})
+        png = await asyncio.to_thread(self._yearly_png, gid, year)
+        if not png:
+            return web.json_response({"ok": False, "why": "这一年没有聊天记录，或者没有中文字体画不出来"})
+        from aigroup.onebot import image_seg, text_seg
+        gc = self.gc
+        line = f"翻了翻 {year} 年的聊天记录，给群里做了张年度回顾"
+        try:
+            mid = await gc.ob.send_group(gid, [text_seg(line)])
+            gc._record(gid, gc.ob.self_id or 0, self.brain.persona.name, line, mid, role="assistant")
+            mid = await gc.ob.send_group(gid, [image_seg(png)])
+            gc._record(gid, gc.ob.self_id or 0, self.brain.persona.name, f"[图片：{year} 年度回顾长图]", mid, role="assistant")
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"ok": False, "why": f"没发出去：{str(e)[:80]}"})
+        self.db.set(key, time.time())
+        return web.json_response({"ok": True})
+
     async def deep_list(self, req):
         """认真查的存档：开没开、今天用了几次、手上有没有正在查的，和最近的报告（抬头 + 几个数）。"""
         gid = self._gid(req)
@@ -1744,6 +1814,8 @@ class GroupHome:
                 profs.append({"name": n, "model": p.get("model"), "base_url": p.get("base_url"), "custom": True,
                               "pending": True})
         return web.json_response({"profiles": profs, "routes": dict(llm.get("routes") or {}),
+                                  # 41.0 按 llm.paid_ok 没用上的接口（不是那几家的、又没写明免费）：路线里划掉显示
+                                  "paid_off": list(getattr(self.brain.llm, "dropped_paid", None) or []),
                                   "stats": self.brain.llm.stats() if hasattr(self.brain.llm, "stats") else {}})
 
     async def llm_health(self, req):
@@ -1756,7 +1828,63 @@ class GroupHome:
             "routes": getattr(llm, "routes", {}),
             "shadow": gc.shadow_summary(time.time() - 7 * 86400) if hasattr(gc, "shadow_summary") else {},
             "balance": self.db.get("llm_balance") or {},
-            "today": llm.stats() if hasattr(llm, "stats") else {}})
+            "today": llm.stats() if hasattr(llm, "stats") else {},
+            # 41.0 各用途的思考档、今天各用途的次数 / 耗时 / token、换版报警、只有哪几家可以花钱、最近几次思考档对比
+            "thinking": dict(getattr(llm, "thinking", None) or {}),
+            "drift": self.db.get("llm_drift") or {}, "fp_alert": self.db.get("llm_fp_alert") or {},
+            "paid_ok": list(getattr(llm, "paid_ok", None) or []), "paid_off": list(getattr(llm, "dropped_paid", None) or []),
+            "tiers": self._tier_runs(), "runway": self._runway()})
+
+    def _runway(self, days: int = 7) -> dict:
+        """41.0 余额照最近几天的花法还能用几天：最近 7 个花过钱的整天（不含今天）的日均，和余额一除。
+        账是按 token 估的、只算这个程序自己花的；余额是 DeepSeek 那边查来的整个账号的数——所以只是个大概。"""
+        llm = self.brain.llm
+        bal = (self.db.get("llm_balance") or {}).get("cny")
+        rate = float(getattr(getattr(llm, "budget", None), "rate", 7.2) or 7.2)
+        today = datetime.now(self.cfg.tz).date()
+        spent = []
+        for i in range(1, 15):
+            st = self.db.get(f"llm_stats_{today - timedelta(days=i):%Y-%m-%d}") or {}
+            if float(st.get("usd") or 0) > 0:
+                spent.append(float(st["usd"]) * rate)
+            if len(spent) >= days:
+                break
+        if not spent:
+            return {"avg_cny": None, "days": None, "n": 0}
+        avg = sum(spent) / len(spent)
+        return {"avg_cny": round(avg, 2), "n": len(spent),
+                "days": (int(float(bal) / avg) if bal is not None and avg > 0 else None)}
+
+    def _tier_runs(self, k: int = 6) -> list[dict]:
+        """最近几次思考档对比（scripts/tier_compare.py 存的）：哪个用途、各档认出几条、结论。"""
+        d = Path(self.cfg.root) / "data" / "tier_compare"
+        out = []
+        try:
+            for f in sorted(d.glob("*.json"), reverse=True)[:k]:
+                x = json.loads(f.read_text(encoding="utf-8"))
+                key = "ok" if x.get("use") == "room" else "hit"
+                out.append({"ts": x.get("ts"), "use": x.get("use"), "ver": x.get("ver"), "tag": x.get("tag") or "",
+                            "efforts": {e: [f"{r.get(key)}/{r.get('total')}" for r in rs] for e, rs in (x.get("efforts") or {}).items()},
+                            "verdicts": x.get("verdicts") or {}})
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    async def llm_thinking(self, req):
+        """41.0 改一个用途的思考档（off / low / high / max）。存在 kv 里，不用重启；只对 DeepSeek 官方接口起作用。"""
+        d = await self._json(req)
+        llm = self.brain.llm
+        if not hasattr(llm, "set_thinking"):
+            return web.json_response({"ok": False, "error": "这个版本不支持"})
+        use = str(d.get("use") or "").strip()
+        if not re.fullmatch(r"[a-z_]{2,24}", use):
+            return web.json_response({"ok": False, "error": "用途不认识"})
+        try:
+            eff = llm.set_thinking(use, str(d.get("effort") or "off"))
+        except ValueError as e:
+            return web.json_response({"ok": False, "error": str(e)})
+        return web.json_response({"ok": True, "use": use, "effort": eff,
+                                  "message": f"{use} 的思考档改成了 {eff}（下一次调用起生效）"})
 
     async def llm_stage(self, req):
         """39.0 切候场接口的状态：off 不用 / shadow 只陪跑对比 / live 上场（不用重启）。"""

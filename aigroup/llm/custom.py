@@ -113,7 +113,8 @@ def merge_custom(base: dict, custom: dict) -> dict:
     llm = dict(base.get("llm") or {})
     llm["profiles"] = {**(llm.get("profiles") or {}), **(c.get("profiles") or {})}
     llm["routes"] = {**(llm.get("routes") or {}), **(c.get("routes") or {})}
-    for k in ("stage", "deadline"):              # 39.0 候场接口的状态、软时限也能写在 config.llm.yaml 里
+    for k in ("stage", "deadline", "thinking", "paid_ok", "retry_last"):
+        # 39.0 候场接口的状态、软时限也能写在 config.llm.yaml 里；41.0 加思考档、只有哪几家可以花钱、最后一个接口要不要再试
         if c.get(k) is not None:
             llm[k] = c[k]
     return {**base, "llm": llm}

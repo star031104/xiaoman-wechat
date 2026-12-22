@@ -116,6 +116,82 @@ def match_line(m: dict, now: datetime) -> str:
     return f"- {day} {hm} {m['a']}{score}{m['b']}（{extra}）"
 
 
+def _side_both(cell: str) -> str:
+    m = re.search(r'class="side mod-both[^"]*">\s*([^<]*?)\s*<', cell)
+    return _txt(m.group(1)) if m else ""
+
+
+def parse_vlr_match(page: str) -> dict:
+    """41.0 vlr.gg 一场比赛的详情页 → {"maps": [{map, a, b, sa, sb, pick, players}], "all": [全场的选手数据]}。
+    players：[{name, team, rating, acs, k, d, a}]。页面里每张图一个 vm-stats-game 块（data-game-id="all" 的是全场合计），
+    选手数据是一排排 ovw-row，数字在 data-col="rating2 / acs / kills / deaths / assists" 底下 side mod-both 那个格子里。
+    认不出来的块跳过，一个都认不出来就是空的——页面改版了宁可少说，不瞎拼。"""
+    out = {"maps": [], "all": []}
+    for blk in str(page or "").split('class="vm-stats-game ')[1:]:
+        gid = re.search(r'data-game-id="([^"]+)"', blk[:200])
+        players = []
+        for row in blk.split('class="ovw-row">')[1:]:
+            name = re.search(r'ovw-player-name[^>]*>\s*([^<]+?)\s*<', row)
+            if not name:
+                continue
+            tag = re.search(r'ovw-player-tag[^>]*>\s*([^<]+?)\s*<', row)
+            col = {}
+            for key, cell in re.findall(r'data-col="(rating2|acs|kills|deaths|assists)">(.*?)(?=data-col="|$)', row, re.S):
+                col.setdefault(key, _side_both(cell))
+            if not col.get("acs") and not col.get("kills"):
+                continue
+            players.append({"name": _txt(name.group(1)), "team": _txt(tag.group(1)) if tag else "", "rating": col.get("rating2", ""),
+                            "acs": col.get("acs", ""), "k": col.get("kills", ""), "d": col.get("deaths", ""), "a": col.get("assists", "")})
+        if gid and gid.group(1) == "all":
+            out["all"] = players
+            continue
+        hdr = blk.split('class="vm-stats-container"')[0][:6000]
+        teams = [_txt(x) for x in re.findall(r'class="team-name">\s*([^<]+?)\s*<', hdr)]
+        scores = re.findall(r'class="score[^"]*"[^>]*>\s*(\d+)\s*<', hdr)
+        mp = re.search(r'class="map-name">\s*<span[^>]*>\s*([A-Za-z][A-Za-z \']*?)\s*<', hdr)
+        if len(teams) < 2 or len(scores) < 2 or not mp:
+            continue
+        pick = ""
+        pk = re.search(r'class="picked mod-(\d)', hdr)
+        if pk:
+            pick = "a" if pk.group(1) == "1" else "b"
+        out["maps"].append({"map": mp.group(1).strip(), "a": teams[0], "b": teams[1], "sa": int(scores[0]), "sb": int(scores[1]),
+                            "pick": pick, "players": players})
+    return out
+
+
+def vlr_detail_lines(m: dict, d: dict, top: int = 2) -> list[str]:
+    """一场瓦的比赛的细节 → 跟在那场比赛后面的几行：每张图的比分（谁选的图）、每队数据最好的几个人。没认出东西返回空。"""
+    lines = []
+    maps = [x for x in d.get("maps") or [] if x["sa"] or x["sb"]]
+    if maps:
+        num = "一二三四五"
+        parts = []
+        for i, x in enumerate(maps[:5]):
+            who = x["a"] if x["pick"] == "a" else x["b"] if x["pick"] == "b" else ""
+            parts.append(f"图{num[i]} {x['map']} {x['sa']}:{x['sb']}" + (f"（{who} 选的）" if who else ""))
+        lines.append(f"  · 每张图（{maps[0]['a']} 在前）：" + "，".join(parts))
+    pl = d.get("all") or (maps[0]["players"] if len(maps) == 1 else [])
+    if pl:
+        by: dict[str, list] = {}
+        for p in pl:
+            by.setdefault(p["team"], []).append(p)
+
+        def key(p):
+            try:
+                return -float(p["rating"] or 0), -float(p["acs"] or 0)
+            except ValueError:
+                return 0.0, 0.0
+        parts = []
+        for team, ps in by.items():
+            best = sorted(ps, key=key)[:top]
+            parts.append(f"{team}：" + "、".join(
+                f"{p['name']}（评分 {p['rating'] or '—'}，ACS {p['acs'] or '—'}，{p['k']}/{p['d']}/{p['a']}）" for p in best))
+        if parts:
+            lines.append("  · 全场数据最好的（评分 / ACS / 杀-死-助）：" + "；".join(parts))
+    return lines
+
+
 class SportsHub:
     def __init__(self, timeout: float = 8.0):
         self.timeout = timeout
@@ -229,8 +305,12 @@ class SportsHub:
             except Exception as e:  # noqa: BLE001
                 log.info("vlr.gg 没拿到：%s", e)
                 continue
-            for blk in page.split("class=\"wf-module-item match-item")[1:60]:
-                names = [_txt(x) for x in re.findall(r"match-item-vs-team-name\">\s*<div class=\"text-of\">(.*?)</div>", blk, re.S)]
+            hrefs = re.findall(r'<a href="(/\d+/[^"]+)"[^>]*class="wf-module-item match-item', page)   # 41.0 每场的详情页
+            for i, blk in enumerate(page.split("class=\"wf-module-item match-item")[1:60]):
+                # 41.0 赛果页里赢的那队名字前面多了一个小箭头（<i class="... fa-caret-right">），以前的写法要求名字紧跟着，
+                # 赢的那队认不出来 → 一场只认出一个队 → 整场被跳过：打完的瓦的比赛一场都没进来过（12-22 在线上页面上核对的）
+                names = [_txt(x) for x in re.findall(r"match-item-vs-team-name\">(?:\s*<i [^>]*></i>)?\s*<div class=\"text-of\">(.*?)</div>",
+                                                     blk, re.S)]
                 scores = [_txt(x) for x in re.findall(r"match-item-vs-team-score[^\"]*\">(.*?)</div>", blk, re.S)]
                 st = _txt((re.search(r"ml-status\">(.*?)</div>", blk, re.S) or [None, ""])[1])
                 eta = _txt((re.search(r"ml-eta[^\"]*\">(.*?)</div>", blk, re.S) or [None, ""])[1])
@@ -242,8 +322,19 @@ class SportsHub:
                 out.append({"src": "vlr.gg", "league": re.sub(r"\s+", " ", ev), "a": names[0], "b": names[1],
                             "sa": scores[0] if scores and scores[0] not in ("–", "-", "") else None,
                             "sb": scores[1] if len(scores) > 1 and scores[1] not in ("–", "-", "") else None,
-                            "time": t, "status": status, "bo": "", "game": "valorant", "approx": True})
+                            "time": t, "status": status, "bo": "", "game": "valorant", "approx": True,
+                            "url": ("https://www.vlr.gg" + hrefs[i]) if i < len(hrefs) else ""})
         return out
+
+    async def vlr_detail(self, url: str, live: bool = False) -> dict:
+        """41.0 一场瓦的比赛的详情（每张图的比分、选手数据）。打完的存 10 分钟，正在打的存 1 分钟；拿不到返回空。"""
+        if not str(url or "").startswith("https://www.vlr.gg/"):
+            return {}
+        try:
+            return parse_vlr_match(await self._get(url, 60 if live else 600))
+        except Exception as e:  # noqa: BLE001
+            log.info("vlr.gg 详情没拿到：%s", e)
+            return {}
 
     # ---------------- Liquipedia ----------------
     async def liquipedia(self, wiki: str) -> list[dict]:
@@ -364,6 +455,21 @@ class SportsHub:
         names = {"tencent_lol": "腾讯英雄联盟", "tencent_kpl": "腾讯王者荣耀", "vlr": "vlr.gg", "zhibo8": "直播吧"}
         src = "、".join(names.get(s, "Liquipedia " + s[3:] if s.startswith("lp:") else s) for s in used)
         approx = any(m.get("approx") for m in uniq)
+        # 41.0 问到了具体的队 / 比赛（hit）：打完的、正在打的瓦的比赛，最近的两场带上每张图的比分和选手数据
+        detail: dict[int, list[str]] = {}
+        want = [m for m in uniq if hit and m.get("url") and m.get("game") == "valorant" and m["status"] != "未开始"]
+        want = sorted(want, key=lambda m: abs((m["time"] - now).total_seconds()))[:2]
+        if want:
+            try:
+                got = await asyncio.wait_for(asyncio.gather(*[self.vlr_detail(m["url"], m["status"] == "进行中") for m in want]), 9)
+                for m, d in zip(want, got):
+                    detail[id(m)] = vlr_detail_lines(m, d)
+            except Exception as e:  # noqa: BLE001
+                log.info("vlr.gg 详情超时：%s", e)
+        rows = []
+        for m in uniq:
+            rows.append(match_line(m, now))
+            rows += detail.get(id(m), [])
         return (f"# 赛程比分（赛事数据接口：{src}；{now:%m-%d %H:%M} 拉取，北京时间；比分、时间、对阵以这里为准"
                 + ("；vlr.gg 的时间是估算的，精确到小时" if approx else "") + "）\n"
-                + "\n".join(match_line(m, now) for m in uniq))
+                + "\n".join(rows))

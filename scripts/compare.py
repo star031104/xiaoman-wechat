@@ -52,13 +52,24 @@ def history_of(messages: list[dict], n: int = 14) -> str:
     return "\n".join(lines[-n:])
 
 
+def verdict_of(text: str) -> str:
+    """裁判的回答 → A / B / 平。41.0：不再只看第一个字——有的模型会先写“答：”“**B**”“我选 B”，以前这些全被当成平。"""
+    s = str(text or "").replace("Ａ", "A").replace("Ｂ", "B").strip()
+    m = re.match(r"[\W_]*([AB平])(?![A-Za-z])", s)            # 开头就是答案（前面可以有 **、“答：”里的符号）
+    if m:
+        return m.group(1)
+    found = re.findall(r"(?<![A-Za-z])[AB](?![A-Za-z])|平", s)   # 单独出现的 A / B（“AI 腔”里的 A 不算）；结论一般在最后
+    return found[-1] if found else ""
+
+
 async def vote(llm, p, name: str, ctx: str, a: str, b: str) -> str:
-    """一个裁判、正反各判一次：一致返回 A / B，不一致或没判出来返回 平。"""
+    """一个裁判、正反各判一次：一致返回 A / B，不一致或没判出来返回 平。
+    41.0 字数上限从 8 放到 64：8 个 token 对会先想一下再答的模型不够（只想不说，回来是空的，被记成平）。"""
     got = []
     for x, y in ((a, b), (b, a)):
         r = await llm.call_profile(p, [{"role": "user", "content": JUDGE.format(name=name, a=x, b=y, ctx=ctx)}],
-                                   role="judge", temperature=0.0, max_tokens=8)
-        got.append(str(r.get("text") or "").strip()[:1])
+                                   role="judge", temperature=0.0, max_tokens=64)
+        got.append(verdict_of(r.get("text")))
     first = {"A": "A", "B": "B"}.get(got[0], "平")
     second = {"A": "B", "B": "A"}.get(got[1], "平")
     return first if first == second else "平"
@@ -158,13 +169,21 @@ async def main():
         sys.exit("trace 模式要写 --b 接口名（config.llm.yaml 里的名字）")
     pa = llm.profiles.get(a.a) if a.a else None
     pb = llm.profiles[a.b]
-    traces = db.execute("SELECT trace, messages, raw FROM qq_trace WHERE ts>? AND outcome IN ('say', 'skip', 'blocked') "
+    traces = db.execute("SELECT trace, messages, raw, prompt_hash FROM qq_trace WHERE ts>? AND outcome IN ('say', 'skip', 'blocked') "
                         "AND messages!='' ORDER BY id DESC LIMIT ?", (since, a.n)).fetchall()
+    from aigroup.chat.trace import trace_messages
+    dbw = type("DB", (), {"conn": db})()          # trace_messages 要的是带 .conn 的库
     items = []
+    no_sys = 0
     for t in traces:
         try:
-            msgs = json.loads(t["messages"])
+            # 41.0 回放记录里系统提示是单独存的（按哈希去重）：要拼回去再发。以前只发了后半截——
+            # 重写的那一边没有人设、没有规则，比的不是同一份提示词
+            msgs = trace_messages(dbw, t)
         except ValueError:
+            continue
+        if not msgs or msgs[0].get("role") != "system":
+            no_sys += 1
             continue
         sch = plan_for(msgs)
         if pa is not None:
@@ -180,6 +199,9 @@ async def main():
         items.append({"trace": t["trace"], "A": sa, "B": sb, "judge": v, "votes": votes})
         print(json.dumps(items[-1], ensure_ascii=False), flush=True)
     summ = report(rows, a.a or "当时的原文", a.b)
+    if no_sys:
+        summ["skipped_no_system_prompt"] = no_sys
+        print(f"有 {no_sys} 条回放找不到当时的系统提示，没比", flush=True)
     print(json.dumps(summ, ensure_ascii=False, indent=1))
     out = home / "data" / "compare"
     out.mkdir(parents=True, exist_ok=True)

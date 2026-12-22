@@ -47,7 +47,6 @@ DEFAULTS = {
     "wenyan_style": "朋友群里随手打字，短，一两句，口语，可以嘴硬、得意一下",   # 文言翻回白话时带的几个字的风格提示
     "candidates": 3,               # 38.3 一次写几种说法（接内容 / 接梗或情绪 / 最短的），挑总分最好的一句（chat/choose.py）
     "typo_rate": 0.03,             # 偶尔打错一个字
-    "typo_fix_chance": 0.5,        # 打错后补一句“*正确的字”
     "stickers": True,              # 跟着群友存表情包、偶尔发
     "memory_recall": True,         # 聊天时想起以前群里的事（memory/facts.py）
     "mem_review": True,            # 38.1 每天 18 点 Claude 复核记忆：白天 Flash 记的算临时、群笔记只往“新的”里加、不再每天让 Flash 重写画像
@@ -99,12 +98,10 @@ DEFAULTS = {
     "fav_burst_cap": 5,            # 对偏心对象 3 分钟最多几条
     "chat_temperature": 1.1,       # v2 主回复的温度
     "tiers": True,                 # 关系四档
-    "tier_close_calls": 20,        # 30 天里叫她 / 回她多少次算熟人
     "longing": True,               # 想念值：他冒头先阴阳一句；一整天不见白天 @ 他一次
     "longing_hours": 6,            # 醒着的几个小时不见算想念满
     "longing_every_days": 7,       # 38.7 一整天不见时主动找他：隔这么多天才再找一次（0 = 每天都可以）
     "buttons": True,               # 按钮梗：人机 → 炸毛、话痨 → 委屈、记小本本 → 真记
-    "v33_emotions": True,          # 情绪写成动作
     # ---- 35.0（见 aigroup/chat/v35.py、aigroup/memory/episodes.py）----
     "merge_adaptive": True,        # 攒一批再回：被叫到 merge_wait_mention 秒、平时 merge_wait_seconds 秒、热闹 merge_wait_busy 秒
     "merge_wait_mention": 1,
@@ -135,6 +132,7 @@ DEFAULTS = {
     "video_grid": True,            # 31.0 看视频画面按切点分格、挑最清楚的帧、烧编号（39.1 拼成几张小拼图，太长的片子用 B 站剧情图）；关掉 = 回到均匀截 8 张
     "video_frames": 8,             # 15.0 看 B 站视频时看不看画面（0 = 不看，只听；要装 ffmpeg、配看图模型）。39.1 起看几格按片长定，这个数只在退回“均匀截几张”时用
     "video_frames_max": 24,        # 39.1 一个视频最多看几格画面（大约 5 秒一格，短视频不到这个数）
+    "video_per_frame": True,       # 41.0 群友直接发的视频：4 帧一张一张给看图模型（960 宽）；False = 拼成一张 2×2（每帧 480 宽，40.x）
     "video_wait_seconds": 75,      # 39.1 有人 @ 她发来 B 站视频：最多等这么久，看完再回（0 = 不等，马上回、看完再补一句）
     "weather": True,               # 4.4 记住群友在哪个城市（出差、旅游、老家），提示词里带上那边的天气
     "weather_care": True,          # 4.4 他在外地、那边要下大雨 / 太热太冷：提醒一句（每个群每天最多一次）
@@ -165,7 +163,6 @@ DEFAULTS = {
     "signatures": True,            # 14.0 每轮按情境挑 1~3 条人格签名（if-then）放在提示词最后（人设里写了 traits 才有）
     "signature_k": 3,              # 最多挑几条
     "persona_examples": True,      # 14.0 按关键词挑 1~2 段人设里的对话示例放进提示词
-    "example_k": 2,
     "hold_thoughts": True,         # 15.0 想说但时机不对的话先留着，聊到相关的或群冷了再拿出来（最多 5 句，6 小时过期）
     "rel_experience": True,        # 16.0 每晚给常聊的几个人写“和他相处的经验”（看她的话有没有人接）
     "absent_hours": 2,             # 16.0 隔了这么多小时回来算“刚回来”：告诉她他不在时群里聊了什么
@@ -209,11 +206,9 @@ DEFAULTS = {
     "favors": True,                # 21.1 每晚记人情账（谁帮过她、她答应过谁），人卡里提一句
     "anchor_volume": 20,           # 21.1 她今天在这个群说了这么多句以后，每次在提示词最后提一遍人格核心（0 = 不管）
     "rules_off": [],               # 21.1 小屋“规则”里关掉的质检规则（按名字）
-    "hard_rules": True,            # 21.0 四条硬底线集中检查：别碰的话题、编线下、说幕后、对方难受时损他
     "person_spec": True,           # 每周给常聊的人写“相处说明书”（他说话的潜台词、能损什么、别碰什么）
     "gag_days": 3,                 # 20.0 她自己的梗这几天里反复用过：先歇一歇（0 = 只看最近几小时）
     "label_nb": True,              # 16.0 用你在小屋判过的“该不该说”训练小判断器（两类各 30 条以上才训练）
-    "label_nb_min_acc": 0.75,      # 小判断器留出准确率到这个数才用
     "weekly_probe": True,          # 16.0 每周一定向测试：每条签名、每个“不懂 / 没兴趣”编一段假聊天让她回、打分
     "pester_calls": 4,             # 13.2 同一个人 15 分钟里叫她这么多次：当成在逗她，回得短、可以不回（0 = 不管）
     "stale_batch_minutes": 30,     # 13.1 这批消息里最新的一条都是这么多分钟以前的了，没被叫到就不插话（比如补进来的旧消息）
@@ -303,8 +298,6 @@ DEFAULTS = {
     "mem_self_chars": 1000,          # 28.0 “关于你自己”最多多少字
     "mem_group_chars": 1200,         # 28.0 “关于这个群”最多多少字
     "mem_recall_chars": 1800,        # 28.0 “和这几句有关的”最多多少字
-    "critic_v2": True,               # 26.0 自检先分事实 / 看法 / 玩笑 / 关心：玩笑、看法不拿去对资料；只指毛病、不写替换句
-    "rewrite_minimal": True,         # 26.0 重写只改有毛病的几个字，保留原来的接法、语气、玩笑；改不了就不说
     "drop_not_rewrite": True,        # 26.0 已经回过 / 突然翻旧事：没被叫到就不说（以前会重写成另一句旧话）
     "read_turn": True,               # 26.0 接话前先读懂最新几句：实际意思、语气、里面的梗（和“想一想”一起跑）
     "read_per_hour": 60,             # 26.0 读懂每小时最多几次
@@ -318,7 +311,6 @@ DEFAULTS = {
     "stances": True,                 # 立场账：她表过的态
     "timeline": True,                # 群时间线：哪天群里发生了什么，最近一周放进提示词
     "drift_rx": True,                # 走样处方：每周把最差的几句写成 3 条具体改法，下一周照着改
-    "lore_v2": True,                 # 群梗只由群友的话触发；30 天没有群友用过的梗先不提
     "lore_stale_days": 30,
     "far_name": True,                # 微信不能引用：回的是好几条以前的话时，开头点个名
     "far_name_distance": 3,          # 隔了几条群友消息算“以前的话”
@@ -346,7 +338,6 @@ DEFAULTS = {
     "good_examples": 3,              # 38.7 例子库（试验，默认关）：复核标了“好”的她的话里，和眼下同一种局面的那几次放进提示词；给几条
                                      # 12-13 配对回放 20 个时刻：不给的赢 4、给 2 条的赢 2、平 14，没看出好处；标“好”的才 18 句，攒多了再比
     "cooldown_to_her": True,         # 38.7 她刚答完、对方紧接着冲她说：冷却中也接一句（一轮一次）
-    "admit_one_bubble": True,        # 38.7 被纠正认一句就一句，不再跟第二个气泡
     "budget_ask_free": 3,            # 38.6 主动额度用完时，有人在问大家 / 问她：每个时段还能额外接这么多句；0 = 不接（40.0：1 → 3）
     # ---- 39.0 重构：换模型的准备、评测、运维 ----
     "budget_mode": "day",            # 主动额度：day（40.0 默认）= 只看当天总额度，不再按时段摊（12-06～12-16 没说话的时刻里 35% 是被时段份额挡的）；
@@ -369,7 +360,6 @@ DEFAULTS = {
     "judge_shuffle": True,           # 给裁判看之前把几句的顺序打乱（它偏爱排前面的）
     "judge_taste": True,             # 把你在小屋里亲手打过高分 / 低分的句子给裁判当口味样本（打过 3 句高分以上才给）
     "rank_step": 0.7,                # 每往后排一名扣多少
-    "empty_pen": 0.8,                # 什么新东西都没带的那句再扣多少
     "skip_empty": True,              # 没人叫她、几句都没带新东西：不说
     # ---- 40.0 提示词瘦身（docs/说话规则.md “提示词里放什么”） ----
     "prompt_slim": True,             # 不再放：谁和谁常聊的统计、上周走样、编出来的今天安排；每个人的画像压到 person_chars 字；
@@ -383,6 +373,7 @@ DEFAULTS = {
     "headlines": True,               # 真谈资：每天上午、傍晚各刷一次群里在意的话题的新闻标题，放进提示词当“你今天刷到的”
     "headlines_topics": 3,           # 每次刷几个话题（各一次便宜的搜索）
     "headlines_n": 4,                # 提示词里最多放几条
+    "feed_explore": True,            # 41.0 每次刷新留一个名额给新方向（兴趣表里靠后的、她最近替群里查过一次的事）
     # ---- 40.0 认真查（后台几分钟的调研，见 agent/deep.py） ----
     "deep_research": True,           # 有人明确让她好好查 / 调研 / 研究一件事：后台查几分钟，查完说结论 + 发一张长图
     "deep_per_day": 3,               # 每个群每天最多几次（到了就退回普通的查）
@@ -402,8 +393,16 @@ DEFAULTS = {
     "deep_followup_hours": 24,       # 报告留多久：这段时间里有人追问，直接照报告答
     "deep_keep_days": 30,            # 40.1 报告在存档里留几天（小屋“调研报告”里翻着看；和上面那个“追问照报告答”的时限是两回事）
     "deep_reuse_hours": 6,           # 这么多小时内又让查同一个题目：不重查，直接用上一份
+    "deep_clarify": True,            # 41.0 题目缺了查不下去的东西：先问他一句再查（同一个人 15 分钟只问一次）；False = 照现有的题目直接查
+    "review_standby": True,          # 41.0 每天正式的记忆复核（Claude）没跑时，22 点用 DeepSeek 开思考提一遍，只存不写（memory/standby.py）
     "answer_bubbles": 3,             # 被叫去查、刚查完时这一轮最多几条（平时是 max_bubbles）
     "brief_asked": True,             # 有人叫她查的：告诉她把查到的说清楚（两三条，带数字和名字），别缩成一句评语
+    "recap": True,                   # 41.0 有人问“刚才聊了啥 / 错过了什么”：翻聊天记录和现成的摘要给她看（chat/recap.py）
+    "file_read": True,               # 41.0 有人叫她看文件 / 问她文件里的事时才打开（chat/files.py）；False = 文件一律不看
+    "file_ocr": True,                # 本机读不了的（扫描件、.doc、.ppt）走 DeepSeek 的 OCR 接口（按页计费，不存文件）
+    "tall_tiles": True,              # 41.0 竖长的截图切块再认、切成几段给看图模型（net/ocr.py）；False = 整张缩到 1600（40.x）
+    "moment_caps": True,             # 41.0 先分清这一刻要哪种回应，再定最多几条（chat/moment.py）：没人叫她的接话一条，
+                                     # 有人问大家两条，被叫去查三条；False = 40.x（除了被叫去查，都按 max_bubbles）
     "ai_jokes": True,                # “你是 AI”这件事可以拿来开玩笑（聊到 AI、模型、升级时自嘲不算说幕后）；False = 39.x 的底线原文
     "shadow_rate": 1.0,              # 候场模型（staged）陪跑：她每次写稿，按这个比例也让候场模型写一份（只存不发）
     "shadow_daily_usd": 0.5,         # 陪跑每天最多花多少美元（算进当天总账）
@@ -509,8 +508,6 @@ KNOBS = {
     "lore": ("群梗词条", "bool", None, None, None, "聊到关键词才告诉她这个梗的意思，提过以后一阵子不再提"),
     "read_turn": ("先读懂再接", "bool", None, None, None, "26.0 接话前先读一遍最新几句：实际意思、语气、里面的梗"),
     "meme_lookup": ("不懂的梗去查", "bool", None, None, None, "26.0 拿不准的梗搜“X 是什么梗”，查到的记进黑话表"),
-    "critic_v2": ("自检分清玩笑和事实", "bool", None, None, None, "26.0 玩笑、看法不拿去对资料；只指毛病不写替换句"),
-    "rewrite_minimal": ("重写只改有毛病的字", "bool", None, None, None, "26.0 保留原来的接法、语气、玩笑；改不了就不说"),
     "meme_sure": ("读懂时梗的把握要求", "float", 0.5, 0.95, 0.05, "低于这个的梗提醒她别硬接；按抽查会自动调"),
     "check_critic": ("统一自检", "str", None, None, None, "拦：不过关的不发；只记录：照发，只记一笔；按抽查会自动调"),
     "topic_watch": ("每天跟进群里在聊的事", "bool", None, None, None, "30.0 每天 10 点后查一次最新进展"),
@@ -610,7 +607,6 @@ KNOBS = {
     "agent_filler_gen": ("先回一句用她自己的话", "bool", None, None, None, "要查一会儿时先短回一句，用她的口气现写"),
     "favors": ("记人情账", "bool", None, None, None, "每晚记谁帮过她、夸过她、求过她、她答应过谁；人卡里提一句，合适时自然地还"),
     "anchor_volume": ("说多了加人格锚点", "int", 0, 100, 5, "她今天在这个群说了这么多句以后，每次在最后提一遍她是谁（聊久了人设会退回默认）"),
-    "hard_rules": ("四条硬底线", "bool", None, None, None, "别碰的话题、编线下、说幕后、对方难受时损他：碰了就重写，没被叫到就不说"),
     "person_spec": ("给常聊的人写相处说明书", "bool", None, None, None, "每周一次：他说话的潜台词、能损什么、别碰什么"),
     "label_nb": ("用你的标注训练小判断器", "bool", None, None, None, "“该不该说”两类各 30 条以上才训练；有把握时不用再问大模型"),
     "weekly_probe": ("每周定向测试人格", "bool", None, None, None, "每条签名、每个“不懂 / 没兴趣”编一段假聊天让她回、打分"),
@@ -659,6 +655,9 @@ KNOBS = {
     "answer_bubbles": ("被叫去查时最多几条", "int", 1, 5, 1, "刚查完资料回答他时这一轮最多拆成几条；平时照“一次最多几条”"),
     "deep_bubbles": ("交调研结果最多几条", "int", 1, 5, 1, "认真查完回来说结果的那一轮；先回的那句也算在“3 分钟最多 3 条”里，所以实际常常是两条（结论一条、要点一条），再多的并进后一条"),
     "brief_asked": ("被叫去查时把查到的说清楚", "bool", None, None, None, "两三条：结论、最要紧的数字和名字、没查到什么；关掉 = 照旧只说最要紧的一两句"),
+    "file_read": ("被叫到时看文件", "bool", None, None, None, "有人 @ 她让她看文件、或者问她文件里的内容时才打开（平时不看）。文本、Word、PPT、带文字的 PDF 在本机读；扫描件走 DeepSeek 的 OCR（约 ¥0.0015 一页，不存文件）。最多看 20MB、前 40 页"),
+    "recap": ("有人问错过了什么时给他补课", "bool", None, None, None, "“刚才聊了啥”“今天群里说了什么”“这周有啥事”：翻聊天记录和带出处的摘要，说两三句；只说记录里有的"),
+    "moment_caps": ("按这一刻定最多几条", "bool", None, None, None, "没人叫她的接话 1 条；有人问大家、被叫到、她自己要说的 2 条；被叫去查 3 条；交调研结果 4 条。关掉 = 除了被叫去查都按“一次最多几条”"),
     "ai_jokes": ("可以拿自己是 AI 开玩笑", "bool", None, None, None, "群里聊到 AI、模型、升级时，她自嘲不算说幕后；关掉 = 一律不提"),
     "budget_soft_extra": ("份额用完后很想说时还能说几句", "int", 0, 3, 1, "每个时段（unprompted_window_hours）多放这么多句；0 = 不放（39.0）"),
     "budget_soft_margin": ("“很想说”要比阈值高多少", "float", 0, 0.6, 0.05, "想说的概率比门槛高出这么多，或者多半是冲她说的，才算很想说（39.0）"),
@@ -689,7 +688,7 @@ def group_key(gid: int) -> str:
 
 # 40.1 几选一的开关：小屋里画成下拉框。以前是一个输入框，要手打 day / soft / rank 这种词，打错一个字母不报错、悄悄按默认走
 KNOB_CHOICES = {
-    "persona_version": (("v2", "新人设（33.0 起）"), ("v1", "旧人设")),
+    "persona_version": (("v2", "新人设（33.0 起）"), ("v4", "瘦身版（41.0：人设用 .v4.md，系统提示收紧）"), ("v1", "旧人设")),
     "budget_mode": (("day", "只看当天总数"), ("soft", "按时段摊；很想说的每个时段还能多说一句"), ("hard", "按时段摊；到了就停")),
     "judge_style": (("rank", "多问一句“群友最想接哪句”"), ("score", "只按四条原则打分（39.x）")),
     "policy_style": (("40", "40.0 的说法"), ("39", "39.x 的原文")),
@@ -724,9 +723,9 @@ def clean_knob(key: str, val):
 _MAIN = ("persona_version", "fav_name", "chat_temperature", "longing", "buttons", "sleep_hours", "talkativeness", "max_per_10min", "cooldown_seconds", "max_bubbles", "unprompted_per_day", "unprompted_hours",
          "active_hours", "idle_chance", "welcome_chance", "share_chance", "group_note", "owner_note", "call_names", "pace",
          "stickers", "see_images", "voice_reply", "hear_voice", "night_catch_up", "memory_recall", "profile_every",
-         "agent", "agent_per_day", "search_per_hour", "read_turn", "meme_lookup", "critic_v2",
+         "agent", "agent_per_day", "search_per_hour", "read_turn", "meme_lookup",
          "dry_run", "send_per_day", "stop_cmd",
          # 40.1 40.0 的新开关里最可能动的那几个（40.0 上线时全埋在“其他”里，要点“显示全部”才看得到）
-         "budget_mode", "skip_empty", "judge_style", "prompt_slim", "ai_jokes", "answer_bubbles",
+         "budget_mode", "skip_empty", "judge_style", "prompt_slim", "ai_jokes", "answer_bubbles", "moment_caps",
          "deep_research", "deep_per_day", "deep_image", "headlines")
 MAIN_KNOBS = tuple(k for k in _MAIN if k in KNOBS)

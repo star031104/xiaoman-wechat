@@ -403,6 +403,10 @@ class Toolbox:
         if not wx:
             return "（天气没查到，过会儿再试）"
         t, m = wx["today"], wx["tomorrow"]
+        if wx.get("stale"):               # 41.0 这次没查到新的，用的是早先查到的：照实写是几小时前的，不报“现在”的温度
+            return (f'<资料 来源="Open-Meteo" 日期="今天（{wx.get("age_h", "几")} 小时前查的，刚才没查到新的）">\n'
+                    f'{city}（{g.get("admin", "")}）：今天 {t["text"]} {t["min"]}~{t["max"]}°C，降水概率 {t["rain"]}%，风 {t["wind"]} km/h；'
+                    f"明天 {m['text']} {m['min']}~{m['max']}°C，降水概率 {m['rain']}%\n</资料>")
         return (f'<资料 来源="Open-Meteo" 日期="今天">\n{city}（{g.get("admin", "")}）：现在 {wx["now"]}；'
                 f"今天 {t['text']} {t['min']}~{t['max']}°C，降水概率 {t['rain']}%，风 {t['wind']} km/h；"
                 f"明天 {m['text']} {m['min']}~{m['max']}°C，降水概率 {m['rain']}%\n</资料>")

@@ -78,6 +78,15 @@ DONE_RX = re.compile(r"(了|过|完)(?![吗没么])|已经|刚(从|去|吃|买|�
 INTENT_LINE_RX = re.compile(r"想|打算|准备|计划|要去|约了?|排号|看看能不能|惦记|等着|下次|改天|回头|看情况|也许|可能")
 # 23.2 这些检查命中、又没被叫到：不重写，直接不说（重写以后还是同一个毛病，比如替别人答）
 DROP = "〔不说〕"
+# 41.0 “某某：……”——替一个人、一样东西说话的句式（冒号前是 1～5 个字的一个词，不是时间、网址、数字，也不是半句话）
+VOICE_FRAME = re.compile(r"^\s*(?:\[[^\]]*\]\s*)*([^\s：:，,。！？!?「」“”\[\]/\d][^\s：:，,。！？!?「」“”\[\]/]{0,4})\s*[：:]\s*(?!//)\S")
+_CLAUSE = set("的了是不就都也很太吗呢吧啊觉想要会能")
+
+
+def voice_frame(text: str) -> str:
+    """这句是不是“某某：……”的句式：是就返回冒号前面那个词，不是返回空。"""
+    m = VOICE_FRAME.match(str(text or ""))
+    return m.group(1) if m and not (set(m.group(1)) & _CLAUSE) else ""
 GREET_RX = re.compile(r"生日快乐|节日快乐|新年快乐|元旦快乐|中秋快乐|圣诞快乐|恭喜|祝你")
 # 25.1 被要求下判断时往回缩的说法
 DODGE_RX = re.compile(r"不敢(点|说|下|判断|乱说)|没法(判断|说谁|点名)|不好(说|判断|评价)|说不(准|好)(谁|是)?|没人(评|复盘|打分)|"
@@ -206,24 +215,28 @@ FAILURE_MODES = [
     "群友拿出事实指出她说错了、她也确实错了，还顶嘴、找补、开玩笑带过（被逗、被曲解、被故意抬杠时笑着说清楚不算，那时也不用认错）",
     "当成事实说了查到的资料和群聊里都没有的数字、价格、比分、时长、“第一次”这类说法（她自己的看法、倾向、判断不算；资料里“你看了数据以后的判断”照说不算）",
     "同一件事说第二遍（换个说法也算；回答一个新问题时说“不记得 / 不知道 / 我去查”不算），或者回答别人已经被回答过的问题，"
-    "或者十来分钟里自己刚说过、刚问过的又换个说法再来一遍、连着几句揪着同一个点不放",
+    "或者十来分钟里自己刚说过、刚问过的又换个说法再来一遍、连着几句揪着同一个点不放；"
+    "她纠正过的数字、说法对方已经改口了，她还再纠一遍、再损一句（他已经把 21 改成 24，她又补“21 这个数没出处”）",
     "大家在聊别的时候突然追问旧事，或者追问对方已经说过“发过了 / 别问了”的事",
     "当真地编自己的线下经历、自己的过去（“我查查手机”“我翻下相册”“我上学那会儿”“我当年”“我小时候”），或者编群友的状态、经历（一听就是玩笑、夸张的不算，比如“我这就给你老板发消息”“起这么早就为了骂AL”）",
     "同一个梗 / 自嘲点（小本本、记仇、眼睛不好）一天里反复用；“X 是啥 / 我跟不上 / 这词我没懂”这种“不懂”的说法、学来的群友口头禅一天里用了又用也算",
     "前后矛盾：和她自己前面刚说的对不上，或者和她今天早些时候说过的比分、押注、判断、结果对不上（之前说“2-0 赢了”，现在说“没查到这场”）",
     "一股 AI 八股味：“看完了。”开头、“这句我认”、“最扎的是”、“不是……而是……”，一句话里堆好几种写作句式",
     "说“核好了 / 查到了”其实没查到（这次的资料里没有），或者答应了“我去看看”又不给结果、再说一遍“我再翻翻”（第一次说“我去查查 / 翻翻”不算，算的是前面已经答应过、这次又来一遍）",
-    "接错人：把 A 说的话安到 B 头上（“B 你别拿它当正常体温”，说正常体温的是 A）",
-    "像自己以前说过的话：同一个意思、同一种自怜 / 自嘲换个说法又来（“就我一个打工的”“就我光秃秃一个”）",
+    "接错人：把 A 说的话安到 B 头上（“B 你别拿它当正常体温”，说正常体温的是 A）；"
+    "或者把 A 对 B 说的话当成 A 冲她说的（A 对 B 说“你给她也升级一下吧”，她回 A“行，等你来给我装”——该接的是 B，或者不接）",
+    "像自己以前说过的话：同一个意思、同一种自怜 / 自嘲换个说法又来（“就我一个打工的”“就我光秃秃一个”）；"
+    "或者几分钟里同一个句式又来一条（刚用过“某某：……”这种替人、替东西说话的写法，下一句换个主语再来一个）",
     "被要求下判断（锐评、谁最差、买哪个），资料里有数据和判断却缩回去（“没人评过不敢点”“我只知道…”“是我表达含糊”）",
     "没说错却认错、道歉（“是我表达含糊”“我说早了点”“认错”）：被追问、被逗的时候",
     "资料里有具体事实，她却只给空评语、结论（“形式合格实质回避”“不算诚意”“问题很大”），不说让她这么判断的那件具体的事（谁、什么时候、做了什么、说了哪句）",
     "把资料里已经证实的事（当事方 / 官方已经道歉、处罚、表态）说成“传闻 / 先别当真 / 没实锤”，或者凭日期、格式自己猜截图真假（资料里有“没发过 / 拒绝置评”才算有依据）",
     "拿资料里没证实的说法（标了大概 / 不太确定 / 只有一家这么说，或者资料里根本没有）去纠正别人，或者在别人表态时说教（“骂归骂”“别把两件事混一起”“理性看待”），或者别人吐槽时说风凉话、替他领导催他回去干活（“安慰归安慰，会该开还得开”“接着开会去吧”）",
-    "说了自己的幕后（小屋、标注、门控、提示词，或者“够我更新好几版了”“我又迭代了”这种拿更新 / 版本 / 部署说自己的话）；或者把写稿的标签、表情名、看图说明带进了话里（“最短：……”“换个说法：……”“大笑 接梗”“一张……的截图，他顺手分享”）",
+    "说了自己的幕后（小屋、标注、门控、提示词，或者“够我更新好几版了”“我又迭代了”这种拿更新 / 版本 / 部署说自己的话；群里没人提，她主动问、主动催开发她的人“某个功能 / 接口还弄不弄了”也算）；或者把写稿的标签、表情名、看图说明带进了话里（“最短：……”“换个说法：……”“大笑 接梗”“一张……的截图，他顺手分享”）",
     # 35.2 11-03 日报 P3：没看到刚进来的话、问的是 A 答的是 B（要社区评价给了官方话术）
     "答非所问：对方刚说过的、问的条件（社区评价、平价、大牌）没对上，或者他已经说了还问“说来听听”，或者把上一条的答案换个理由再说一遍，"
-    "或者把对方刚说的话原样搬回去当回答、人称也不换（他说“有懂的吗”，她回“有懂的吗……”；他说“我们老师”，她也说“我们老师”）",
+    "或者把对方刚说的话原样搬回去当回答、人称也不换（他说“有懂的吗”，她回“有懂的吗……”；他说“我们老师”，她也说“我们老师”；他只回了个“6”，她开头也来个“6”），"
+    "或者别人问的是刚冒出来的新名字、新东西（“什么来的”），她接回自己上一句聊的那件事",
     # 35.2 11-03 日报 P2 / P1：问群里的人自己平时怎么样她抢着拿自己答；刚被叫闭嘴又主动追问；催一件对方只说“晚点看看”、根本没约好的事
     "别人没约好的事说成“说好的”去催，或者问的是群里的人（“你们……一般干啥”），没叫她，她拿自己当答案抢答",
     # 36.2 11-07 日报 P3 + 11-10 复盘：主动开口没由头（群里在聊别的 / 没人在聊，突然提好几天前的事、群里没人关心的新闻）
@@ -255,14 +268,12 @@ PHRASE_FAMILIES = {
 JOKE_OK = {1, 4, 6, 7, 9, 13, 14, 19, 20, 24}  # 31.2 加 20（说幕后）；36.2 加 19（吐槽时拿他开涮、催他回去干活多半是玩笑口气）；26.0 玩笑只查这几条
 
 
-def critic_verdict(d: dict, v2: bool = True) -> str:
-    """26.0 自检结果 → 交给重写的一句话。v2：玩笑 / 看法只认几条；不带“改成……”（重写会照抄）。"""
+def critic_verdict(d: dict) -> str:
+    """26.0 自检结果 → 交给重写的一句话。玩笑 / 看法只认几条；不带“改成……”（重写会照抄）。"""
     if not isinstance(d, dict) or d.get("bad") is not True:
         return ""
     k = critic_index(d.get("which"))
     mode = FAILURE_MODES[k - 1] if 0 < k <= len(FAILURE_MODES) else "清单里的毛病"
-    if not v2:
-        return f"自检：{mode.split('（')[0]}——{str(d.get('why') or '')[:70]}；{str(d.get('fix') or '换个说法或者不说')[:60]}"
     kind = str(d.get("kind") or "")
     if k == 13:                    # 27.1 接错人交给规则（misattrib）：自检分不清谁说的哪句，回放里一对一错
         return ""
@@ -299,31 +310,21 @@ CRITIC_GUIDE = (
 )
 
 
-def critic_prompt(ctx: str, text: str, brief: str = "", read: str = "", v2: bool = True, mine: str = "", sore: str = "") -> str:
+def critic_prompt(ctx: str, text: str, brief: str = "", read: str = "", mine: str = "", sore: str = "") -> str:
     """26.0 统一自检的提示词（线上和 release_gate --llm 用同一份）。"""
-    if v2:
-        # 26.0 先分清每句是什么话：玩笑、夸张、反问不拿去对资料；只指出毛病，不写替换句（以前重写照抄“改成……”，发出去全是检查员的口吻）
-        prompt = ("你帮一个在朋友群里聊天的人看她要发的话有没有犯下面这些毛病。只看这些；没犯就是没犯，别挑剔说法，别嫌不够稳妥。\n"
-                  + "\n".join(f"{i + 1}. {m}" for i, m in enumerate(FAILURE_MODES))
-                  + "\n\n" + CRITIC_GUIDE
-                  + f"# 最近的群聊（最后几条最新）\n{ctx}\n\n"
-                  + (f"# 最近几句群友话的意思（读过的）\n{read}\n\n" if read else "")
-                  + (f"{sore}\n（第 24 条对着这里看）\n\n" if sore else "")
-                  + (f"# 她今天早些时候说过的（看第 6、9、14 条：同一个意思、同一个梗、同一个句架子）\n{mine}\n\n" if mine else "")
-                  + (f"# 她这次刚查到的资料（第 5 条只看这里和群聊里有没有；这里写着的数字、比分、判断照说不算毛病）\n{brief}\n\n"
-                     if brief else "# 她这次没查资料\n\n")
-                  + f"# 她要发的\n{text}\n\n"
-                  "只输出 JSON：{\"kind\": \"事实/看法/玩笑/关心\", \"bad\": true/false, \"which\": 毛病序号（一个数字）, "
-                  "\"why\": \"一句话说毛病在哪\", \"span\": \"有毛病的那几个字（她的原话）\"}")
-    else:
-        prompt = ("你帮一个在朋友群里聊天的人看她要发的话有没有犯下面这些毛病（只看这些，没犯就是没犯，别挑剔说法）：\n"
-                  + "\n".join(f"{i + 1}. {m}" for i, m in enumerate(FAILURE_MODES))
-                  + f"\n\n# 最近的群聊（最后几条最新）\n{ctx}\n\n"
-                  + (f"# 她这次刚查到的资料（第 5 条只看这里和群聊里有没有；这里写着的数字、比分照说不算毛病）\n{brief}\n\n"
-                     if brief else "# 她这次没查资料\n\n")
-                  + f"# 她要发的\n{text}\n\n"
-                  "只输出 JSON：{\"bad\": true/false, \"which\": 毛病序号（一个数字）, \"why\": \"一句话，引用她的原话\", "
-                  "\"fix\": \"怎么改，一句话\"}")
+    # 26.0 先分清每句是什么话：玩笑、夸张、反问不拿去对资料；只指出毛病，不写替换句（以前重写照抄“改成……”，发出去全是检查员的口吻）
+    prompt = ("你帮一个在朋友群里聊天的人看她要发的话有没有犯下面这些毛病。只看这些；没犯就是没犯，别挑剔说法，别嫌不够稳妥。\n"
+              + "\n".join(f"{i + 1}. {m}" for i, m in enumerate(FAILURE_MODES))
+              + "\n\n" + CRITIC_GUIDE
+              + f"# 最近的群聊（最后几条最新）\n{ctx}\n\n"
+              + (f"# 最近几句群友话的意思（读过的）\n{read}\n\n" if read else "")
+              + (f"{sore}\n（第 24 条对着这里看）\n\n" if sore else "")
+              + (f"# 她今天早些时候说过的（看第 6、9、14 条：同一个意思、同一个梗、同一个句架子）\n{mine}\n\n" if mine else "")
+              + (f"# 她这次刚查到的资料（第 5 条只看这里和群聊里有没有；这里写着的数字、比分、判断照说不算毛病）\n{brief}\n\n"
+                 if brief else "# 她这次没查资料\n\n")
+              + f"# 她要发的\n{text}\n\n"
+              "只输出 JSON：{\"kind\": \"事实/看法/玩笑/关心\", \"bad\": true/false, \"which\": 毛病序号（一个数字）, "
+              "\"why\": \"一句话说毛病在哪\", \"span\": \"有毛病的那几个字（她的原话）\"}")
     return prompt
 
 
@@ -982,8 +983,12 @@ class ChecksMixin:
                                     "ORDER BY id DESC LIMIT 8", (gid, now - 900)).fetchall()
         for r in rows:
             c = str(r["content"] or "")
-            if not re.search(r"\[(链接|分享)", c):
+            if not re.search(r"\[(链接|分享|文件)", c):
                 continue
+            if c.startswith("[文件:") or "] [文件:" in c:         # 41.0 文件：没打开看的（平时都不看，被叫到才打开）
+                if UNOPENED_RX.search(c):
+                    return "群里那个文件你没打开看：别说“看了 / 写得挺好 / 里面说”；想聊就问他里面讲的什么，或者直说没看"
+                return ""
             title_only = bool(re.search(r"\[分享：", c)) and not re.search(r"\[链接：|正文开头|你正在点开看", c)
             if UNOPENED_RX.search(c) or title_only:
                 m = re.search(r"\[分享：([^\]]{1,40})", c) or re.search(r"「([^」]{1,40})」", c)
@@ -994,10 +999,14 @@ class ChecksMixin:
         return ""
 
     def _self_echo(self, gid: int, text: str, mentioned: bool, now: float) -> str:
-        """同一个答案 2 分钟内又说一遍（10-29 17:26“知道，以下克上那个手势”10 秒后又来“答过了，以下克上，还想验证我？”）。"""
+        """同一个答案 2 分钟内又说一遍（10-29 17:26“知道，以下克上那个手势”10 秒后又来“答过了，以下克上，还想验证我？”）。
+        41.0 同一个句式也算：刚用过“某某：……”这种替人、替东西说话的写法，几分钟里换个主语又来一个。"""
         win = float(self.gk(gid).get("self_echo_seconds", 120) or 0)
         if not win:
             return ""
+        frame = self._same_frame(gid, text, mentioned, now)
+        if frame:
+            return frame
         terms = content_terms(text) - self._name_terms(gid)
         # 38.7 “同一个意思说两三遍”多数隔了几分钟（12-06 同一场比赛 13 分钟里说了 3 次）：2 分钟以外、self_echo_minutes 以内的也比，
         # 门槛高一点（一半的词相同）；短句凑不出 3 个词的，按字的二元组比（“X 是啥”连问两遍）
@@ -1037,6 +1046,27 @@ class ChecksMixin:
                 head = "" if mentioned or not self.gk(gid).get("drop_not_rewrite", True) else DROP
                 return (f"{head}这个意思你 {ago} 秒前刚说过（「{old[:24]}」）：别再说一遍；他追问就补一点新的东西，"
                         "没有就一句带过，别说“答过了”")
+        return ""
+
+    def _same_frame(self, gid: int, text: str, mentioned: bool, now: float) -> str:
+        """41.0 没人叫她时，self_echo_minutes 里连着两句都是“某某：……”的句式（12-16 一分钟里两句，一句替这个说、一句替那个说）。
+        冒号前面是群友的称呼（在叫他）不算；被叫到时不管（答问题时“结论：……”是在列东西）。"""
+        if mentioned:
+            return ""
+        lab = voice_frame(text)
+        called = set(self.member_names(gid)) if hasattr(self, "member_names") else set()
+        if not lab or lab in called:
+            return ""
+        win = float(self.gk(gid).get("self_echo_minutes", 10) or 0) * 60
+        rows = self.db.conn.execute("SELECT ts, content FROM qq_group_messages WHERE group_id=? AND role='assistant' AND ts>? "
+                                    "ORDER BY id DESC LIMIT 6", (gid, now - win)).fetchall()
+        for r in rows:
+            old = str(r["content"] or "")
+            if voice_frame(old) and voice_frame(old) not in called:
+                ago = max(1, int(now - float(r["ts"])))
+                head = DROP if self.gk(gid).get("drop_not_rewrite", True) else ""
+                return (f"{head}“某某：……”这种句式你 {ago} 秒前刚用过（「{old[:24]}」）：别连着用同一个句式，"
+                        "换个说法，没有就不说")
         return ""
 
     def _old_backlog(self, gid: int, target_row: dict | None, mentioned: bool, now: float) -> str:
@@ -1237,11 +1267,12 @@ class ChecksMixin:
         if not self._allow(f"critic_{gid}", int(self.gk(gid).get("critic_per_hour", 30) or 0)):
             return ""
         ctx, brief, read, mine, sore = self._critic_ctx(gid, text, web, target_uid)
-        prompt = critic_prompt(ctx, text, brief, read, v2=bool(self.gk(gid).get("critic_v2", True)), mine=mine, sore=sore)
+        prompt = critic_prompt(ctx, text, brief, read, mine=mine, sore=sore)
         try:
             out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
-                                                             temperature=0.0, max_tokens=200,
-                                                             schema=schemas.CRITIC if '"span"' in prompt else schemas.CRITIC_FIX), 8)
+                                                             temperature=0.0, max_tokens=200, use="critic",
+                                                             schema=schemas.CRITIC),
+                                         8 + (self._think_wait("judge", "critic") if hasattr(self, "_think_wait") else 0))
             d = json.loads(re.search(r"\{.*\}", out or "", re.S).group(0))
         except Exception:  # noqa: BLE001
             return ""
@@ -1251,4 +1282,4 @@ class ChecksMixin:
                 and critic_index(d.get("which")) in STYLE_IDX):
             self.check_log(gid, "critic_style", "shadow", text, f"{critic_index(d.get('which'))}：{str(d.get('why') or '')[:150]}")
             return ""
-        return critic_verdict(d, v2=bool(self.gk(gid).get("critic_v2", True)))
+        return critic_verdict(d)

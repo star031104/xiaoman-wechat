@@ -270,3 +270,57 @@ def test_sensitive_line_has_no_quotes():
     from aigroup.chat.vision import clean_info, make_line
     info = clean_info({"kind": "网页截图", "gist": "证件列表页", "text": ["C46199943"], "sensitive": "护照"}, ocr="C46199943")
     assert info["sensitive"] == "证件" and make_line(info, "ok") == "网页截图：证件列表页"
+
+
+def _tall_png(w=1080, h=6000):
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (w, h), "white").save(b, "PNG")
+    return b.getvalue()
+
+
+def test_tall_screenshot_goes_to_vision_in_tiles(cfg, brain, monkeypatch):
+    """41.0 竖长的截图：切成几段一起给看图模型，提示词里说清是一张图切的；开关关掉就照旧发一张。"""
+    from aigroup.chat import ingest
+    from aigroup.net import ocr
+    monkeypatch.setattr(ocr, "_get", lambda: None)                     # 这里不测 OCR 本身
+    png = _tall_png()
+    monkeypatch.setattr(ingest, "fetch_bytes", lambda url, **k: asyncio.sleep(0, png))
+    gc, ob = _gc(cfg, brain)
+    brain.llm.vision = True
+    many, one = [], []
+
+    async def dm(images, prompt=""):
+        many.append((len(images), prompt))
+        return JS
+
+    async def d1(b64, hint="", prompt=""):
+        one.append(prompt)
+        return JS
+    brain.llm.describe_images, brain.llm.describe_image = dm, d1
+    rec = asyncio.run(gc._see("http://x/long.png", "小王", GROUP))
+    assert rec["status"] == "ok" and many and not one
+    assert many[0][0] == 5 and "切成了 5 段" in many[0][1] and "没给你" not in many[0][1]
+    gc2, _ = _gc(cfg, brain, tall_tiles=False)
+    png2 = _tall_png(1080, 6100)                                       # 换一张（同一张图只看一次）
+    monkeypatch.setattr(ingest, "fetch_bytes", lambda url, **k: asyncio.sleep(0, png2))
+    rec = asyncio.run(gc2._see("http://x/long2.png", "小王", GROUP))
+    assert rec["status"] == "ok" and len(many) == 1 and len(one) == 1 and "切成了" not in one[0]
+
+
+def test_very_long_screenshot_says_only_saw_part(cfg, brain, monkeypatch):
+    from aigroup.chat import ingest
+    from aigroup.net import ocr
+    monkeypatch.setattr(ocr, "_get", lambda: None)
+    png = _tall_png(1080, 20000)
+    monkeypatch.setattr(ingest, "fetch_bytes", lambda url, **k: asyncio.sleep(0, png))
+    gc, ob = _gc(cfg, brain)
+    brain.llm.vision = True
+    got = []
+
+    async def dm(images, prompt=""):
+        got.append((len(images), prompt))
+        return JS
+    brain.llm.describe_images = dm
+    asyncio.run(gc._see("http://x/verylong.png", "小王", GROUP))
+    assert got[0][0] == 6 and "只看了前面一部分" in got[0][1]

@@ -182,3 +182,29 @@ def test_ask_waits_for_person(cfg, brain):
     past = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 3 * 3600))
     gc.add_plan(GROUP, FRIEND2, "老张", "擂台赛", past, "ask")
     assert asyncio.run(gc.plans_tick(GROUP, gc._st(GROUP))) is False and not ob.sent     # 老张没冒头
+
+
+def test_agree_idiom_is_not_hush(cfg, brain):
+    """41.0 “你别说”是“还真是”：模型判成叫她闭嘴也改回 none；“你别说了”照旧算。"""
+    from aigroup.chat.room import AGREE_IDIOM
+    for t in ("你别说", "你别说，还真有点像", "还真别说 我也想去", "您别说这家真不错"):
+        assert AGREE_IDIOM.search(t), t
+    for t in ("你别说了", "别说了", "你别说话", "你别说啦", "别说这个"):
+        assert not AGREE_IDIOM.search(t), t
+    gc, _ = _gc(cfg, brain, room_rules=True)
+    now = time.time()
+    _rec(gc, 0, "她", "那他这波得去哈尔滨", now - 20, role="assistant")
+    _rec(gc, FRIEND, "老张", "你别说", now - 2)
+    d = gc.room_rules(GROUP, {"about_her": "hush", "why": "叫她别说"}, now)
+    assert d["about_her"] == "none" and d["src"] == "rule"
+    # 真在叫她闭嘴的那句也在：不往回改
+    _rec(gc, FRIEND2, "小王", "你话太多了 闭嘴", now - 1)
+    assert gc.room_rules(GROUP, {"about_her": "hush"}, now)["about_her"] == "hush"
+
+
+def test_you_stop_talking_still_hush(cfg, brain):
+    gc, _ = _gc(cfg, brain, room_rules=True)
+    now = time.time()
+    _rec(gc, 0, "她", "那他这波得去哈尔滨", now - 20, role="assistant")
+    _rec(gc, FRIEND, "老张", "你别说了", now - 2)
+    assert gc.room_rules(GROUP, {"about_her": "hush"}, now)["about_her"] == "hush"

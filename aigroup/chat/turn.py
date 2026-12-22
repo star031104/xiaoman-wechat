@@ -48,6 +48,7 @@ class Turn:
     use_plan: bool = True
     tmap: dict = field(default_factory=dict)           # 提示词里的消息编号 → 那条消息
     mb: int = 1                            # 这次最多发几条
+    moment: str = ""                       # 41.0 这一刻是哪种回应（chat/moment.py）
     quote: Any = None                      # 引用哪条
     target_uid: int | None = None          # 在接谁
     tgt_row: dict | None = None            # 接的那条

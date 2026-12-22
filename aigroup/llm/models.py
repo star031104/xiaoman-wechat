@@ -13,12 +13,46 @@ profile 里可以显式写，写了就以写的为准（方便走中转站的 GP
     reasoning_effort: low  # 推理模型的思考量（none / minimal / low / medium / high）
     price: [命中缓存, 没命中, 输出]   # 每百万 token 美元
     staged: true           # 39.0 “候场”的接口：llm.stage=shadow 时只陪跑对比、不真用；=live 才上场
+    free: true             # 41.0 这个接口不花钱（llm.paid_ok 开着时，别家的接口要写了这句才进路线）
+
+41.0 DeepSeek 的思考档（off / low / high / max）不写在接口上，按用途配：llm.thinking（见 client.py）。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 PRICE_DEFAULT = {"deepseek": (0.003, 0.15, 0.6), "openai": (0.1, 2.0, 10.0), "other": (0.0, 0.0, 0.0)}
+# 41.0 同一家里比默认贵的型号（每百万 token 美元，闲时价；DeepSeek 高峰翻倍在记账时算）。V4-Pro：¥0.15 / ¥4.5 / ¥13.5
+PRICE_BY_MODEL = {"deepseek-v4-pro": (0.021, 0.625, 1.875)}
+# 41.0 思考档：DeepSeek 只认 low / high / max，别的写法按官方的对照表归到这三档（不认识的一律当“不开”）
+EFFORTS = ("off", "low", "high", "max")
+_EFFORT_ALIAS = {"minimal": "low", "low": "low", "medium": "high", "high": "high", "xhigh": "high", "max": "max",
+                 "ultra": "max", "on": "high", "true": "high", "enabled": "high"}
+
+
+def norm_effort(v) -> str:
+    """配置里写的思考档 → off / low / high / max。True 算 high；空、none、off、false、不认识的都算 off。"""
+    if v is True:
+        return "high"
+    return _EFFORT_ALIAS.get(str(v or "").strip().lower(), "off")
+
+
+def is_free(c: dict) -> bool:
+    """这个接口是不是明说了不花钱：写了 free: true，或者把价格写成了全 0（画图的写 image_price: 0）。
+    没写价格的不算——不知道就当要钱。"""
+    if c.get("free") is True:
+        return True
+    if c.get("image_price") is not None:
+        return float(c.get("image_price") or 0) == 0
+    pr = c.get("price")
+    return bool(pr) and all(float(x or 0) == 0 for x in pr)
+
+
+def pay_allowed(llm_cfg: dict | None, profile: dict) -> bool:
+    """41.0 llm.paid_ok 开着时这个接口能不能用：它那家在名单里，或者它明说了不花钱。没开 paid_ok 一律能用。
+    大模型路线之外自己去读接口配置的地方（画图、向量、听写）也用这个，免得一条规矩漏了几处。"""
+    ok = [str(x).strip().lower() for x in ((llm_cfg or {}).get("paid_ok") or []) if str(x).strip()]
+    return (not ok) or provider_of(profile) in ok or is_free(profile)
 
 
 @dataclass(frozen=True)
@@ -74,7 +108,7 @@ def caps_for(c: dict) -> Caps:
         cache_key=bool(c.get("prompt_cache_key", oa)),
         tools=bool(c.get("tools", known)),
         peak=kind == "deepseek",
-        price=tuple(c.get("price") or PRICE_DEFAULT[kind]),
+        price=tuple(c.get("price") or PRICE_BY_MODEL.get(str(c.get("model") or "").lower()) or PRICE_DEFAULT[kind]),
     )
 
 

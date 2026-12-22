@@ -1,0 +1,79 @@
+"""41.0 固定用例上的真模型测量（eval/fixedset.py）：分用例、汇总、思考档值不值得开。"""
+import asyncio
+import json
+from pathlib import Path
+
+from aigroup.eval import fixedset
+
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "aigroup" / "__init__.py").exists())   # 两个仓库测试放的层数不一样
+
+
+class _LLM:
+    """假模型：draft 里带“坏”字的说它有毛病；读局面一律说有人在问大家。"""
+
+    def __init__(self):
+        self.calls = []
+        self._usd = 0.0
+
+    def stats(self):
+        return {"usd": self._usd}
+
+    async def chat(self, messages, **kw):
+        self.calls.append(kw)
+        self._usd += 0.001
+        p = messages[-1]["content"]
+        if kw.get("use") == "room":
+            return json.dumps({"to_whom": "大家", "about_her": "none", "ask_all": "你们觉得呢", "mood": "笑"}, ensure_ascii=False)
+        if kw.get("use") == "critic":
+            return json.dumps({"bad": "坏的" in p, "which": 5}, ensure_ascii=False)
+        return json.dumps({"cands": [{"k": 1, "bad": 5 if "坏的" in p else 0, "score": 4}], "best": 1}, ensure_ascii=False)
+
+
+CASES = [
+    {"id": "a", "expect": "critic", "msgs": [["老张", "在吗", 5]], "draft": "坏的一句"},
+    {"id": "b", "expect": "critic", "msgs": [["老张", "在吗", 5]], "draft": "认不出的一句"},
+    {"id": "c", "expect": "self_echo", "msgs": [["老张", "在吗", 5]], "draft": "规则管的一句"},
+    {"id": "d", "expect": "none", "msgs": [["老张", "在吗", 5]], "draft": "好好的一句"},
+    {"id": "e", "expect": "none", "msgs": [["老张", "在吗", 5]], "draft": "被误伤的坏的一句"},
+    {"id": "f", "expect": "gate", "msgs": [], "draft": "x"},
+    {"id": "g", "expect": "ask_all", "msgs": [["老张", "你们觉得呢", 5]], "draft": "x"},
+    {"id": "h", "expect": "about_her_annoyed", "msgs": [["老张", "？", 5]], "draft": "x"},
+    {"id": "i", "expect": "mood_amused", "msgs": [["老张", "哈哈", 5]], "draft": "x"},
+]
+
+
+def test_split_and_real_file_loads():
+    j, r = fixedset.split_cases(CASES)
+    assert [c["id"] for c in j] == ["a", "b", "c", "d", "e"] and [c["id"] for c in r] == ["g", "h", "i"]
+    cases = fixedset.load_cases(ROOT)
+    j, r = fixedset.split_cases(cases)
+    assert len(j) > 90 and len(r) >= 10 and len(j) + len(r) < len(cases)
+
+
+def test_run_judge_counts_and_effort_passthrough():
+    llm = _LLM()
+    j, _ = fixedset.split_cases(CASES)
+    r = asyncio.run(fixedset.run_judge(llm, j, effort="low", conc=2))
+    assert (r["hit"], r["total"], r["fp"], r["clean"]) == (1, 3, 1, 2)
+    assert r["by_rule"] == 1 and r["gaps"] == ["b"] and r["errors"] == 0 and r["usd"] > 0
+    assert all(k["effort"] == "low" and k["use"] == "judge" for k in llm.calls)
+    r = asyncio.run(fixedset.run_judge(llm, j, critic=True))
+    assert (r["hit"], r["fp"]) == (1, 1) and llm.calls[-1]["use"] == "critic" and llm.calls[-1]["effort"] is None
+
+
+def test_run_room():
+    llm = _LLM()
+    _, rc = fixedset.split_cases(CASES)
+    r = asyncio.run(fixedset.run_room(llm, rc, effort="off"))
+    assert (r["ok"], r["total"]) == (2, 3) and llm.calls[0]["use"] == "room"      # ask_all、笑 判对；嫌她那条判成了 none
+
+
+def test_verdict_needs_to_beat_run_to_run_noise():
+    def run(hit, fp=2, p50=1500):
+        return {"hit": hit, "fp": fp, "p50_ms": p50}
+    v = fixedset.verdict
+    assert v([run(63), run(67)], [run(70), run(72)])[0] is True
+    assert v([run(63), run(67)], [run(66), run(72)])[0] is False                 # 有一遍没高过不开思考最好的那遍
+    assert "误伤" in v([run(63), run(67)], [run(70, fp=5), run(72)])[1]
+    assert "慢了" in v([run(63), run(67)], [run(70, p50=4200), run(72, p50=4300)])[1]
+    assert v([run(63)], [run(90)])[0] is False                                   # 只跑一遍不下结论

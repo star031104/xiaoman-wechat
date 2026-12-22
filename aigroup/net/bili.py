@@ -343,12 +343,36 @@ def segment_starts(path: str) -> dict[str, float]:
     return out
 
 
+DS_ASR_URL = "https://api.deepseek.com/v1/tools/asr"
+
+
+async def to_wav16k(data: bytes) -> bytes:
+    """41.0 转成 16k 单声道 16 位 PCM 的 WAV（DeepSeek 的听写只收这个和 Ogg Opus）。没有 ffmpeg 返回空。"""
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return b""
+    p = await asyncio.create_subprocess_exec(ff, "-v", "error", "-nostdin", "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000",
+                                             "-c:a", "pcm_s16le", "-f", "wav", "pipe:1", stdin=asyncio.subprocess.PIPE,
+                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await asyncio.wait_for(p.communicate(data), 60)
+    return out or b""
+
+
 class ASR:
-    """语音转文字：OpenAI 兼容的 /audio/transcriptions。net.asr 里写了用那个；没写就找一个硅基流动的接口借它的 Key。"""
+    """语音转文字。两种接法（net.asr.provider）：
+    - openai（默认）：OpenAI 兼容的 /audio/transcriptions。net.asr 里写了用那个；没写就找一个硅基流动的接口借它的 Key。
+    - deepseek（41.0）：DeepSeek 自己的听写（POST /v1/tools/asr；一段最多 120 秒、8MiB，只收 16 位 PCM 的 WAV 和 Ogg Opus，
+      所以每段先用 ffmpeg 转一下）。Key 没写就借大模型接口里 DeepSeek 那个的。"""
 
     def __init__(self, cfg):
         c = dict(((cfg.get("net") or {}).get("asr")) or {})
         key, base = str(c.get("api_key") or ""), str(c.get("base_url") or "")
+        self.provider = str(c.get("provider") or ("deepseek" if "api.deepseek.com" in base else "openai")).strip().lower()
+        if self.provider == "deepseek" and not key:
+            for p in ((cfg.get("llm") or {}).get("profiles") or {}).values():
+                if "api.deepseek.com" in str(p.get("base_url", "")) and str(p.get("api_key") or "").strip():
+                    key = str(p["api_key"])
+                    break
         if not key:
             for p in ((cfg.get("llm") or {}).get("profiles") or {}).values():
                 if "siliconflow" in str(p.get("base_url", "")) and str(p.get("api_key") or "").strip():
@@ -357,12 +381,37 @@ class ASR:
         self.key = key.strip()
         self.base = (base or "https://api.siliconflow.cn/v1").rstrip("/")
         self.model = str(c.get("model") or "FunAudioLLM/SenseVoiceSmall")
+        # 41.0 llm.paid_ok：听写接口不是名单里那几家的、net.asr 里又没写 free: true → 有 DeepSeek 的 Key 就改用 DeepSeek 自己的听写，
+        # 没有就不听写（看视频只看画面和简介）。
+        self.switched = False
+        if self.provider != "deepseek":
+            from aigroup.llm.models import pay_allowed
+            if not pay_allowed(cfg.get("llm") or {}, {"base_url": self.base, "free": c.get("free"), "price": c.get("price")}):
+                ds = next((str(p["api_key"]) for p in ((cfg.get("llm") or {}).get("profiles") or {}).values()
+                           if "api.deepseek.com" in str(p.get("base_url", "")) and str(p.get("api_key") or "").strip()), "")
+                had = bool(self.key)                               # 以前就没配听写的：照旧不听写，不替人打开一个收费的
+                self.provider, self.key, self.switched = ("deepseek", ds, True) if (ds and had) else (self.provider, "", had)
+                if had:
+                    log.warning("听写接口（%s）不在 llm.paid_ok 里、也没写明免费：%s", self.base,
+                                "改用 DeepSeek 自己的听写" if ds else "不听写了")
         self.enabled = bool(c.get("enabled", True)) and bool(self.key)
         self.max_minutes = int(c.get("max_minutes", 20))
 
     async def one_raw(self, data: bytes, name: str = "a.mp3", mime: str = "audio/mpeg") -> str:
         """原样返回（SenseVoice 会带表示情绪、笑声的 emoji，13.0 的语音消息要用）。"""
         import httpx
+        if self.provider == "deepseek":
+            if not str(name).lower().endswith((".wav", ".ogg", ".opus")):
+                data = await to_wav16k(data)
+                name, mime = "a.wav", "audio/wav"
+            if not data:
+                return ""
+            async with httpx.AsyncClient(timeout=90) as cli:
+                r = await cli.post(DS_ASR_URL, headers={"Authorization": f"Bearer {self.key}"}, files={"file": (name, data, mime)})
+            d = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+            if r.status_code >= 400 or (isinstance(d, dict) and d.get("error")):
+                raise RuntimeError(f"DeepSeek 听写没成（HTTP {r.status_code}）：{str((d or {}).get('error') or r.text)[:120]}")
+            return str(d.get("text") or "")
         async with httpx.AsyncClient(timeout=60) as cli:
             r = await cli.post(f"{self.base}/audio/transcriptions", headers={"Authorization": f"Bearer {self.key}"},
                                files={"file": (name, data, mime)}, data={"model": self.model})

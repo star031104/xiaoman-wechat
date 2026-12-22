@@ -24,6 +24,8 @@ import re
 import time
 
 log = logging.getLogger("aigroup.group")
+REST_AFTER = 2               # 41.0 一个话题连着几次没人接就先放一放
+REST_DAYS = 7                # 放几天
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS qq_feed (
@@ -101,6 +103,10 @@ class FeedMixin:
                     score[e["topic"]] += 0.3
         learned = self.db.get(f"feed_w_{gid}") or {}
         removed = set(self.db.get(f"feed_removed_{gid}") or [])
+        for t, lw in learned.items():
+            # 41.0 探索槽刷到、分享出去有人接的新方向（权重学到 1.1 以上）：画像里没写也进兴趣表
+            if float(lw or 0) >= 1.1 and t not in score and 2 <= len(str(t)) <= 10:
+                score[t] += 0.4
         top = max(score.values()) if score else 1.0
         out = []
         for t, v in score.items():
@@ -128,6 +134,55 @@ class FeedMixin:
         cur = float(w.get(topic, 1.0))
         w[topic] = round(max(0.1, min(1.5, cur + (0.1 if score >= 0.6 else -0.1 if score < 0.2 else 0))), 2)
         self.db.set(f"feed_w_{gid}", w)
+        # 41.0 提过两三次没人接的话题先放一放：连着 REST_AFTER 次（2）没人接 → 歇 REST_DAYS 天（7），
+        # 这几天不刷它、不从它里面挑东西分享、谈资里也不放；有人接了一次就清零。以前只是每次把权重减 0.1，要冷五六次才真的少提
+        after = REST_AFTER
+        if not after or not topic:
+            return
+        miss = dict(self.db.get(f"feed_miss_{gid}") or {})
+        if score >= 0.6:
+            miss.pop(topic, None)
+        elif score < 0.2:
+            miss[topic] = int(miss.get(topic, 0)) + 1
+            if miss[topic] >= after:
+                rest = dict(self.db.get(f"feed_rest_{gid}") or {})
+                rest[topic] = time.time() + REST_DAYS * 86400
+                self.db.set(f"feed_rest_{gid}", rest)
+                miss.pop(topic, None)
+                log.info("群 %s：「%s」连着 %d 次没人接，先放 %g 天", gid, topic, after, REST_DAYS)
+        self.db.set(f"feed_miss_{gid}", miss)
+
+    def topic_resting(self, gid: int, topic: str, now: float | None = None) -> bool:
+        """41.0 这个话题是不是在歇着（连着没人接）。"""
+        until = float((self.db.get(f"feed_rest_{gid}") or {}).get(topic) or 0)
+        return until > (now or time.time())
+
+    def explore_topic(self, gid: int, taken: set[str], now: float | None = None) -> str:
+        """41.0 探索槽：每次刷新留一个名额给“常刷的那几个”以外的方向——兴趣表里排在后面的、她最近替群里查过一次的事。
+        挑最久没探过的；没有可探的返回空。"""
+        now = now or time.time()
+        ints = self.feed_interests(gid)
+        k = max(int(self.gk(gid).get("headlines_topics", 3) or 3) * 2, 6)
+        tail = [x["topic"] for x in ints[k:]]
+        kn = getattr(self, "knowledge", None)
+        looked = []
+        if kn is not None:
+            try:
+                looked = [str(e["topic"]) for e in kn.entries(gid, 40) if int(e["hits"] or 0) == 1 and 2 <= len(str(e["topic"])) <= 10
+                          and not GENERIC.search(str(e["topic"]))]
+            except Exception:  # noqa: BLE001
+                looked = []
+        removed = set(self.db.get(f"feed_removed_{gid}") or [])
+        main = {x["topic"] for x in ints[:k]}
+        cands = [t for t in dict.fromkeys(tail + looked) if t not in taken and t not in removed and t not in main
+                 and not self.topic_resting(gid, t, now)]
+        if not cands:
+            return ""
+        seen = dict(self.db.get(f"feed_explored_{gid}") or {})
+        pick = min(cands, key=lambda t: float(seen.get(t, 0)))
+        seen[pick] = now
+        self.db.set(f"feed_explored_{gid}", dict(sorted(seen.items(), key=lambda kv: -kv[1])[:60]))
+        return pick
 
     # ---------------- 候选池 ----------------
     def feed_tick(self, gid: int, now: float):
@@ -193,6 +248,8 @@ class FeedMixin:
             ev = int(r["event_id"] or r["id"])
             if age is None or age > 1 or ev in seen_ev or seen_topic.get(r["topic"], 0) >= 2:
                 continue
+            if self.topic_resting(gid, str(r["topic"] or "")):       # 41.0 歇着的话题：谈资里也不放
+                continue
             seen_ev.add(ev)
             seen_topic[r["topic"]] = seen_topic.get(r["topic"], 0) + 1
             site = site_name(urlparse(str(r["url"] or "")).hostname or "") if r.get("url") else ""
@@ -215,11 +272,17 @@ class FeedMixin:
         ints = self.feed_interests(gid)
         k = k or int(g.get("feed_topics", 5))
         rr = int(self.db.get(f"feed_rr_{gid}", 0) or 0)           # 轮着来：每次刷前几个里的一部分 + 一个靠后的
-        pool = ints[:max(k * 2, 6)]
+        pool = [x for x in ints[:max(k * 2, 6)] if not self.topic_resting(gid, x["topic"])]      # 41.0 歇着的话题不刷
         if not pool:
             return 0
         pick = [pool[(rr + i) % len(pool)] for i in range(min(k, len(pool)))]
         self.db.set(f"feed_rr_{gid}", rr + k)
+        if g.get("feed_explore", True) and len(pick) >= 2:
+            # 41.0 探索槽：k 个名额里留 1 个给新方向（老是那三个话题，聊来聊去都是同一摊事）
+            new = self.explore_topic(gid, {x["topic"] for x in pick})
+            if new:
+                pick[-1] = {"topic": new, "who": [], "w": 0.2, "explore": True}
+                log.info("群 %s：这次留一个名额探「%s」", gid, new)
         n = 0
         for it in pick:
             try:
@@ -311,6 +374,8 @@ class FeedMixin:
                 continue
             age = age_days(r["date"], today)
             if age is None or age > max_age:
+                continue
+            if self.topic_resting(gid, str(r["topic"] or "")):       # 41.0 连着没人接的话题先放一放
                 continue
             if g.get("feed_need_talk", True) and hasattr(self, "topic_talked"):
                 # 36.2 G 群里最近两周没人提过这个项目（画像里写着“KPL”，可群里只聊 LOL 和瓦）：不分享

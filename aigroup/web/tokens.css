@@ -376,7 +376,7 @@ details.raw pre{white-space:pre-wrap;font:var(--fs-sm)/1.8 var(--font);backgroun
 .stat.acc .v{color:var(--accent-ink)}
 .minis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .minis>div{background:var(--surface-2);border-radius:var(--r);padding:10px 12px;min-width:0;box-shadow:inset 0 0 0 1px var(--line)}
-.minis b{display:block;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.35}
+.minis b{display:block;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.35;overflow-wrap:anywhere}
 .minis span{font-size:var(--fs-micro);color:var(--ink-3)}
 
 /* ============ 她的今天：横排时间轴 ============ */

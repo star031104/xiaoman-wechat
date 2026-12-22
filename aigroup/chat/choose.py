@@ -191,7 +191,10 @@ def merge_rank(j: dict, r: dict, n: int) -> dict:
     return out
 
 
-def judge_penalty(j: dict | None, rank_step: float = 0.7, empty_pen: float = 0.8) -> tuple[float, list[str]]:
+EMPTY_PEN = 0.8              # 什么新东西都没带的那句再扣多少（41.0 起是常量，以前是没人调过的开关 empty_pen）
+
+
+def judge_penalty(j: dict | None, rank_step: float = 0.7, empty_pen: float = EMPTY_PEN) -> tuple[float, list[str]]:
     """挑选给这一句的扣分：犯了清单里的毛病扣 4（风格类的扣 1.5）。
     打分版（39.x）：分数每差 1 分扣 0.8。排序版（40.0，有名次 pos）：每往后排一名扣 rank_step；什么新东西都没带（adds = 无）再扣 empty_pen；
     底分 ≤2（这句本身就不对）照打分版的算法再扣——3 分以上不扣，谁先谁后归排序管。"""
@@ -288,7 +291,7 @@ class ChooseMixin:
         prompt = wenyan_prompt(self.brain.persona.name, wy, str(self.gk(gid).get("wenyan_style") or ""), target)
         try:
             out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
-                                                             temperature=0.8, max_tokens=80), 6)
+                                                             temperature=0.8, max_tokens=80, use="wenyan"), 6)
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：文言转白话没成：%s", gid, e)
             return ""
@@ -320,7 +323,8 @@ class ChooseMixin:
 
         async def ask(prompt: str, schema: dict, tokens: int) -> str:
             return await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="judge",
-                                                              temperature=0.0, max_tokens=tokens, schema=schema), 10)
+                                                              temperature=0.0, max_tokens=tokens, schema=schema, use="judge"),
+                                          10 + (self._think_wait("judge", "judge") if hasattr(self, "_think_wait") else 0))
         n = len(texts)
         # 找毛病 + 底分：39.x 那一问（事故清单、四条原则），打分版和排序版都问它
         jobs = [ask(judge_prompt(ctx, shown, brief=brief, read=read, mine=mine, sore=sore, mentioned=mentioned, group_len=L,
@@ -346,19 +350,61 @@ class ChooseMixin:
             j["rank"] = [back[k] for k in j["rank"] if k in back]
         return j
 
-    def taste_block(self, gid: int, like: int = 3, dislike: int = 2) -> str:
-        """40.0 群主自己在小屋里打过分的句子，给裁判当口味样本：高分（4、5）的几句、低分（1、2）的几句，每小时换一批。
-        只拿他亲手打的（src 为空）；每天 18 点自动复核的那些是“没毛病”的尺子，不是“有意思”的尺子。没打过分就不给。"""
+    def taste_pool(self, gid: int) -> tuple[list[str], list[str], dict]:
+        """群主的口味样本：他喜欢的几句、不喜欢的几句，和各来自哪里（给小屋看）。三个来源，都是他亲手点的：
+        - 打分（40.0）：小屋里打 4～5 分的 / 1～2 分的。每天 18 点自动复核打的分不算——那是“没毛病”的尺子，不是“有意思”的尺子。
+        - 二选一（41.0）：同一个时刻的两种说法里他选的那句是喜欢的、没选的是不喜欢的；“都不好”两句都不喜欢；“差不多”不算。
+        - 每周改判（41.0）：复核打了 3 分以上、他说“打低了”的是喜欢的；复核打了 4 分以上、他说“打高了”的是不喜欢的
+          （没毛病但他觉得没意思——裁判最需要知道的就是这种）；他说“差不多”的跟着复核的分走。"""
+        c = self.db.conn
+        hi: list[str] = []
+        lo: list[str] = []
+        src = {"score": [0, 0], "pairs": [0, 0], "audit": [0, 0]}
+
+        def ok(t: str, lo_len: int) -> bool:
+            return lo_len <= len(t) <= 70 and not t.startswith("[")
+
+        def put(text, good: bool, kind: str):
+            t = str(text or "").strip()
+            if not ok(t, 4 if good else 2) or t in hi or t in lo:
+                return
+            (hi if good else lo).append(t)
+            src[kind][0 if good else 1] += 1
         try:
-            rows = self.db.conn.execute(
-                "SELECT said, score FROM qq_human_score WHERE group_id=? AND (src='' OR src IS NULL) AND (score>=4 OR score<=2) "
-                "ORDER BY ts DESC LIMIT 200", (gid,)).fetchall()
+            for r in c.execute("SELECT said, score FROM qq_human_score WHERE group_id=? AND (src='' OR src IS NULL) AND (score>=4 OR score<=2) "
+                               "ORDER BY ts DESC LIMIT 200", (gid,)).fetchall():
+                put(r["said"], int(r["score"]) >= 4, "score")
         except Exception:  # noqa: BLE001
-            return ""
-        hi = [str(r["said"]).strip() for r in rows if int(r["score"]) >= 4 and 4 <= len(str(r["said"]).strip()) <= 70
-              and not str(r["said"]).startswith("[")]
-        lo = [str(r["said"]).strip() for r in rows if int(r["score"]) <= 2 and 2 <= len(str(r["said"]).strip()) <= 70
-              and not str(r["said"]).startswith("[")]
+            pass
+        try:                                             # 二选一没存群号：跟着回放记录认群；回放记录过期删了的，只有一个群时才算
+            only = len(getattr(self, "groups", None) or [gid]) == 1
+            for r in c.execute("SELECT p.a, p.b, p.choice, (SELECT t.group_id FROM qq_trace t WHERE t.trace=p.trace LIMIT 1) AS g "
+                               "FROM qq_pairs p WHERE p.choice IN (0, 1, -1) ORDER BY p.ts DESC LIMIT 300").fetchall():
+                if not (int(r["g"] or 0) == gid or (r["g"] is None and only)):
+                    continue
+                try:
+                    ta, tb = (" / ".join(str(x) for x in json.loads(r[k] or "[]")) for k in ("a", "b"))
+                except (ValueError, TypeError):
+                    continue
+                ch = int(r["choice"])
+                put(ta, ch == 0, "pairs")
+                put(tb, ch == 1, "pairs")
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            for r in c.execute("SELECT said, claude, verdict FROM qq_audit WHERE group_id=? ORDER BY ts DESC LIMIT 200", (gid,)).fetchall():
+                sc, v = int(r["claude"] or 0), str(r["verdict"] or "")
+                if (v == "low" and sc >= 3) or (v == "ok" and sc >= 4):
+                    put(r["said"], True, "audit")
+                elif (v == "high" and sc >= 4) or (v == "ok" and sc <= 2):
+                    put(r["said"], False, "audit")
+        except Exception:  # noqa: BLE001
+            pass
+        return hi, lo, src
+
+    def taste_block(self, gid: int, like: int = 3, dislike: int = 2) -> str:
+        """40.0 群主自己点过的句子，给裁判当口味样本：喜欢的几句、不喜欢的几句，每小时换一批（来源见 taste_pool）。喜欢的不到 3 句就不给。"""
+        hi, lo, _ = self.taste_pool(gid)
         if len(hi) < 3:
             return ""
         rnd = random.Random(int(time.time() // 3600) * 1000 + gid % 1000)
@@ -368,18 +414,16 @@ class ChooseMixin:
                 + ("\n# 给过低分的几句\n" + "\n".join(f"- {x}" for x in lo) if lo else ""))
 
     def taste_stats(self, gid: int) -> dict:
-        """40.1 小屋“给她的话打分”那张卡片上写的：你亲手打过多少句、高分低分各多少、最近一次是哪天、裁判那边现在用不用得上。"""
+        """40.1 小屋“给她的话打分”那张卡片上写的：你亲手打过多少句、喜欢 / 不喜欢的各多少（41.0 连二选一、每周改判一起算）、
+        最近一次是哪天、裁判那边现在用不用得上。"""
         try:
-            rows = self.db.conn.execute("SELECT said, score, ts FROM qq_human_score WHERE group_id=? AND (src='' OR src IS NULL)",
-                                        (gid,)).fetchall()
+            rows = self.db.conn.execute("SELECT ts FROM qq_human_score WHERE group_id=? AND (src='' OR src IS NULL)", (gid,)).fetchall()
         except Exception:  # noqa: BLE001
             rows = []
-        ok = [r for r in rows if not str(r["said"] or "").startswith("[")]
-        hi = sum(1 for r in ok if int(r["score"] or 0) >= 4 and 4 <= len(str(r["said"]).strip()) <= 70)
-        lo = sum(1 for r in ok if int(r["score"] or 0) <= 2 and 2 <= len(str(r["said"]).strip()) <= 70)
+        hi, lo, src = self.taste_pool(gid)
         off = not self.gk(gid).get("judge_taste", True)
-        return {"n": len(rows), "hi": hi, "lo": lo, "last": max((float(r["ts"] or 0) for r in rows), default=0.0),
-                "off": off, "on": hi >= 3 and not off}
+        return {"n": len(rows), "hi": len(hi), "lo": len(lo), "last": max((float(r["ts"] or 0) for r in rows), default=0.0),
+                "src": {k: {"hi": v[0], "lo": v[1]} for k, v in src.items()}, "off": off, "on": len(hi) >= 3 and not off}
 
     async def choose(self, gid: int, cands: list[list[str]], *, recent: list[str], sim: float, qargs: dict, focus=None,
                      target_uid=None, target_row: dict | None = None, mentioned: bool = False, web: str = "",
@@ -417,7 +461,7 @@ class ChooseMixin:
         burst = (self.burst_len(gid) if by_turn and hasattr(self, "burst_len") else {}) or {}
         for n, r in enumerate(ok, 1):
             jc = (j.get("cands") or {}).get(n)
-            jp, jh = judge_penalty(jc, float(g.get("rank_step", 0.7) or 0), float(g.get("empty_pen", 0.8) or 0))
+            jp, jh = judge_penalty(jc, float(g.get("rank_step", 0.7) or 0))
             if jc and "adds" in jc:
                 r["adds"] = jc["adds"]
             if jc and "pos" in jc:                         # 40.1 小屋的“每一轮”页要看：排第几、底分几分

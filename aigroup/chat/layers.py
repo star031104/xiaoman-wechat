@@ -1,12 +1,12 @@
 """GroupChat 的 34 个 Mixin 按“她怎么过一天”分成 7 层（35.0 起；37.0 把按版本号起名的六个文件改成按功能起名）。
 
-  看到   Senses     收消息、补历史、看图看视频听语音、点开链接、刷到的东西（ingest、feed、vision）
+  看到   Senses     收消息、补历史、看图看视频听语音、点开链接、刷到的东西、被叫到才打开的文件（ingest、feed、vision、files）
   时机   Timing     攒一批 → 读局面 → 算该不该说 → 冷场冒泡、等等再说、说多了收着
                     （idle、listener、pacing 攒批、restraint 安静期和额度、room 局面判断、followups 约定和打气、empathy 读情绪）
   说话   Voice      拼提示词 → 问大模型（写 3 句）→ 每句过规则、挑一句 → 发出去、记账（prompt、speak、checks、choose、slips、outbox、promise、meme）
   身份   Identity   人设 v2、关系四档、按钮梗、情绪、想念（character）+ 她自己的经历（autobio）+ 人物慢慢长（grow）
   关系   Social     群友画像、熟悉度、关系网、像人指标（people、social、insight、humane）
-  记忆   Recall     整理印象 / 记的事、带出处的摘要、说话风格（digest、episodes、style）
+  记忆   Recall     整理印象 / 记的事、带出处的摘要、说话风格、“刚才聊了啥”（digest、episodes、style、recap）
   工具   Tools      联网查资料、研究员、看效果、每周评测、影子对比、运维体检（net、agent、feedback、eval、shadow、ops）
 
 37.0 改名对照（只改名字，方法一个没动）：v33 → character、v35 → pacing、v352 → restraint、v36 → room、
@@ -25,6 +25,7 @@ from aigroup.chat.choose import ChooseMixin
 from aigroup.chat.empathy import EmpathyMixin
 from aigroup.chat.feed import FeedMixin
 from aigroup.chat.feedback import FeedbackMixin
+from aigroup.chat.files import FilesMixin
 from aigroup.chat.followups import FollowupsMixin
 from aigroup.chat.grow import GrowMixin
 from aigroup.chat.humane import HumaneMixin
@@ -37,6 +38,7 @@ from aigroup.chat.outbox import OutboxMixin
 from aigroup.chat.pacing import PacingMixin
 from aigroup.chat.prompt import PromptMixin
 from aigroup.chat.promise import PromiseMixin
+from aigroup.chat.recap import RecapMixin
 from aigroup.chat.restraint import RestraintMixin
 from aigroup.chat.room import RoomMixin
 from aigroup.chat.slips import SlipsMixin
@@ -54,8 +56,8 @@ from aigroup.memory.style import StyleMixin
 from aigroup.net.knowledge import NetMixin
 
 
-class Senses(FeedMixin, IngestMixin, VisionMixin):
-    """看到：收消息（ingest）、刷到的候选（feed）、看图（vision，38.2）。"""
+class Senses(FeedMixin, IngestMixin, VisionMixin, FilesMixin):
+    """看到：收消息（ingest）、刷到的候选（feed）、看图（vision，38.2）、被叫到才打开的文件（files，41.0）。"""
 
 
 class Timing(IdleMixin, ListenerMixin, PacingMixin, RestraintMixin, RoomMixin, FollowupsMixin, EmpathyMixin):
@@ -75,8 +77,8 @@ class Social(PeopleMixin, SocialMixin, InsightMixin, HumaneMixin):
     """关系：群友画像（people）、熟悉度（social）、关系网（insight）、像人指标（humane）。"""
 
 
-class Recall(DigestMixin, EpisodesMixin, StyleMixin):
-    """记忆：整理印象和记的事（digest）、带出处的摘要（episodes）、说话风格（style）。"""
+class Recall(DigestMixin, EpisodesMixin, StyleMixin, RecapMixin):
+    """记忆：整理印象和记的事（digest）、带出处的摘要（episodes）、说话风格（style）、有人问错过了什么时翻给她看（recap，41.0）。"""
 
 
 class Tools(NetMixin, AgentMixin, DeepMixin, FeedbackMixin, EvalMixin, ShadowMixin, OpsMixin):

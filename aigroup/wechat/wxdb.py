@@ -300,6 +300,8 @@ class WxMsg:
     video: str = ""                  # 35.0 视频消息：msg/video/年-月/<这个>.mp4 / <这个>_thumb.jpg
     cover: str = ""                  # 39.1 视频号卡片：封面图的地址（腾讯的图床，直接能下）
     card_id: str = ""                # 39.1 视频号卡片：这条内容的编号（同一条只看一次封面）
+    file: str = ""                   # 41.0 文件消息：文件名（本地在 msg/file/年-月/<这个名字>）
+    file_size: int = 0               # 41.0 文件多大（字节，卡片里写的）
 
     @property
     def mid(self) -> int:
@@ -379,6 +381,9 @@ def fill(m: WxMsg) -> None:
             m.text = f"[分享：{title[:60]}]" if title else "[链接]"
         elif at == 6:
             m.text = f"[文件:{title}]"
+            m.file = title
+            size = xml_tag(top, "totallen")
+            m.file_size = int(size) if size.isdigit() else 0
         elif at in (33, 36, 44):
             m.link = weapp_link(top)                         # 39.1 B 站小程序：路径里的 BV 号
             m.text = f"[小程序：{title[:40]}]" if title else "[小程序]"

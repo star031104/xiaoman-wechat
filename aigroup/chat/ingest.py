@@ -120,17 +120,99 @@ class IngestMixin:
         name = clean_name((sender.get("card") or sender.get("nickname") or str(uid)).strip())
         f = flatten(ev.get("message"), self.ob.self_id, self.names(gid, members=True))
         text = clean_member_text(f.text)        # 换行、伪造的“#编号 你：”“（系统：”都洗掉
-        if ("小本本" in text and ("/" in text or "／" in text) and hasattr(self, "notebook_cmd")
-                and await self.notebook_cmd(gid, uid, name, text, ev.get("message_id"))):
-            return                                  # 33.0 /小本本：查她记的事
-        if ("/" in text or "／" in text) and hasattr(self, "control_cmd") \
-                and await self.control_cmd(gid, uid, name, text, ev.get("message_id")):
-            return                                  # 32.0 管理员的 /stop、/go、/状态：照做，不拿去接话
-        if ("记录" in text and hasattr(self, "records_cmd")
-                and await self.records_cmd(gid, uid, name, text, ev.get("message_id"))):
-            return                                  # 35.0 /我的记录、/删除我的记录 确认（谁发的管谁的）
+        if await self._ev_commands(gid, uid, name, text, ev.get("message_id")):
+            return
         called = self._called(text)             # 只看他自己打的字（不看引用的内容、图片描述）
         st = self._st(gid)
+        text, img_rec = await self._ev_media(gid, uid, name, f, text)
+        reply_to_her = False
+        own = text                                  # 39.1 他自己发的（不含下面加的引用前缀）：链接只从这里找
+        if f.reply_id:
+            row = self.db.conn.execute(
+                "SELECT content, role FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? ORDER BY id DESC LIMIT 1",
+                (gid, f.reply_id)).fetchone()
+            if row:
+                reply_to_her = row["role"] == "assistant"
+                who = "你" if reply_to_her else "别人"
+                text = f"[回复{who}的「{clean_member_text(row['content'], 30)}」] " + text
+        if not text:
+            return
+        if f.links or "http" in own or "BV" in own:        # 群友发的链接：点开看看（最多等十几秒）
+            # 39.1 以前连引用前缀一起找：被引用的那句只留 30 个字，里面的网址是半截的，读了只会“没打开”
+            desc = await self.read_links(own, list(f.links))
+            if desc:
+                text = f"{text} {desc}"
+                if self.g.get("remember_web", True):
+                    self.learn_link(gid, desc)
+        mentioned = f.mentioned or reply_to_her or called or bool(ev.get("_poke"))
+        if hasattr(self, "button_hit") and self.button_hit(gid, uid, clean_member_text(f.text), to_her=bool(mentioned)):
+            mentioned = True                        # 33.0 按钮梗被按了：一定有反应
+        if hasattr(self, "talk_control"):
+            tn = self.talk_control(gid, uid, text, bool(mentioned) or bool(st.last_reply_ts and time.time() - st.last_reply_ts < 60))
+            if tn:
+                st.talk_note = tn
+        if hasattr(self, "huh_signal"):
+            self.huh_signal(gid, uid, clean_member_text(f.text), raw=text)       # 23.1 “？”“你为什么要回答两次”：先安静会儿
+        if hasattr(getattr(self, "links", None), "take_videos") and hasattr(self, "watch_video"):
+            for v in self.links.take_videos():                       # 4.4 B 站视频：点开看（字幕、弹幕、热评）
+                task = self._spawn(self.watch_video(gid, v, mentioned, name, mid=ev.get("message_id")))
+                if hasattr(self, "note_watching"):                   # 39.1 叫她看的：回话那边等看完再回
+                    self.note_watching(gid, v, task, ev.get("message_id"), name, to_her=bool(mentioned))
+        meta = self._ev_address(gid, uid, name, f, text, st, bool(mentioned), reply_to_her)
+        if f.mentioned:
+            text = "@你 " + text
+        now = time.time()
+        if not st.pending or st.pending.done():
+            st.batch_start_prev_ts = st.last_msg_ts
+            st.batch_texts = []
+            st.batch_first_ts = now
+        mid_row = self._record(gid, uid, name, text, ev.get("message_id"), to_her=mentioned, reply_to=f.reply_id)
+        if img_rec is not None and hasattr(self, "after_image"):
+            self.after_image(gid, mid_row, img_rec, f.images[0], name, uid)      # 38.2 存细节；缩略图排队补原图
+        if getattr(f, "files", None) and hasattr(self, "note_file"):
+            self.note_file(gid, mid_row, uid, name, f.files[0])                  # 41.0 文件：只记一笔，被叫到才打开
+        st.batch_texts.append((ev.get("message_id"), uid, text, meta))
+        st.last_msg_ts = now
+        if self.mood is not None:
+            self.mood.on_message(gid, name, clean_member_text(f.text), mentioned)     # 用他自己打的字（不含引用的她的话）
+        if mentioned:
+            self.note_mention(uid)
+            st.batch_mentioned = True
+            st.batch_trigger = ev.get("message_id")
+            st.batch_who = name
+            st.batch_callers.append((name, clean_member_text(f.text, 40)))
+            st.to_her_ts = now
+        if uid == self.owner_id:
+            st.batch_owner = True
+        if f.stickers and self.gk(gid).get("stickers", True):
+            self._spawn(self._collect_sticker(gid, uid, f.stickers[0], (f.sticker_files or [""])[0], mid_row))
+        self._count_for_digest(gid)
+        if hasattr(self, "maybe_where"):
+            self.maybe_where(gid, uid, clean_member_text(f.text))     # 4.4 “我在珠海出差”：记下他在哪
+        if hasattr(self, "maybe_fix"):
+            self.maybe_fix(gid, uid, clean_member_text(f.text))       # 被纠正了：对一下她记的知识
+        if st.speaking:
+            return                                  # 她正在说：不打断，说完会接着看这批新消息
+        if st.pending and not st.pending.done():
+            st.pending.cancel()
+        st.pending = self._spawn(self._after_wait(gid))
+
+    async def _ev_commands(self, gid: int, uid: int, name: str, text: str, mid) -> bool:
+        """41.0 从 on_event 拆出来：这句是不是一条命令（/小本本、管理员的 /stop /go、/我的记录）。是就照做，返回 True，不拿去接话。"""
+        if ("小本本" in text and ("/" in text or "／" in text) and hasattr(self, "notebook_cmd")
+                and await self.notebook_cmd(gid, uid, name, text, mid)):
+            return True                                  # 33.0 /小本本：查她记的事
+        if ("/" in text or "／" in text) and hasattr(self, "control_cmd") \
+                and await self.control_cmd(gid, uid, name, text, mid):
+            return True                                  # 32.0 管理员的 /stop、/go、/状态：照做，不拿去接话
+        if ("记录" in text and hasattr(self, "records_cmd")
+                and await self.records_cmd(gid, uid, name, text, mid)):
+            return True                                  # 35.0 /我的记录、/删除我的记录 确认（谁发的管谁的）
+        return False
+
+    async def _ev_media(self, gid: int, uid: int, name: str, f, text: str) -> tuple[str, dict | None]:
+        """41.0 从 on_event 拆出来：这条消息里的图、视频、视频号封面、表情包、语音，看得了的看一下，把看到的写回那句话里。
+        返回（改过的那句话，图片的识别记录——没有图就是 None）。"""
         img_rec = None
         if f.images and self.gk(gid).get("see_images") and self.brain.llm.vision:
             try:                                    # 38.2 看图 2.0：结构化地看，细节存 qq_images（chat/vision.py）
@@ -168,39 +250,11 @@ class IngestMixin:
             heard = await self._hear(f.record, getattr(f, "record_url", None))     # 13.0 听懂语音（免费的 SenseVoice）
             if heard:
                 text = text.replace("[语音]", clean_member_text(heard, 160), 1)
-        reply_to_her = False
-        own = text                                  # 39.1 他自己发的（不含下面加的引用前缀）：链接只从这里找
-        if f.reply_id:
-            row = self.db.conn.execute(
-                "SELECT content, role FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? ORDER BY id DESC LIMIT 1",
-                (gid, f.reply_id)).fetchone()
-            if row:
-                reply_to_her = row["role"] == "assistant"
-                who = "你" if reply_to_her else "别人"
-                text = f"[回复{who}的「{clean_member_text(row['content'], 30)}」] " + text
-        if not text:
-            return
-        if f.links or "http" in own or "BV" in own:        # 群友发的链接：点开看看（最多等十几秒）
-            # 39.1 以前连引用前缀一起找：被引用的那句只留 30 个字，里面的网址是半截的，读了只会“没打开”
-            desc = await self.read_links(own, list(f.links))
-            if desc:
-                text = f"{text} {desc}"
-                if self.g.get("remember_web", True):
-                    self.learn_link(gid, desc)
-        mentioned = f.mentioned or reply_to_her or called or bool(ev.get("_poke"))
-        if hasattr(self, "button_hit") and self.button_hit(gid, uid, clean_member_text(f.text), to_her=bool(mentioned)):
-            mentioned = True                        # 33.0 按钮梗被按了：一定有反应
-        if hasattr(self, "talk_control"):
-            tn = self.talk_control(gid, uid, text, bool(mentioned) or bool(st.last_reply_ts and time.time() - st.last_reply_ts < 60))
-            if tn:
-                st.talk_note = tn
-        if hasattr(self, "huh_signal"):
-            self.huh_signal(gid, uid, clean_member_text(f.text), raw=text)       # 23.1 “？”“你为什么要回答两次”：先安静会儿
-        if hasattr(getattr(self, "links", None), "take_videos") and hasattr(self, "watch_video"):
-            for v in self.links.take_videos():                       # 4.4 B 站视频：点开看（字幕、弹幕、热评）
-                task = self._spawn(self.watch_video(gid, v, mentioned, name, mid=ev.get("message_id")))
-                if hasattr(self, "note_watching"):                   # 39.1 叫她看的：回话那边等看完再回
-                    self.note_watching(gid, v, task, ev.get("message_id"), name, to_her=bool(mentioned))
+        return text, img_rec
+
+    def _ev_address(self, gid: int, uid: int, name: str, f, text: str, st, mentioned: bool, reply_to_her: bool) -> dict:
+        """41.0 从 on_event 拆出来：这句是冲谁说的——@ 了别人、在回别人、在接她刚才的话（搭话）、没 @ 她但多半是冲她说的 / 在说她。
+        返回这条消息的标记（at_other / reply_other / sticker / guess）；顺手记下谁 @ 了谁、这一批要不要一定看一眼。"""
         at_ids = [q for q in f.ats if q != "all"]
         if at_ids and hasattr(self, "note_at"):
             self.note_at(gid, uid, at_ids)                   # 35.2 P4 记下谁 @ 了谁：被 @ 的人接着回“好”是在回他
@@ -234,41 +288,7 @@ class IngestMixin:
                 meta["guess"] = how
                 tlog.info("群 %s：%s 这句%s：%s", gid, name, "多半是在跟她说" if how == "to" else "在说她",
                          clean_member_text(f.text, 40))
-        if f.mentioned:
-            text = "@你 " + text
-        now = time.time()
-        if not st.pending or st.pending.done():
-            st.batch_start_prev_ts = st.last_msg_ts
-            st.batch_texts = []
-            st.batch_first_ts = now
-        mid_row = self._record(gid, uid, name, text, ev.get("message_id"), to_her=mentioned, reply_to=f.reply_id)
-        if img_rec is not None and hasattr(self, "after_image"):
-            self.after_image(gid, mid_row, img_rec, f.images[0], name, uid)      # 38.2 存细节；缩略图排队补原图
-        st.batch_texts.append((ev.get("message_id"), uid, text, meta))
-        st.last_msg_ts = now
-        if self.mood is not None:
-            self.mood.on_message(gid, name, clean_member_text(f.text), mentioned)     # 用他自己打的字（不含引用的她的话）
-        if mentioned:
-            self.note_mention(uid)
-            st.batch_mentioned = True
-            st.batch_trigger = ev.get("message_id")
-            st.batch_who = name
-            st.batch_callers.append((name, clean_member_text(f.text, 40)))
-            st.to_her_ts = now
-        if uid == self.owner_id:
-            st.batch_owner = True
-        if f.stickers and self.gk(gid).get("stickers", True):
-            self._spawn(self._collect_sticker(gid, uid, f.stickers[0], (f.sticker_files or [""])[0], mid_row))
-        self._count_for_digest(gid)
-        if hasattr(self, "maybe_where"):
-            self.maybe_where(gid, uid, clean_member_text(f.text))     # 4.4 “我在珠海出差”：记下他在哪
-        if hasattr(self, "maybe_fix"):
-            self.maybe_fix(gid, uid, clean_member_text(f.text))       # 被纠正了：对一下她记的知识
-        if st.speaking:
-            return                                  # 她正在说：不打断，说完会接着看这批新消息
-        if st.pending and not st.pending.done():
-            st.pending.cancel()
-        st.pending = self._spawn(self._after_wait(gid))
+        return meta
 
     async def catch_up(self):
         """连上 NapCat 后，把她不在时（程序重启、电脑关机、掉线）群里说的话补进记录：
@@ -347,6 +367,8 @@ class IngestMixin:
                 text = "@你 " + text
             row_id = self._record(gid, uid, name, text, m.get("message_id"), to_her=mentioned, reply_to=f.reply_id, ts=ts)
             n += 1
+            if getattr(f, "files", None) and hasattr(self, "note_file"):
+                self.note_file(gid, row_id, uid, name, f.files[0])    # 41.0 她不在时发的文件：也记一笔（被叫到才打开）
             if f.images and self.gk(gid).get("see_images") and self.brain.llm.vision and now - ts < 12 * 3600:
                 imgs.append((row_id, f.images[0], name, uid, ts))     # 38.2 她不在时发的图：补完消息后在后台看
             if now - ts < 12 * 3600 and (f.links or getattr(f, "videos", None) or getattr(f, "covers", None)

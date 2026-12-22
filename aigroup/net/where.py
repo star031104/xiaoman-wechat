@@ -6,9 +6,11 @@
 - 两种：住的地方（base：住、上学、工作的城市，一直记着）和这几天在的地方（trip：出差、旅游、回老家，到日子就忘）
 - 天气：Open-Meteo（不用 Key），每个城市一小时查一次
 - 小屋“她的日子”里能看到、能改、能删
+- 41.0 查不到时：隔一秒半再试一次；还不行就用上一次查到的（6 小时以内的，标上是几小时前查的），都没有才算没查到
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -55,11 +57,27 @@ class Where:
         self._wx: dict[str, tuple[float, dict | None]] = {}
 
     # ---------------- 坐标、天气 ----------------
-    async def _get(self, url: str, params: dict) -> dict:
+    RETRY_WAIT = 1.5            # 第一次没查到，隔这么久再试一次
+    STALE_OK = 6 * 3600         # 两次都没查到：这么久以内查到过的还能用
+
+    async def _get_once(self, url: str, params: dict) -> dict:
         async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "xiaoman-wechat (friend bot)"}) as c:
             r = await c.get(url, params=params)
             r.raise_for_status()
             return r.json()
+
+    async def _get(self, url: str, params: dict) -> dict:
+        """41.0 多试一次：Open-Meteo 从国内连偶尔超时，隔一秒半再试多半就好了（以前一次不成就算没查到，10 分钟后才再查）。
+        请求本身不对（4xx）不重试。"""
+        try:
+            return await self._get_once(url, params)
+        except httpx.HTTPStatusError as e:
+            if e.response is not None and 400 <= e.response.status_code < 500 and e.response.status_code != 429:
+                raise
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(self.RETRY_WAIT)
+        return await self._get_once(url, params)
 
     async def geocode(self, city: str) -> dict | None:
         """城市名 → {name, lat, lon, admin}。中文名会同时查“XX”和“XX市”，挑人口最多的那个（避免查到同名的村子）。"""
@@ -102,6 +120,13 @@ class Where:
                 "current": "temperature_2m,weather_code",
                 "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"})
         except Exception as e:  # noqa: BLE001
+            old = (getattr(self, "_wx_good", None) or {}).get(key)
+            if old and time.time() - float(old.get("ts") or 0) < self.STALE_OK:
+                # 41.0 试了两次都没查到：先用上一次查到的，标上是多久以前的；10 分钟后再去查新的
+                w = {**old, "stale": True, "age_h": round((time.time() - float(old["ts"])) / 3600, 1)}
+                log.info("查天气失败（%s），先用 %.1f 小时前查到的", e, w["age_h"])
+                self._wx[key] = (time.time() - 3000, w)
+                return w
             log.info("查天气失败：%s", e)
             self._wx[key] = (time.time() - 3000, None)       # 10 分钟后再试
             return None
@@ -116,6 +141,9 @@ class Where:
         w = {"now": f"{WMO.get(int(cur.get('weather_code') or 0), '多云')} {round(cur.get('temperature_2m') or 0)}°C",
              "today": day(0), "tomorrow": day(1), "ts": time.time()}
         self._wx[key] = (time.time(), w)
+        if not hasattr(self, "_wx_good"):
+            self._wx_good = {}
+        self._wx_good[key] = w                               # 最近一次查到的（查不到时兜底）
         return w
 
     @staticmethod
@@ -140,6 +168,9 @@ class Where:
         if not w:
             return ""
         t, m = w["today"], w["tomorrow"]
+        if w.get("stale"):                                   # 用的是早先查到的：不说“现在”，说清是多久以前的
+            return (f"（{w.get('age_h', '几')} 小时前查的）今天{t['text']} {t['min']}~{t['max']}°C；"
+                    f"明天{m['text']} {m['min']}~{m['max']}°C")
         return f"现在{w['now']}；今天{t['text']} {t['min']}~{t['max']}°C；明天{m['text']} {m['min']}~{m['max']}°C"
 
     # ---------------- 记位置 ----------------

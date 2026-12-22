@@ -27,8 +27,9 @@ class ImageGen:
         profiles = llm.get("profiles") or {}
         keys = dict(cfg.get("keys") or {})
         self.chain = []
+        from aigroup.llm.models import pay_allowed
         for n in ((llm.get("routes") or {}).get(route) or []):
-            if n in profiles:
+            if n in profiles and pay_allowed(llm, profiles[n]):          # 41.0 llm.paid_ok：收费的画图接口不用（没接口就不画）
                 p = dict(profiles[n], name=n)
                 p["api_key"] = p.get("api_key") or keys.get(p.get("key") or "", "")
                 self.chain.append(p)

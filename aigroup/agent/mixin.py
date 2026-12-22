@@ -636,6 +636,13 @@ class AgentMixin:
                     reused_l.append(blk)
                 continue
             if name == "research" and str(args.get("depth") or "") == "report" and str(args.get("goal") or "").strip():
+                ask = str(args.get("ask") or "").strip()[:80]
+                if ask and deep_on and mentioned and self.deep_may_ask(gid, int(asker["user_id"] or 0)):
+                    # 41.0 题目缺了查不下去的东西：先问他一句（同一个人 15 分钟里只问一次），不开始查、不占今天的次数
+                    from aigroup.agent.deep import deep_ask_block
+                    reused_l.append(deep_ask_block(str(args["goal"]).strip()[:160], ask))
+                    self._spawn(self.deep_ask_wait(gid, str(args["goal"]).strip()[:160], dict(asker)))    # 他不接话也不干等
+                    continue
                 blk = self.deep_start(gid, str(args["goal"]).strip()[:160], dict(asker), mentioned) if deep_on else None
                 if blk is not None:                       # 40.0 认真查：后台跑，这一轮她先回一句
                     reused_l.append(blk)
@@ -655,6 +662,19 @@ class AgentMixin:
                 acts.append(self.remind_list(gid))
             elif name == "reminder_cancel":
                 acts.append(self.remind_cancel(gid, args))
+        if researches and reports and mentioned:
+            # 41.0 追问补查：他追问的是认真查过的那件事，路由又要再查一点 → 报告也给她（没给的话补上），
+            # 补查的题目里写明“报告里有的不用再查”——以前这种追问只拿到新查的那一小块，报告里现成的答不上
+            from aigroup.agent.deep import DEEP_ASK, deep_block
+            had = next((b for b in reused_l if "认真查过的（报告还在" in b), None)
+            hit = None if had or any(DEEP_ASK in b for b in reused_l) else self.deep_match(gid, str(asker["content"] or ""))
+            if hit is not None:
+                reused_l.insert(0, deep_block(hit, fresh=False))
+            if had or hit is not None:
+                title = ((hit or {}).get("report") or {}).get("title") or (hit or {}).get("goal") or "之前那份报告"
+                for r in researches:
+                    r["goal"] = (str(r.get("goal") or "").strip()[:100]
+                                 + f"（接着之前认真查过的《{str(title)[:20]}》追问的：报告里已经有的不用再查，只查这一点）")
         parts = list(reused_l)
         if acts:
             parts.append("# 你刚办的事（回话时顺口确认一下，时间说清楚；没办成的就说没办成）\n" + "\n".join(f"- {a}" for a in acts))

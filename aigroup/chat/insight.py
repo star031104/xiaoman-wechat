@@ -28,6 +28,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 log = logging.getLogger("aigroup.group")
+LABEL_NB_MIN_ACC = 0.75      # 你标的“像不像”训出来的小分类器，留出集准确率到这个数才用（41.0 起是常量）
 
 EXP_PROMPT = """你是{me}。下面是这两周你在群里对「{name}」说的话，和他 / 大家有没有接（接了 = 有人回你、他回你或者顺着聊；冷场 = 没人理）。
 {profile}
@@ -468,7 +469,7 @@ class InsightMixin:
 
     def label_prob(self, gid: int, feats: dict | None, now: float | None = None) -> float | None:
         m = self.db.get("label_nb")
-        if not m or float(m.get("acc") or 0) < float(self.gk(gid).get("label_nb_min_acc", 0.75)):
+        if not m or float(m.get("acc") or 0) < LABEL_NB_MIN_ACC:
             return None
         toks = self._label_tokens(gid, now or time.time(), feats)
         s = {y: float(m["lp"][y]) + sum(float(m["ll"][y].get(w, m["unk"][y])) for w in toks) for y in ("0", "1")}

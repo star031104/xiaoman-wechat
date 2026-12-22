@@ -604,7 +604,7 @@ def test_review_can_note_how_much_it_adds(cfg, brain):
                                       {"msg": ids[2], "score": 3}, {"msg": ids[2], "score": 3, "adds": 7}]})
     rows = {r["msg_id"]: r for r in gc.db.conn.execute("SELECT msg_id, score, adds, rubric FROM qq_human_score").fetchall()}
     assert rows[ids[0]]["adds"] == 2 and rows[ids[1]]["adds"] == 0 and rows[ids[2]]["adds"] is None     # 不写也行；写错的那条没收
-    assert rows[ids[0]]["rubric"] == R.RUBRIC == "39.0"                        # 1~5 分的口径没动
+    assert rows[ids[0]]["rubric"] == R.RUBRIC == "40.0"                        # 41.0 口径和四条原则对齐，升到 40.0
     q = quality(gc.db, GROUP, time.time() - 3600, time.time() + 1)
     assert q["adds_n"] == 2 and q["adds_avg"] == 1.0 and q["adds_zero"] == 1 and q["avg"] == 3.33
 
@@ -651,3 +651,42 @@ def test_alt_candidates_are_standalone(cfg, brain):
     assert "能单独发出去的完整回复" in fmt and "最后只会发其中一种" in fmt and "换一个切入点" in fmt
     gc.g["cand_style"] = "classic"
     assert "能单独发出去的完整回复" not in gc._plan_format(GROUP, brain.persona, True)     # 39.x 的写法原样
+
+
+def test_taste_pool_also_uses_pairs_and_weekly_audit(cfg, brain):
+    """41.0 裁判的口味样本：打分之外，二选一选中的 / 没选的、每周改判里“打低了 / 打高了”的也算。"""
+    import json as _json
+    from aigroup.chat.trace import SCHEMA as TRACE_SCHEMA
+    from aigroup.eval import audit, calib
+    gc, _ = _gc(cfg, brain)
+    c = gc.db.conn
+    c.executescript(TRACE_SCHEMA)
+    c.executescript(calib.SCHEMA)
+    c.executescript(audit.SCHEMA)
+    now = time.time()
+    c.execute("INSERT INTO qq_human_score(trace, group_id, said, score, ts) VALUES ('s1', ?, '这把他那个闪光弹全队都瞎了', 5, ?)", (GROUP, now))
+    # 二选一：选了 a（b 就是不喜欢的）；“都不好”两句都不喜欢；“差不多”不算；别的群的不算
+    c.execute("INSERT INTO qq_trace(trace, ts, group_id) VALUES ('t1', ?, ?)", (now, GROUP))
+    c.execute("INSERT INTO qq_trace(trace, ts, group_id) VALUES ('t2', ?, ?)", (now, GROUP + 1))
+    for tr, a, b, ch in (("t1", ["他那波残局打得真稳"], ["哈哈哈确实"], 0), ("gone", ["你这个预算买二手更划算"], ["可以的"], 0),
+                         ("t2", ["别的群里喜欢的一句话"], ["别的群里不喜欢的"], 0), ("t3", ["两句都不行的第一句"], ["两句都不行的第二句"], -1),
+                         ("t4", ["差不多的一句话啊"], ["差不多的另一句"], 2)):
+        c.execute("INSERT INTO qq_pairs(trace, a, b, sent, choice, ts) VALUES (?,?,?,?,?,?)",
+                  (tr, _json.dumps(a, ensure_ascii=False), _json.dumps(b, ensure_ascii=False), 0, ch, now))
+    c.execute("INSERT INTO qq_trace(trace, ts, group_id) VALUES ('t3', ?, ?)", (now, GROUP))
+    c.execute("INSERT INTO qq_trace(trace, ts, group_id) VALUES ('t4', ?, ?)", (now, GROUP))
+    # 每周改判：复核 3 分他说打低了 → 喜欢；复核 4 分他说打高了 → 不喜欢；复核 5 分他说差不多 → 喜欢
+    for tr, said, sc, v in (("a1", "这图是把显示器调成护眼模式了吧", 3, "low"), ("a2", "嗯嗯有道理确实是这样", 4, "high"),
+                            ("a3", "三块钱的面包敢卖三十", 5, "ok")):
+        c.execute("INSERT INTO qq_audit(group_id, trace, said, claude, verdict, ts) VALUES (?,?,?,?,?,?)", (GROUP, tr, said, sc, v, now))
+    c.commit()
+    hi, lo, src = gc.taste_pool(GROUP)
+    assert set(hi) == {"这把他那个闪光弹全队都瞎了", "他那波残局打得真稳", "你这个预算买二手更划算", "这图是把显示器调成护眼模式了吧", "三块钱的面包敢卖三十"}
+    assert set(lo) == {"哈哈哈确实", "可以的", "两句都不行的第一句", "两句都不行的第二句", "嗯嗯有道理确实是这样"}
+    assert src == {"score": [1, 0], "pairs": [2, 4], "audit": [2, 1]}
+    blk = gc.taste_block(GROUP)
+    assert blk.startswith("# 这个群的人以前给她打过高分的几句") and "给过低分的几句" in blk
+    st = gc.taste_stats(GROUP)
+    assert st["n"] == 1 and st["hi"] == 5 and st["lo"] == 5 and st["on"] and st["src"]["pairs"] == {"hi": 2, "lo": 4}
+    gc.groups = {GROUP, GROUP + 1}                       # 有两个群：回放记录过期的那对不知道是哪个群的，不算
+    assert "你这个预算买二手更划算" not in gc.taste_pool(GROUP)[0]

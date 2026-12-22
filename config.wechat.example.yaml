@@ -39,6 +39,11 @@ llm:
   temperature: 0.9
   max_tokens: 800
   background_yield_seconds: 25   # 聊天优先：刚聊完的这么多秒内，后台的整理记忆等先等一等，免得抢额度被限流
+  # 41.0（都可以不写；怎么用见 docs/换模型.md）：
+  # paid_ok: [deepseek]          # 只有这几家可以花钱；别家的接口要写 free: true（或者价格全是 0）才用。画图、向量、听写也守这条
+  # retry_last: true             # 路线里最后一个接口超时 / 断线 / 5xx 时等 2 秒再试一次（没有别家备用的时候用）
+  # thinking: {judge: low}       # 给某个用途开 DeepSeek 的思考（room 读局面 / judge 挑句子 / critic 自检 / digest 记忆整理……）；
+  #                              # 默认全不开。先跑 scripts/tier_compare.py 比过再开；小屋“大模型”页也能改
   profiles: {}
   #   手写的话长这样（名字随便起）：
   #   my_model:
@@ -121,7 +126,7 @@ wechat:
     talk_curve: {"09:00-11:59": 0.8, "12:00-13:59": 1.1, "14:00-17:59": 0.9, "18:00-23:59": 1.2}   # 按时段调话量
     quality_check: true          # 发之前检查 AI 腔、越界说法、复读
     candidates: 3                # 38.3 一次写几种说法（接内容 / 接梗或情绪 / 最短的），挑总分最好的（1 = 只写一种）
-    typo_rate: 0.03              # 偶尔打错一个字（typo_fix_chance：补一句“*正确的字”的概率）
+    typo_rate: 0.03              # 偶尔打错一个字（一半的时候会补一句“*正确的字”）
     stickers: true               # 存群里常用的表情包、偶尔发
     memory_recall: true          # 聊到了会想起以前群里的事
     profile_detail: 4            # 提示词里最多写几个人的详细画像
@@ -149,7 +154,6 @@ wechat:
     pitch_queue: true            # 觉得“再等等”的那句先放着，群里停下来再判一次（60~240 秒，过时丢掉）
     borderline_judge: false      # 门控刚过阈值一点点、没人叫她：再问一下便宜模型（23.0 默认关）
     person_card: true            # 在聊的人合成一张 ≤120 字的人卡
-    hard_rules: true             # 四条硬底线：别碰的话题、编线下、说幕后、对方难受时损他
     # 21.1（小屋“性格开关 → 听者与分寸”也能调）：
     listener_mode: "off"          # 独立的听者判插话时机：auto 先只记、和你的标注对得上后自动接管；on / shadow / off
     length_match: true           # 长度靠拢群友
@@ -173,6 +177,16 @@ wechat:
     remember_web: true
     weekly_reflect: true
     memory_embed_model: ""       # 本机向量模型（要装 sentence-transformers）；配了 llm.routes.embed 就走接口（推荐，硅基流动 bge-m3 免费）
+    # 41.0（小屋“性格开关”里也能调前三个）：
+    moment_caps: true            # 先分清这一刻要哪种回应再定条数：没人叫她的接话一轮一条，被叫去查的两三条；false = 40.x
+    recap: true                  # 有人问“刚才聊了啥 / 我错过了什么”：翻聊天记录和现成的摘要给她看
+    file_read: true              # 有人叫她看文件、问她文件里的事才打开；false = 文件一律不看
+    file_ocr: true               # 本机读不了的（扫描件、.doc、.ppt）走 DeepSeek 的 OCR（按页计费，不存文件）；false = 只在本机读
+    feed_explore: true           # “刷到的”每次留一个名额给新方向（兴趣表里靠后的、她最近替群里查过一次的事）
+    deep_clarify: true           # 认真查之前题目缺东西先问一句（同一个人 15 分钟只问一次）
+    review_standby: true         # 每天的记忆复核没跑时，22 点由 DeepSeek 开思考提一遍，只存不写
+    tall_tiles: true             # 竖长的截图切块再认
+    video_per_frame: true        # 群友直接发的视频一帧一张地看（false = 拼成一张拼图）
 
 # ---------------- 联网 ----------------
 net:
@@ -188,6 +202,7 @@ net:
   tavily_extract: true           # 19.3 国内打不开、被拦的网页让 Tavily 去读（一次算一个额度）
   asr: {}                        # 4.4 看 B 站视频时把声音转成文字：默认借你 llm 里硅基流动接口的 Key，用 FunAudioLLM/SenseVoiceSmall；
                                  #     自己写：{base_url: ..., api_key: ${KEY}, model: ..., max_minutes: 20}；enabled: false 关掉
+                                 #     41.0：{provider: deepseek} 用 DeepSeek 自己的听写；开了 llm.paid_ok 而这里的接口不收钱，写 {free: true}
   cookies: {}                    # 可选：要登录才能看的网站，填你自己浏览器里的 cookie，比如 {"zhihu.com": "z_c0=…"}（只用来读群友发的链接）
   links:
     enabled: true                # 读群友发的链接

@@ -55,7 +55,7 @@ class DeepLLM(FakeLLM):
     def tool_profiles(self, role="helper"):
         return ["deepseek"]
 
-    async def chat_tools(self, messages, tools, role="helper", thinking=False, tool_choice=None, max_tokens=4000, effort=None):
+    async def chat_tools(self, messages, tools, role="helper", thinking=False, tool_choice=None, max_tokens=4000, effort=None, **kw):
         names = [t["function"]["name"] for t in tools or []]
         first = str(messages[0].get("content") or "")
         if "research" in names:                                   # 路由
@@ -451,3 +451,89 @@ def test_proxy_hosts_go_through_proxy_first(cfg, monkeypatch):
             pass
         assert order == (["http://127.0.0.1:7890", None] if "x.com" in url else [None, "http://127.0.0.1:7890"])
     assert asked.count("https://x.com/a/status/1") == 1            # 走代理那一趟不看本机解析；直连那一趟照查（查出不是公网就不连）
+
+
+# ---------------- 41.0 先问一句再查、追问补查 ----------------
+def test_clarify_asks_once_then_runs(cfg, brain):
+    """题目缺了查不下去的东西：这一轮只问一句、不开始查、不占今天的次数；同一个人 15 分钟里不再反问。"""
+    from aigroup.agent.deep import DEEP_ACK, DEEP_ASK
+    llm = DeepLLM()
+    gc, ob = _setup(cfg, brain, llm)
+    _run(gc, _msg(FRIEND, "小王", "@你 帮我好好调研一下那个手机", 1))
+    llm.route = msg(calls=[call("research", goal="调研某手机的口碑", depth="report", ask="你说的是哪一款？")])
+    blk = asyncio.run(gc.agent_think(GROUP, True, "小王", 1))
+    assert DEEP_ASK in blk and "你说的是哪一款？" in blk and "不开始查" in blk
+    assert gc.deep_running(GROUP) is None and not gc.db.get(gc._deep_day_key(GROUP))
+    llm.route = msg(calls=[call("research", goal="调研某手机的口碑", depth="report", ask="你说的是哪一款？")])
+    blk2 = asyncio.run(gc.agent_think(GROUP, True, "小王", 1))            # 又来一次（他没说清）：不再问，直接接活
+    assert DEEP_ACK in blk2 and gc.db.get(gc._deep_day_key(GROUP)) == 1
+    for t in list(getattr(gc, "_bg", []) or []):
+        t.cancel()
+
+
+def test_clarify_switch_off(cfg, brain):
+    from aigroup.agent.deep import DEEP_ACK
+    llm = DeepLLM()
+    gc, ob = _setup(cfg, brain, llm, deep_clarify=False)
+    _run(gc, _msg(FRIEND, "小王", "@你 帮我好好调研一下那个手机", 1))
+    llm.route = msg(calls=[call("research", goal="调研某手机的口碑", depth="report", ask="你说的是哪一款？")])
+    assert DEEP_ACK in asyncio.run(gc.agent_think(GROUP, True, "小王", 1))
+    for t in list(getattr(gc, "_bg", []) or []):
+        t.cancel()
+
+
+def test_followup_supplement_gets_report_and_marked_goal(cfg, brain):
+    """追问的那一点报告里没有：路由又要查 → 报告也给她，补查的题目里写明“报告里有的不用再查”。"""
+    llm = DeepLLM()
+    gc, ob = _setup(cfg, brain, llm)
+    gc._deep_save(GROUP, {"ts": time.time() - 3600, "goal": "某模型 X9 的社区评价", "question": "X9 怎么样", "asker": "小王",
+                          "report": {"title": "X9 的评价", "verdict": "写代码变好", "summary": ["榜单 83.3 分"],
+                                     "sections": [], "unknowns": [], "sources": []}, "seconds": 300, "pages": 6})
+    _run(gc, _msg(FRIEND, "小王", "@你 x9 现在多少钱", 1))
+    goals = []
+
+    async def research(gid, goal, depth, mentioned, **kw):
+        goals.append((goal, depth))
+        return "# 你刚在手机上查了一下：X9 的价格\n- 每百万输入 1 元"
+    gc._agent_research = research
+    llm.route = msg(calls=[call("research", goal="X9 现在的价格", depth="quick")])        # 路由只叫了再查，没叫用报告
+    blk = asyncio.run(gc.agent_think(GROUP, True, "小王", 1))
+    assert "认真查过的（报告还在" in blk and "榜单 83.3 分" in blk and "每百万输入 1 元" in blk
+    assert goals and goals[0][1] == "quick" and "报告里已经有的不用再查" in goals[0][0] and "X9 的评价" in goals[0][0]
+    goals.clear()
+    _run(gc, _msg(FRIEND, "小王", "@你 今天深圳天气怎么样", 2))                              # 和那份报告没关系的：照旧
+    llm.route = msg(calls=[call("research", goal="深圳今天的天气", depth="quick")])
+    blk = asyncio.run(gc.agent_think(GROUP, True, "小王", 2))
+    assert "认真查过的" not in blk and goals[0][0] == "深圳今天的天气"
+
+
+def test_ask_then_nobody_answers_starts_with_what_we_have(cfg, brain, monkeypatch):
+    """41.0 问了一句以后别干等：没人接 → 照现有的题目开查；他补了话（没叫到她）→ 带上那句开查；已经有人在查 → 不重复接。"""
+    from aigroup.agent import deep
+    monkeypatch.setattr(deep, "ASK_WAIT", 0)
+    gc, ob = _setup(cfg, brain, DeepLLM())
+    started = []
+
+    async def fake_run(gid, goal, asker, question):
+        started.append((goal, asker, question))
+    gc.deep_run = fake_run
+    asker = {"user_id": FRIEND, "name": "小王", "content": "帮我好好调研一下那个手机"}
+
+    async def go(a):
+        await gc.deep_ask_wait(GROUP, "调研某手机的口碑", a)
+        await asyncio.sleep(0)
+    asyncio.run(go(dict(asker)))
+    assert started == [("调研某手机的口碑", "小王", "帮我好好调研一下那个手机")] and gc.db.get(gc._deep_day_key(GROUP)) == 1
+    asyncio.run(go(dict(asker)))                                          # 手上已经有这个活：不再接一次
+    assert len(started) == 1
+    gc._deep_state().pop(GROUP, None)
+    started.clear()
+
+    async def go2():
+        t = asyncio.ensure_future(gc.deep_ask_wait(GROUP, "调研某手机的口碑", dict(asker)))
+        gc._record(GROUP, FRIEND, "小王", "就是那个 X200，预算三千", 77, ts=time.time() + 1)     # 他补了一句，没 @ 她
+        await t
+        await asyncio.sleep(0)
+    monkeypatch.setattr(deep, "ASK_WAIT", 0.05)
+    asyncio.run(go2())
+    assert len(started) == 1 and "他补充：就是那个 X200，预算三千" in started[0][0] and "X200" in started[0][2]

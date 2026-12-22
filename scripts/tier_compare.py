@@ -1,0 +1,115 @@
+"""41.0 思考档对比：同一批固定用例（回归集），不开思考和开各档各跑几遍，看值不值得开。
+
+    python scripts/tier_compare.py --use judge                    挑句子的裁判：off / low / high 各跑 2 遍
+    python scripts/tier_compare.py --use critic --efforts off,low
+    python scripts/tier_compare.py --use room --runs 3
+    python scripts/tier_compare.py --use judge --efforts off --runs 1 --tag weekly     每周对一次（看换版以后认出的条数变没变）
+
+怎么算值得开（aigroup/eval/fixedset.verdict）：这一档的每一遍都比不开思考的每一遍认出得多（高出两遍之间的波动），
+误伤没变多，而且中位耗时慢不过 2 秒（--slower）。同一个模型同一批用例跑两遍，认出的条数本来就会差两三条
+（12-17：63～67 / 99），只比一遍看不出真假。
+
+只读线上配置和回归集，不发群、不写数据库；明细存 <home>/data/tier_compare/时间-用途.json，小屋“大模型”页会列最近几次。
+花费：不开思考一遍几分钱；high 一遍大约贵三到五倍（思考的 token 按输出算钱）。
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def line(effort: str, runs: list[dict], use: str) -> str:
+    key, tot = ("ok", "total") if use == "room" else ("hit", "total")
+    got = "、".join(f"{r[key]}/{r[tot]}" for r in runs)
+    fp = "" if use == "room" else "　误伤 " + "、".join(str(r["fp"]) for r in runs)
+    p50 = sorted(r["p50_ms"] for r in runs)[len(runs) // 2] / 1000
+    p90 = max(r["p90_ms"] for r in runs) / 1000
+    usd = sum(r["usd"] for r in runs) / len(runs)
+    err = sum(r["errors"] for r in runs)
+    return (f"  {effort:<5} 认出 {got}{fp}　中位 {p50:.1f} 秒　九成 {p90:.1f} 秒　一遍约 ¥{usd * 7.2:.2f}"
+            + (f"　没问成 {err} 次" if err else ""))
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--use", choices=["judge", "critic", "room"], default="judge")
+    ap.add_argument("--efforts", default="off,low,high")
+    ap.add_argument("--runs", type=int, default=2)
+    ap.add_argument("--conc", type=int, default=4)
+    ap.add_argument("--slower", type=float, default=2.0, help="中位耗时最多能慢几秒")
+    ap.add_argument("--strict", action="store_true", help="多比一种：不开思考，但用严格模式的工具调用出 JSON（DeepSeek Beta）")
+    ap.add_argument("--home", default="home/wechat")
+    ap.add_argument("--tag", default="")
+    a = ap.parse_args()
+    home = ROOT / a.home
+    if home.exists():
+        os.environ.setdefault("AIGROUP_HOME", str(home))
+        os.environ.setdefault("AIGROUP_CHANNEL", "wechat")
+    from aigroup import __version__
+    from aigroup.core.config import load_config
+    from aigroup.eval import fixedset
+    from aigroup.llm.client import LLM
+    from aigroup.llm.models import norm_effort
+    llm = LLM(load_config(home / "config.yaml"))
+    judge_cases, room_cases = fixedset.split_cases(fixedset.load_cases(ROOT))
+    cases = room_cases if a.use == "room" else judge_cases
+    efforts = list(dict.fromkeys(norm_effort(x) for x in a.efforts.split(",") if x.strip())) or ["off"]
+    chain = llm.routes.get("judge") or llm.routes.get("gate") or llm.routes.get("chat") or []
+    print(f"用途：{a.use}　用例 {len(cases)} 条　接口 {chain[0] if chain else '？'}"
+          f"（{llm.profiles[chain[0]].model if chain else ''}）　各跑 {a.runs} 遍", flush=True)
+    res: dict[str, list[dict]] = {}
+    if a.strict:
+        efforts.append("strict")
+    for e in efforts:
+        llm.strict_tools = {a.use} if e == "strict" else set()
+        eff = "off" if e == "strict" else e
+        for k in range(a.runs):
+            t0 = time.time()
+            if a.use == "room":
+                r = await fixedset.run_room(llm, cases, effort=eff, conc=a.conc)
+            else:
+                r = await fixedset.run_judge(llm, cases, effort=eff, conc=a.conc, critic=a.use == "critic")
+            res.setdefault(e, []).append(r)
+            print(f"  …{e} 第 {k + 1} 遍：{r['ok'] if a.use == 'room' else r['hit']}/{r['total']}（{time.time() - t0:.0f} 秒）", flush=True)
+    llm.strict_tools = set()
+    if a.strict and not all(getattr(llm.profiles[n], "strict_ok", True) for n in chain[:1]):
+        print("  （严格模式被接口拒绝了，strict 那几遍其实是按老办法跑的，不算数）")
+    print("\n结果")
+    for e in efforts:
+        print(line(e, res[e], a.use))
+    out = {"ts": time.time(), "use": a.use, "ver": __version__, "tag": a.tag, "model": llm.profiles[chain[0]].model if chain else "",
+           "runs": a.runs, "efforts": {}, "verdicts": {}}
+    key = "ok" if a.use == "room" else "hit"
+    for e in efforts:
+        out["efforts"][e] = [{k: v for k, v in r.items() if k != "items"} for r in res[e]]
+        if e != "off" and "off" in res:
+            ok, why = fixedset.verdict(res["off"], res[e], key=key, max_slower_s=a.slower)
+            out["verdicts"][e] = {"on": ok, "why": why}
+            print(f"  {e}：{'建议开' if ok else '不开'}——{why}")
+    # 每一档里两遍结果不一样的用例（波动出在哪几条上）
+    flips = {}
+    for e in efforts:
+        by = {}
+        for r in res[e]:
+            for x in r["items"]:
+                by.setdefault(x["id"], []).append(bool(x.get("good" if a.use == "room" else "bad")))
+        flips[e] = sorted(i for i, v in by.items() if len(set(v)) > 1)
+    out["flips"] = flips
+    out["items"] = {e: [r["items"] for r in res[e]] for e in efforts}
+    d = home / "data" / "tier_compare"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{time.strftime('%Y%m%d-%H%M')}-{a.use}{'-' + a.tag if a.tag else ''}.json"
+    f.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"\n明细：{f}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

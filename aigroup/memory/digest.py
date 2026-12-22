@@ -111,14 +111,52 @@ class DigestMixin:
         ids = [int(k) for k in self.names(gid)][:20]
         if not ids:
             return
+        reviewed = bool(self.gk(gid).get("mem_review", True))      # 38.1 每天有人复核：白天只往“新的”里加，不盖掉复核过的
+        prompt, facts, win = self._digest_prompt(gid, hist, ids)
+        try:
+            out = await self.brain.llm.chat([{"role": "user", "content": prompt}], role="memory", background=True, use="digest")
+        except Exception as e:  # noqa: BLE001
+            log.info("整理群友印象失败：%s", e)
+            return
+        lines = normalize_digest_lines(out)
+        if not any(_TAG_RE.match(ln) or re.match(r"^\d{5,12}\s*[|｜]", ln) for ln in lines):
+            log.info("群 %s：整理的输出一行都没认出来（前 80 字：%s）", gid, (out or "")[:80].replace("\n", " / "))
+        mine = self._digest_notes(gid, lines, reviewed)
+        nf = self._digest_facts(gid, lines, ids, facts, win)
+        n = self._digest_people(gid, lines, ids)
+        if hasattr(self, "autobio_apply"):
+            try:                                          # 22.0 自述账本、立场账、群时间线
+                ns, nt, ne = self.autobio_apply(gid, lines, mine)
+                if ns or nt or ne:
+                    log.info("群 %s：自述账本 %d 条、立场 %d 条、时间线 %d 件", gid, ns, nt, ne)
+            except Exception as e:  # noqa: BLE001
+                log.info("记自述 / 立场 / 时间线出错：%s", e)
+        if hasattr(self, "digest_extra_apply"):
+            try:
+                npf, npl = self.digest_extra_apply(gid, lines, ids, rows=win)
+                if npf or npl:
+                    log.info("群 %s：记了 %d 条她的喜好、%d 件约好的事", gid, npf, npl)
+            except Exception as e:  # noqa: BLE001
+                log.info("记喜好 / 约定出错：%s", e)
+        self.db.conn.commit()
+        log.info("群 %s：更新了 %d 个群友的印象、记了 %d 件事", gid, n, nf)
+        await self._digest_after(gid)
+
+    @staticmethod
+    def _tagged(lines: list[str], tag: str, limit: int = 60) -> list[str]:
+        """整理输出里以某个标签开头的那几行（“群|…”“事|…”），去掉标签。"""
+        return [re.sub(rf"^{tag}\s*[|｜]\s*", "", ln).strip()[:limit] for ln in lines
+                if re.match(rf"^{tag}\s*[|｜]", ln)]
+
+    def _digest_prompt(self, gid: int, hist: str, ids: list[int]) -> tuple[str, list[dict], list[dict]]:
+        """41.0 从 _digest_one 拆出来：拼整理用的提示词。返回（提示词，这次给模型看的“原来记的事”，这次看的那段聊天）。"""
         known = []
         for uid in ids:
             p = self.person(uid, gid)
             if p:
                 known.append(f"{uid}|{p['name']}|{p['note'] or '（还没有）'}")
         p = self.brain.persona
-        from aigroup.memory.review import add_new_notes, notes_text
-        reviewed = bool(self.gk(gid).get("mem_review", True))      # 38.1 每天有人复核：白天只往“新的”里加，不盖掉复核过的
+        from aigroup.memory.review import notes_text
         old_notes = notes_text(self.db, "group_notes", gid) or "（还没有）"
         old_norms = notes_text(self.db, "norms", gid) or "（还没有）"
         win = [dict(r) for r in self._rows(gid, 80)]           # 24.0 这次看的那段聊天（给记的事找“门牌”）
@@ -149,21 +187,14 @@ class DigestMixin:
                   f"# 原来的印象（{id_label()}|名字|印象）\n{chr(10).join(known)}\n\n# 原来记的群里的事\n{old_notes}\n\n"
                   f"# 原来记的群规矩\n{old_norms}\n\n# 原来记的你自己的事\n{self.self_notes(gid) or '（还没有）'}\n\n"
                   f"# 原来记的事（编号|关于谁|内容）\n{facts_txt}\n\n# 最近的聊天\n{hist[-3500:]}")
-        try:
-            out = await self.brain.llm.chat([{"role": "user", "content": prompt}], role="memory", background=True)
-        except Exception as e:  # noqa: BLE001
-            log.info("整理群友印象失败：%s", e)
-            return
-        lines = normalize_digest_lines(out)
-        if not any(_TAG_RE.match(ln) or re.match(r"^\d{5,12}\s*[|｜]", ln) for ln in lines):
-            log.info("群 %s：整理的输出一行都没认出来（前 80 字：%s）", gid, (out or "")[:80].replace("\n", " / "))
+        return prompt, facts, win
 
-        def tagged(tag, limit=60):
-            return [re.sub(rf"^{tag}\s*[|｜]\s*", "", ln).strip()[:limit] for ln in lines
-                    if re.match(rf"^{tag}\s*[|｜]", ln)]
-        notes = [x for x in tagged("群") if x and not looks_like_order(x)]
-        norms = [x for x in tagged("规") if x and not looks_like_order(x)]
-        mine = [x for x in tagged("我") if x and not looks_like_order(x)]
+    def _digest_notes(self, gid: int, lines: list[str], reviewed: bool) -> list[str]:
+        """41.0 拆出来：群里的事、群规矩、她自己说过的事、梗。返回“我|…”那几行（自述账本还要用）。"""
+        from aigroup.memory.review import add_new_notes
+        notes = [x for x in self._tagged(lines, "群") if x and not looks_like_order(x)]
+        norms = [x for x in self._tagged(lines, "规") if x and not looks_like_order(x)]
+        mine = [x for x in self._tagged(lines, "我") if x and not looks_like_order(x)]
         if reviewed:
             for kind, got in (("group_notes", notes[:5]), ("norms", norms[:4]), ("self_notes", mine[:8])):
                 if got:
@@ -176,7 +207,7 @@ class DigestMixin:
             if mine:
                 self.db.set(f"qq_self_notes_{gid}", "\n".join(f"- {x}" for x in mine[:8]))
         memes = list(self.db.get(f"qq_memes_{gid}") or [])
-        for x in tagged("梗", 200)[:3]:
+        for x in self._tagged(lines, "梗", 200)[:3]:
             parts = [y.strip() for y in re.split(r"[|｜]", x)]
             if len(parts) >= 2 and not looks_like_order(parts[1]):
                 keys = [k.strip() for k in re.split(r"[/、,，]", parts[0]) if 1 <= len(k.strip()) <= 12][:4]
@@ -186,8 +217,12 @@ class DigestMixin:
             self.db.set(f"qq_memes_{gid}", memes[-40:])
             if getattr(self, "lore", None) is not None:
                 self.lore.sync_auto(gid, [], [(m[0], m[1]) for m in memes[-3:]])
+        return mine
+
+    def _digest_facts(self, gid: int, lines: list[str], ids: list[int], facts: list[dict], win: list[dict]) -> int:
+        """41.0 拆出来：“事|关于谁|内容|替代编号|来源|有效到|原话”那几行 → 核对原话、定来源、找出处，写进记忆。返回新记了几条。"""
         nf = 0
-        for x in tagged("事", 200)[:6]:                      # 先拆再截：长事实后面的“替代编号”别被截掉
+        for x in self._tagged(lines, "事", 200)[:6]:                      # 先拆再截：长事实后面的“替代编号”别被截掉
             parts = [y.strip() for y in re.split(r"[|｜]", x)]
             if len(parts) >= 2:
                 parts[1] = parts[1][:60]
@@ -238,6 +273,10 @@ class DigestMixin:
                                     replaces=[r for r in rep if r in valid_ids], source=src, until=until,
                                     msg_id=mid if c >= 0.35 else None) and self.memory.last_new:
                 nf += 1
+        return nf
+
+    def _digest_people(self, gid: int, lines: list[str], ids: list[int]) -> int:
+        """41.0 拆出来：“编号|印象”那几行 → 更新对每个群友的印象。返回更新了几个人。"""
         n = 0
         names = self.names(gid)
         for line in lines:
@@ -252,22 +291,10 @@ class DigestMixin:
             if note and not looks_like_order(note):
                 self._set_note(uid, gid, note[:80])
                 n += 1
-        if hasattr(self, "autobio_apply"):
-            try:                                          # 22.0 自述账本、立场账、群时间线
-                ns, nt, ne = self.autobio_apply(gid, lines, mine)
-                if ns or nt or ne:
-                    log.info("群 %s：自述账本 %d 条、立场 %d 条、时间线 %d 件", gid, ns, nt, ne)
-            except Exception as e:  # noqa: BLE001
-                log.info("记自述 / 立场 / 时间线出错：%s", e)
-        if hasattr(self, "digest_extra_apply"):
-            try:
-                npf, npl = self.digest_extra_apply(gid, lines, ids, rows=win)
-                if npf or npl:
-                    log.info("群 %s：记了 %d 条她的喜好、%d 件约好的事", gid, npf, npl)
-            except Exception as e:  # noqa: BLE001
-                log.info("记喜好 / 约定出错：%s", e)
-        self.db.conn.commit()
-        log.info("群 %s：更新了 %d 个群友的印象、记了 %d 件事", gid, n, nf)
+        return n
+
+    async def _digest_after(self, gid: int):
+        """41.0 拆出来：整理完顺手做的——学说话方式、补向量、给表情包猜意思。"""
         if self.gk(gid).get("learn", True):
             try:
                 await self.learner.learn(gid)

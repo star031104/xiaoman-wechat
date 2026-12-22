@@ -669,6 +669,8 @@ class WeChatBot:
         elif m.type == 43 and m.video:                          # 35.0 视频：Linux 微信一般只下了封面，有 mp4 就多截几帧
             segs.append({"type": "text", "data": {"text": "[视频]"}})
             segs.append({"type": "video", "data": {"url": f"wxvid:{g}:{m.video}:{m.ts}", "file": m.video}})
+        elif m.type == 49 and m.file:                           # 41.0 文件：只带上名字和在哪，被叫到才读（chat/files.py）
+            segs.append({"type": "file", "data": {"name": m.file, "url": f"wxfile:{m.ts}:{m.file}", "size": m.file_size}})
         elif m.type == 1 or (m.type == 49 and m.quote_id):
             segs += self.split_ats(m.text, g, m.ats)
         else:
@@ -681,6 +683,38 @@ class WeChatBot:
                 "sender": {"user_id": uid, "card": name,
                            "nickname": (d.contacts.get(m.sender) or {}).get("nick") or name},
                 "message": segs}
+
+    async def fetch_file(self, url: str, wait: float = 8.0) -> str:
+        """41.0 wxfile:<时间>:<文件名> → 本地路径（没下到本地返回 ""）。微信把收到的文件放在 msg/file/年-月/ 下面，
+        重名的会在后面加 (1)、(2)：挑名字对得上、修改时间离这条消息最近的那个。只读，不改微信的文件。"""
+        try:
+            _, ts, name = url.split(":", 2)
+            ts = float(ts or 0)
+        except ValueError:
+            return ""
+        name = Path(name).name                                  # 只要文件名：不许带目录
+        if self.data is None or not name or name in (".", ".."):
+            return ""
+        base = Path(self.data.account_dir) / "msg" / "file"
+        stem, ext = Path(name).stem, Path(name).suffix
+        t0 = time.monotonic()
+        while True:
+            months = [f"{datetime.fromtimestamp(ts):%Y-%m}"] + sorted((p.name for p in base.glob("*") if p.is_dir()), reverse=True)[:2]
+            cands = []
+            for mo in dict.fromkeys(months):
+                d = base / mo
+                if not d.is_dir():
+                    continue
+                for p in d.iterdir():
+                    if p.is_file() and p.suffix == ext and (p.stem == stem or re.fullmatch(re.escape(stem) + r"\(\d+\)", p.stem)):
+                        cands.append(p)
+            if cands:
+                best = min(cands, key=lambda p: abs(p.stat().st_mtime - ts))
+                if best.stat().st_size > 0:
+                    return str(best)
+            if time.monotonic() - t0 > wait:
+                return ""
+            await asyncio.sleep(1.5)
 
     async def fetch_video(self, url: str, wait: float = 6.0) -> tuple[bytes | None, str]:
         """35.0 wxvid:<群>:<名字>:<时间> → (封面 JPEG, 本地 mp4 路径或 "")。封面要等一下才写出来。"""

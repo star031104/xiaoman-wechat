@@ -11,10 +11,19 @@ from __future__ import annotations
 from .models import Caps
 from .schemas import strictify
 
+# 41.0 DeepSeek 的思考档：思考的 token 也算在 max_tokens 里，所以在要的字数上面再留出这么多（给少了会只想不说）。
+# 12-22 在线上接口实测：同一个 300 字的小问题，思考用掉的 token 一般 120～400 个，偶尔会一路想到上限——
+# low 档给 1200 的那次全被思考用完，回来是空的（finish_reason=length）。所以留得宽一些；没用到的不花钱。
+THINK_ROOM = {"low": 2048, "high": 6144, "max": 16384}
+
 
 def build_kwargs(caps: Caps, *, model: str, extra_body: dict | None, prof_temperature, prof_max_tokens,
                  temperature, max_tokens, json_mode: bool = False, schema: dict | None = None,
-                 cache_key: str | None = None) -> dict:
+                 cache_key: str | None = None, effort: str | None = None, strict_tools: bool = False) -> dict:
+    """effort（41.0）：这一次调用的思考档（off / low / high / max），只对 DeepSeek 官方接口起作用；
+    None = 照接口自己的设置（默认关着思考），请求和 40.x 一个字节都不差。
+    strict_tools（41.0，试验）：DeepSeek 官方接口 + 给了 schema 时，不用 json_object，改成“只有一个工具、必须调它、严格按结构填参数”
+    （工具调用的严格模式，Beta；要发到 /beta 那个地址，由调用方换）。结果在 tool_calls[0].function.arguments 里。"""
     if caps.is_openai:
         want = prof_max_tokens or max_tokens
         if caps.reasoning:
@@ -38,11 +47,34 @@ def build_kwargs(caps: Caps, *, model: str, extra_body: dict | None, prof_temper
     kw = dict(model=model,
               temperature=prof_temperature if prof_temperature is not None else temperature,
               max_tokens=prof_max_tokens or max_tokens)
-    if extra_body:
+    if caps.is_deepseek and effort in THINK_ROOM:
+        # 开思考：thinking 和 reasoning_effort 都放进 extra_body（官方文档的写法）；temperature 在思考模式下不生效，不发
+        kw.pop("temperature", None)
+        kw["max_tokens"] = int(kw["max_tokens"] or 0) + THINK_ROOM[effort]
+        kw["extra_body"] = {**(extra_body or {}), "thinking": {"type": "enabled"}, "reasoning_effort": effort}
+    elif caps.is_deepseek and effort == "off":
+        eb = {k: v for k, v in (extra_body or {}).items() if k != "reasoning_effort"}
+        kw["extra_body"] = {**eb, "thinking": {"type": "disabled"}}
+    elif extra_body:
         kw["extra_body"] = extra_body
-    if json_mode and caps.json_object:
+    if strict_tools and caps.is_deepseek and schema:
+        name = str(schema.get("name") or "out")
+        kw["tools"] = [{"type": "function", "function": {"name": name, "description": "按这个结构交结果", "strict": True,
+                                                         "parameters": strictify(schema["schema"])}}]
+        kw["tool_choice"] = {"type": "function", "function": {"name": name}}
+    elif json_mode and caps.json_object:
         kw["response_format"] = {"type": "json_object"}
     return kw
+
+
+DEEPSEEK_BETA = "https://api.deepseek.com/beta"       # 严格模式的工具调用只在这个地址上有
+
+
+def strict_rejected(err: Exception) -> bool:
+    """接口不认严格模式的工具调用（结构里有它不支持的写法、这个模型没开、和思考档不能一起用……）：400 / 422。
+    这时这个接口以后不再试严格模式，马上按老办法（json_object）重发，不让接口冷却。"""
+    s = str(err).lower()
+    return ("400" in s or "422" in s) and any(x in s for x in ("strict", "tool", "function", "schema", "beta"))
 
 
 def schema_rejected(err: Exception) -> bool:

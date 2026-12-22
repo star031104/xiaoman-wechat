@@ -201,7 +201,7 @@ class SocialMixin:
 
     # ---------------- 四条硬底线 ----------------
     def hard_issues(self, gid: int, bubbles: list[str], focus: list | None = None) -> list[str]:
-        if not bubbles or not self.gk(gid).get("hard_rules", True):
+        if not bubbles:
             return []
         text = " ".join(str(b) for b in bubbles)
         p = self.brain.persona

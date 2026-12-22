@@ -62,10 +62,13 @@ DROP_WHY = {"玩笑", "琐碎", "记错", "重复", "过期", "隐私", "不是�
 
 SCORE_COLS = {"src": "TEXT NOT NULL DEFAULT ''", "tags": "TEXT NOT NULL DEFAULT ''", "better": "TEXT NOT NULL DEFAULT ''",
               "pick": "TEXT NOT NULL DEFAULT ''", "msg_id": "INTEGER", "rubric": "TEXT NOT NULL DEFAULT ''",
-              "adds": "INTEGER"}       # 40.0 这句带了多少新东西（0~3，可以不写）。1~5 分的口径没动，RUBRIC 不用加版
+              "adds": "INTEGER"}       # 40.0 这句带了多少新东西（0~3）；41.0 起每句都要写
 # 39.0 打分口径的版本：标签表（SCORE_TAGS）、四条原则（chat/policy.py）、docs/记忆复核.md 的打分说明改了就加一版。
 # 每条分数记下是按哪一版打的；周报、小屋比均分时只拿同一版的比（口径变了，分数就不能直接比）。
-RUBRIC = "39.0"
+# 41.0 加到 40.0：四条原则 40.0 就换了说法（接话题还要带一样新东西；长短看这一刻要什么），打分说明一直是 39.0 的
+# （“长短跟群友差不多”）——她照新原则写、复核照旧尺子量，被叫去查时说清楚的两三条会被标“太长”。现在对齐：
+#   没毛病但没带新东西的最多 3 分；有人问她、让她查时把内容说清楚不算太长；“好”不再要求短；adds 每句都写。
+RUBRIC = "40.0"
 # 38.3 给她的话打分时用的毛病标签（docs/记忆复核.md 有说明）；和挑句子的 4 条原则对得上
 SCORE_TAGS = ("评人不接话", "自夸", "助手腔", "交报告", "太长", "连发", "读错人", "读错场面", "编", "硬接", "复读",
               "该说没说", "说教", "伤人", "答非所问", "八股", "好")
@@ -719,6 +722,9 @@ class Applier:
                 return self._log(op, False, "adds 是 0~3 的数字，没有就不写")
             if not 0 <= adds <= 3:
                 return self._log(op, False, "adds 是 0~3")
+            if adds == 0 and sc >= 4:
+                # 41.0 口径 40.0：第 1 条原则是“接话题，带一样新东西”。什么都没带的话没毛病也最多 3 分
+                return self._log(op, False, "adds 是 0（没带新东西）的话最多 3 分：要么降到 3，要么它其实带了东西（adds 改成 1~3）")
         turn = next((t for t in her_turns(self.db, self.gid, [r]) if t["msg"] == mid), {})
         trace = turn.get("trace") or f"msg:{mid}"
         ctx = [f"{x['name'] if x['role'] == 'user' else '她'}：{str(x['content'] or '')[:80]}" for x in reversed(

@@ -20,6 +20,7 @@ import time
 from aigroup.chat import policy
 
 log = logging.getLogger("aigroup.character")
+TIER_CLOSE_CALLS = 20        # 被这个人叫到过多少次以上才可能算“熟”（41.0 起是常量，以前是没人调过的开关 tier_close_calls）
 
 # (编号, 触发, 情绪, 给她的提示)
 BUTTONS = (
@@ -98,17 +99,45 @@ def exit_clean(text: str) -> str:
     return t
 
 
+# 41.0 persona_version = v4（瘦身版，默认不用）：人设换成同目录下的 .v4.md，系统提示里这几块的字数上限收紧。
+# 只在你没单独调过那一项（还是默认值）时才收紧；你调过的照你的来。
+# roster_chars 一开始定的 1100：上线当天回放发现三四个人的小群里，光是每个人的详细画像（300 字一个）就超了，改成 1400。
+SLIM_CAPS = {"mem_self_chars": 500, "mem_group_chars": 500, "roster_chars": 1400, "person_chars": 300}
+
+
 class CharacterMixin:
     # ---------------- 开关 / 人设 ----------------
     def v2(self, gid) -> bool:
         try:
-            on = str(self.gk(gid).get("persona_version", "v1") or "v1").lower() == "v2"
+            on = str(self.gk(gid).get("persona_version", "v1") or "v1").lower() in ("v2", "v4")
         except Exception:  # noqa: BLE001
             return False
         return on and self.v2_persona() is not None
 
+    def slim(self, gid=None) -> bool:
+        return str(self.gk(gid).get("persona_version", "") or "").lower() == "v4"
+
+    def cap(self, gid, key: str, default: int) -> int:
+        """系统提示里一块最多多少字。瘦身版（v4）开着、这一项又没单独调过，就用收紧的数。"""
+        from aigroup.chat.settings import DEFAULTS
+        v = self.gk(gid).get(key, default)
+        if key in SLIM_CAPS and self.slim(gid) and v == DEFAULTS.get(key):
+            return SLIM_CAPS[key]
+        return int(v or 0)
+
     def v2_persona(self):
         path = str(self.g.get("persona_v2_file") or "")
+        if path and str(self.g.get("persona_version", "") or "").lower() == "v4":
+            from aigroup.core.config import resolve
+            p4 = path[:-len(".v2.md")] + ".v4.md" if path.endswith(".v2.md") else path.rsplit(".", 1)[0] + ".v4.md"
+            try:
+                if resolve(self.cfg, p4).exists():
+                    path = p4
+                elif getattr(self, "_v4_warned", None) != p4:
+                    self._v4_warned = p4
+                    log.warning("人设版本选了 v4，可没找到 %s：先用原来那份（只收紧字数）", p4)
+            except Exception:  # noqa: BLE001
+                pass
         if getattr(self, "_v2p_path", None) != path:
             p = None
             if path:
@@ -160,7 +189,7 @@ class CharacterMixin:
         if st.get("day") == today and st.get("u"):
             return {int(k): v["tier"] for k, v in st["u"].items()}
         now, fav = time.time(), self.fav_uid(gid)
-        need_calls = int(self.gk(gid).get("tier_close_calls", 20) or 20)
+        need_calls = TIER_CLOSE_CALLS
         rows = self.db.conn.execute(
             "SELECT user_id, MIN(ts) first, SUM(CASE WHEN ts>? AND to_her=1 THEN 1 ELSE 0 END) th "
             "FROM qq_group_messages WHERE group_id=? AND role='user' GROUP BY user_id", (now - 30 * 86400, gid)).fetchall()
@@ -453,7 +482,7 @@ class CharacterMixin:
                 sb = ""
             if sb:
                 out.append(sb)
-        if not sad and self.gk(gid).get("v33_emotions", True):
+        if not sad:
             try:
                 self._emo_triggers(gid, ign, now_dt)
             except Exception as e:  # noqa: BLE001

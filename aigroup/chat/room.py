@@ -39,6 +39,8 @@ OLD_NEWS = re.compile(r"很久以前|好久以前|老早(以前|就)|早就(过�
                       r"多久(以前|之前)的事|上辈子的事")
 LAUGH = re.compile(r"哈哈|h{3,}|笑死|xswl|笑不活|绷不住|没绷住|233|😂|🤣|\[(捂脸|破涕为笑|笑哭|偷笑|奸笑|呲牙)\]|乐死|蚌埠住", re.I)
 SHORT_REACT = re.compile(r"^.{0,8}$")
+# 41.0 “你别说 / 还真别说”是“还真是”的意思，不是叫她别说（后面带“了 / 话”的才是）
+AGREE_IDIOM = re.compile(r"(你|您|还真|真)别说(?![了话啦])")
 STOPWORDS = set("的了是我你他她吗呢吧啊哈嘛呀哦嗯就也都还又在有和这那个一不没很太好")
 
 ROOM_PROMPT = """你在旁边看一个微信朋友群（熟人小群）。群里有个 AI 成员叫“{name}”（下面记作“你”）。只根据聊天记录判断，别猜。
@@ -51,6 +53,7 @@ ROOM_PROMPT = """你在旁边看一个微信朋友群（熟人小群）。群里
    correct（指出她说错了，包括说她提的是“很久以前的事”、在翻旧账；或者对她刚说的话反问、质疑，比如“绝对值压吗”“你确定？”）/ praise（夸她）/ none
    群友用“回复你的”对她说“别这么说”“我要告老师了”，哪怕带着玩笑，也是让她别往下说了 → annoyed。
    “？”“何意味”“啥意思”接在别人发的链接、图、别人的话后面，问的是那个东西、那个人，不是嫌她 → none。
+   “你别说”“还真别说”是“还真是”的意思（后面多半接着说他自己的事），不是叫她别说 → none。
 5. open_ask：有没有群友接着{name}的话问了她问题、她还没答？有写那句原话，没有写 ""
 6. ask_all：最近 3 分钟有没有群友在问大家、还没人答（“你们觉得哪个好看”“有啥推荐的吗”“有人懂吗”“家人们有兴趣吗”）？有写那句原话；
    问的是某一个人、已经有人答了、只是感叹（“这谁顶得住”），都写 ""
@@ -135,7 +138,8 @@ class RoomMixin:
             out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": ROOM_PROMPT.format(ctx=self._room_ctx(gid), now=time.strftime("%H:%M:%S", time.localtime(now)),
                                                 name=self._my_name())}],
                                                              role="judge", temperature=0.0, max_tokens=220,
-                                                             schema=schemas.ROOM), 8)
+                                                             schema=schemas.ROOM, use="room"),
+                                         8 + self._think_wait("judge", "room"))
             d = json.loads(re.search(r"\{.*\}", out or "", re.S).group(0))
         except asyncio.CancelledError:
             raise
@@ -149,6 +153,11 @@ class RoomMixin:
         self.check_log(gid, "social_read", str(g.get("social_read", "on")), "", json.dumps(d, ensure_ascii=False))
         return d
 
+    def _think_wait(self, role: str, use: str) -> float:
+        """41.0 这个用途开了思考档就多等几秒（没开是 0）。"""
+        llm = getattr(getattr(self, "brain", None), "llm", None)
+        return float(llm.extra_wait(role, use)) if hasattr(llm, "extra_wait") else 0.0
+
     def room_to_her(self, d: dict | None) -> bool:
         """38.7 局面判断说最后这几条是在跟她说。"""
         who = str((d or {}).get("to_whom") or "").strip()
@@ -158,7 +167,9 @@ class RoomMixin:
         """36.4 模型判完再用规则补几种它常漏的（只往“更该注意”的方向改，不把模型判出来的改没）：
         - 她刚说完 30 秒内，有人只回一个“？”/“。。。” → about_her=annoyed（11-11 阿杰 6 秒后一个“？”，模型判 none）
         - 她刚说完 90 秒内，有人说“那不是很久以前的事了吗 / 翻旧账” → about_her=correct（11-10，模型判 none）
-        - 最后说话的人最近一分钟带“哈哈 / 笑死 / 没绷住” → mood=笑（11-10“哈哈被迫下班了”）"""
+        - 最后说话的人最近一分钟带“哈哈 / 笑死 / 没绷住” → mood=笑（11-10“哈哈被迫下班了”）
+        41.0 只有一种往回改：模型判成嫌她 / 叫她闭嘴，可她说完以后群友的话里只有“你别说 / 还真别说”这句俗话、
+        没有一句真在嫌她的 → 改回 none（12-15 一句“你别说”让她安静了 10 分钟）。"""
         if not self.gk(gid).get("room_rules", True):
             return d
         d = dict(d or {})
@@ -167,6 +178,12 @@ class RoomMixin:
         her = max([float(r["ts"]) for r in rows if r["role"] == "assistant"] or [0.0])
         after = [r for r in rows if r["role"] == "user" and float(r["ts"]) >= her]
         about = str(d.get("about_her") or "none")
+        if about in ("hush", "annoyed") and after:
+            said = [re.sub(r"\[[^\]]*\]", "", str(r["content"] or "")).strip() for r in after]
+            if (any(AGREE_IDIOM.search(x) for x in said)
+                    and not any(self.QUIET.search(x) or HUH_STRONG.search(x) or BARE_HUH.match(x or "x") for x in said)):
+                d["about_her"], d["why"], d["src"] = "none", "“你别说”是“还真是”的意思，不是叫她别说", "rule"
+                about = "none"
         if her and after and about in ("", "none"):
             last = after[-1]
             body = re.sub(r"\[[^\]]*\]", "", str(last["content"] or "")).strip()

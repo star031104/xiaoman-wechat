@@ -2,7 +2,7 @@
 import json
 import re
 
-from aigroup.llm.schemas import (CRITIC, CRITIC_FIX, JUDGE, LISTENER, ROOM, plan_for, plan_schema, plan_shape,
+from aigroup.llm.schemas import (CRITIC, JUDGE, LISTENER, ROOM, plan_for, plan_schema, plan_shape,
                                  quick_schema, strictify, validate)
 
 from conftest import FRIEND, _gc, _msg, _run
@@ -50,8 +50,7 @@ def test_side_schemas_match_their_prompts():
 
     def src(m):
         return open(m.__file__, encoding="utf-8").read().replace('\\"', '"')
-    pairs = [(ROOM, room.ROOM_PROMPT), (LISTENER, src(listener)), (JUDGE, src(choose)), (CRITIC, src(checks)),
-             (CRITIC_FIX, src(checks))]
+    pairs = [(ROOM, room.ROOM_PROMPT), (LISTENER, src(listener)), (JUDGE, src(choose)), (CRITIC, src(checks))]
     for sch, text in pairs:
         for k in sch["schema"]["properties"]:
             assert f'"{k}"' in text, (sch["name"], k)

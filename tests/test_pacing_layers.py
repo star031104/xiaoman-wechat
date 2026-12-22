@@ -26,7 +26,7 @@ def test_layers_no_name_clash():
             for k in vars(b):
                 if not k.startswith("__"):
                     own[k].append(b.__name__)
-    assert len([b for b in GroupChat.__mro__ if b.__name__.endswith("Mixin")]) == 35        # 40.0 加 DeepMixin；39.0 加 ShadowMixin、OpsMixin；36.2 加 FollowupsMixin，36.3 加 EmpathyMixin，36.6 加 SlipsMixin，38.2 加 VisionMixin，38.3 加 ChooseMixin
+    assert len([b for b in GroupChat.__mro__ if b.__name__.endswith("Mixin")]) == 37        # 41.0 加 FilesMixin、RecapMixin；40.0 加 DeepMixin；39.0 加 ShadowMixin、OpsMixin；36.2 加 FollowupsMixin，36.3 加 EmpathyMixin，36.6 加 SlipsMixin，38.2 加 VisionMixin，38.3 加 ChooseMixin
     assert {k: v for k, v in own.items() if len(v) > 1} == {}
 
 
@@ -160,3 +160,38 @@ def test_video_thumb(cfg, brain):
     from aigroup.onebot import flatten
     f = flatten([{"type": "text", "data": {"text": "[视频]"}}, {"type": "video", "data": {"url": "wxvid:a:b:1"}}], 1)
     assert f.text == "[视频]" and f.videos == ["wxvid:a:b:1"]
+
+
+def test_direct_video_sent_frame_by_frame(cfg, brain, monkeypatch):
+    """41.0 群友直接发的视频：4 帧一张一张给看图模型；开关关掉 / 截不出帧就退回 2×2 拼图。"""
+    gc, ob = _gc(cfg, brain)
+    brain.llm.vision = True
+    many, one = [], []
+
+    async def fetch_video(url, wait=6.0):
+        return b"thumb", "/tmp/x.mp4"
+
+    async def frames(path, width=960):
+        return [b"f1", b"f2", b"f3", b"f4"]
+
+    async def grid(path):
+        return b"grid"
+
+    async def dm(images, prompt=""):
+        many.append((len(images), prompt))
+        return "他在拍窗外的雪"
+
+    async def d1(b64, hint="", prompt=""):
+        one.append(prompt)
+        return "他在拍窗外的雪"
+    ob.fetch_video = fetch_video
+    monkeypatch.setattr(gc, "_video_frames", frames)
+    monkeypatch.setattr(gc, "_video_grid", grid)
+    brain.llm.describe_images, brain.llm.describe_image = dm, d1
+    out = asyncio.run(gc._look_video("wxvid:x@chatroom:" + "b" * 32 + ":1", "阿王", GROUP))
+    assert "雪" in out and many and many[0][0] == 4 and "4 张截图（按时间先后）" in many[0][1] and not one
+    gc2, ob2 = _gc(cfg, brain, video_per_frame=False)
+    ob2.fetch_video = fetch_video
+    monkeypatch.setattr(gc2, "_video_grid", grid)
+    asyncio.run(gc2._look_video("wxvid:x@chatroom:" + "c" * 32 + ":1", "阿王", GROUP))
+    assert len(many) == 1 and len(one) == 1 and "从左到右、从上到下" in one[0]

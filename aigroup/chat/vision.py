@@ -285,7 +285,15 @@ class VisionMixin:
             info = {"kind": "其他", "gist": trim(str(legacy), 40), "ask_ok": True}
             return {"status": "ok", "line": str(legacy)[:100], "info": info, "hash": h, "ocr": "", "layout": [],
                     "thumb": False, "model": "", "cached": True}
-        if len(data) > 1_200_000:                               # 太大的图先缩一下
+        # 41.0 竖长的截图（长聊天记录、长帖子）：不整张缩小——OCR 切块认，给看图模型的也切成几段（net/ocr.py）
+        tiles, tall = [], {"tall": False}
+        if not thumb and self.gk(gid).get("tall_tiles", True):
+            try:
+                from aigroup.net.ocr import split_tall
+                tiles, tall = await asyncio.to_thread(split_tall, data)
+            except Exception as e:  # noqa: BLE001
+                log.info("长图没切成：%s", e)
+        if len(data) > 1_200_000 and not tall["tall"]:          # 太大的图先缩一下（竖长图留着原图给 OCR 切块）
             try:
                 from PIL import Image
                 im = Image.open(io.BytesIO(data)).convert("RGB")
@@ -299,9 +307,10 @@ class VisionMixin:
         lines, turns, ocr = [], [], ""
         if not thumb and self.gk(gid).get("ocr", True):
             try:
-                from aigroup.net.ocr import chat_layout, lines_text, ocr_lines
-                lines, arr = await asyncio.wait_for(asyncio.to_thread(ocr_lines, data), 12)
-                ocr = lines_text(lines)
+                from aigroup.net.ocr import chat_layout, lines_text, ocr_lines, ocr_wait
+                lines, arr = await asyncio.wait_for(asyncio.to_thread(ocr_lines, data, 0.6, bool(tall["tall"])),
+                                                    ocr_wait(data) if tall["tall"] else 12)
+                ocr = lines_text(lines, 1500 if tall["tall"] else 400)
                 if len(re.sub(r"\W", "", ocr)) < 6:
                     ocr = ""
                 turns = chat_layout(lines, arr)["turns"] if lines else []
@@ -313,14 +322,21 @@ class VisionMixin:
         if thumb:
             prompt += ("\n\n（这是一张很小的缩略图，原图没下下来：只写看得清的大概是什么；看不清的字一个也别写、别猜，"
                        "text、people、speakers 都不写。）")
+        if tall["tall"] and tiles:
+            prompt += (f"\n\n（这是一张很长的截图，从上到下切成了 {len(tiles)} 段按顺序给你"
+                       + (f"；原图更长，后面还有 {tall['total'] - len(tiles)} 段没给你，gist 里写明“只看了前面一部分”" if tall.get("cut") else "")
+                       + "。当成一张图来说。）")
         if ocr:
-            prompt += f"\n\n（OCR 认出的字，可能有错字，只作参考；text 里写你自己在图上看清的：{ocr[:300]}）"
+            prompt += f"\n\n（OCR 认出的字，可能有错字，只作参考；text 里写你自己在图上看清的：{ocr[:900 if tall['tall'] else 300]}）"
         if turns:
             from aigroup.net.ocr import render_turns
             prompt += f"\n\n（按气泡颜色分的，聊天截图里谁说的：{render_turns(turns, 300)}）"
         model = ""
         try:
-            raw = await self.brain.llm.describe_image(base64.b64encode(data).decode(), "", prompt=prompt)
+            if tall["tall"] and tiles and hasattr(self.brain.llm, "describe_images"):
+                raw = await self.brain.llm.describe_images([base64.b64encode(t).decode() for t in tiles], prompt=prompt)
+            else:
+                raw = await self.brain.llm.describe_image(base64.b64encode(data).decode(), "", prompt=prompt)
             routes = getattr(self.brain.llm, "routes", None) or {}
             model = str((routes.get("vision") or [""])[0]) if isinstance(routes, dict) else ""
         except Exception as e:  # noqa: BLE001
@@ -493,8 +509,8 @@ class VisionMixin:
             lines: list = []
             if not thumb:
                 try:
-                    from aigroup.net.ocr import crops_for, ocr_lines
-                    lines, _ = await asyncio.wait_for(asyncio.to_thread(ocr_lines, data), 12)
+                    from aigroup.net.ocr import crops_for, ocr_lines, ocr_wait
+                    lines, _ = await asyncio.wait_for(asyncio.to_thread(ocr_lines, data), ocr_wait(data))
                     words = [w for w in re.findall(r"[A-Za-z0-9]{2,}|[一-鿿]{2,}", qtext) if not ASK_RX.fullmatch(w)]
                     small = lines and sorted(d["y1"] - d["y0"] for d in lines)[len(lines) // 2] < 0.025
                     if lines and (small or any(w in d["text"] for d in lines for w in words)):

@@ -769,6 +769,10 @@ body.on-home .alerts{display:none}
       <div class="card-h"><h3><span data-i="search"></span>调研报告</h3><span class="sp"></span><span class="hint" id="deepStat">有人让她认真查一件事时写的整份报告：群里只发了几句和一张长图，这里能点开来源核对</span></div>
       <div class="card-b"><div class="scrollbox turns" id="deepList"><div class="empty">还没有</div></div></div>
     </div>
+    <div class="card c12" id="yearCard">
+      <div class="card-h"><h3><span data-i="cal"></span>年度回顾</h3><span class="sp"></span><span class="hint" id="yearStat">照聊天记录数出来的一张长图（不调模型、不编）。先在这里看，你点了才发到群里</span></div>
+      <div class="card-b"><div id="yearBox"><div class="empty">还没数</div></div></div>
+    </div>
     <div class="card c12" id="turnsCard">
       <div class="card-h"><h3><span data-i="route"></span>每一轮她写了什么、怎么挑的</h3>
         <div class="seg" id="turnSeg"><button data-t="" class="on">全部</button><button data-t="changed">发的不是第一句</button><button data-t="quiet">写了没发</button></div>
@@ -830,7 +834,10 @@ body.on-home .alerts{display:none}
       <div class="card-h"><h3><span data-i="cpu"></span>接口体检 · 换模型</h3><span class="sp"></span><span class="hint" id="llmBal"></span></div>
       <div class="card-b"><div id="llmStage" class="mb"></div>
         <div class="tblwrap"><table class="dt" id="llmHealth"></table></div>
-        <div id="llmShadow" class="small muted" style="margin-top:8px"></div></div>
+        <div id="llmShadow" class="small muted" style="margin-top:8px"></div>
+        <div id="llmDrift" class="small" style="margin-top:10px"></div>
+        <div class="tblwrap" style="margin-top:8px"><table class="dt" id="llmTiers"></table></div>
+        <div id="llmTierRuns" class="small muted" style="margin-top:8px"></div></div>
     </div>
     <div class="card c6">
       <div class="card-h"><h3><span data-i="route"></span>每种活用哪个模型</h3><span class="sp"></span><span class="hint">按顺序试，前一个出错就换下一个</span></div>
@@ -1576,7 +1583,7 @@ async function loadLearn(){
     :'<li class="empty">还没有词条（整理群聊时会把群梗、黑话自动加进来，也可以自己写）</li>';
   document.querySelectorAll("[data-lore]").forEach(b=>b.onclick=async()=>{const body={id:+b.dataset.lore};if(b.dataset.del){if(!confirm("删掉这条？"))return;body.delete=true}else body.status=b.dataset.st;
     try{const x=await api("/api/lore",body);toast(x.message||x.error);loadLearn()}catch(e){toast("出错了："+e.message)}});
-  Promise.allSettled([loadPair(),loadLabel(),loadHumane(),loadAgent(),loadCalib(),loadChecks(),loadRules(),loadLedger(),loadFeed(),loadDeep(),loadTurns(),loadGloss()]).then(markEmpty);
+  Promise.allSettled([loadPair(),loadLabel(),loadHumane(),loadAgent(),loadCalib(),loadChecks(),loadRules(),loadLedger(),loadFeed(),loadDeep(),loadYear(),loadTurns(),loadGloss()]).then(markEmpty);
 
   document.querySelectorAll("[data-stk]").forEach(b=>b.onclick=async()=>{try{const x=await api("/api/learned/sticker",{id:+b.dataset.stk,status:b.dataset.st});toast(x.message);loadLearn()}catch(e){toast("出错了："+e.message)}});
   document.querySelectorAll("[data-lk]").forEach(b=>b.onclick=async()=>{
@@ -1667,11 +1674,11 @@ const KGROUPS=[["说话多少",["talkativeness","max_per_10min","max_bubbles","c
   ["像真人（2.2）",["lore","mood","human_latency","explore_rate"]],["群冷了冒个泡",["idle_hours","idle_chance","idle_gap_hours","active_hours"]],
   ["记性",["profile_every","impression_every"]],["联网",["read_links","web_search","search_per_hour","agent","agent_per_day","agent_deep_thinking","agent_filler","remember_web","weekly_reflect"]],
   ["慢慢长",["monthly_self","plans","plans_per_day","fix_knowledge","celebrate","birthday_card","plans_cheer","share_per_day","share_chance","share_fresh_days","photo_share_chance"]],
-  ["人格和分寸（14.0）",["signatures","signature_k","persona_examples","example_k","hold_thoughts","pester_calls","weekly_probe","label_nb"]],
+  ["人格和分寸（14.0）",["signatures","signature_k","persona_examples","hold_thoughts","pester_calls","weekly_probe","label_nb"]],
   ["懂人（16.0）",["rel_experience","absent_hours","state_judge"]],
   ["更像人（19.1）",["bids","bid_hours","open_question_minutes","no_repeat_today","no_monologue","lonely_hours","person_spec"]],
   ["听者与分寸（21.1）",["listener_mode","listener_agree","listener_margin","listener_min_each","listener_panel","move_cooldown","move_cooldown_minutes","length_match","length_max_ratio","talk_control","talk_control_hours","share_target","mention_read_cap","offline_note_minutes","agent_mention_quick_cap","agent_mention_deep_cap","agent_stop_on_covered","agent_verify_cites","agent_filler_gen","favors","anchor_volume"]],
-  ["先放着再说、硬底线（21.0）",["pitch_queue","pitch_min_seconds","pitch_max_seconds","pitch_quiet_seconds","pitch_max_new","borderline_judge","borderline_band","person_card","hard_rules"]],
+  ["先放着再说、硬底线（21.0）",["pitch_queue","pitch_min_seconds","pitch_max_seconds","pitch_quiet_seconds","pitch_max_new","borderline_judge","borderline_band","person_card"]],
   ["B 站视频和天气",["watch_videos","video_frames","weather","weather_care"]],
   ["20.x 说话时机、守住人格、联网整合",["typing_abort","drift_anchor","number_check","ledger","feed","feed_min","rel_tone"]],
   ["每周评测",["weekly_eval"]]];
@@ -1755,9 +1762,11 @@ let CAL=[];
 async function loadCalib(){let r;try{r=await api(`/api/calib/next?gid=${LSEL}`)}catch(e){return}
   CAL=r.items||[];const c=r.calib||{};
   const tu=r.taste||{};                                     /* 40.1 你的分现在直接管她怎么说：例子库、裁判的口味 */
-  $("calibUse").innerHTML=`<b>你的分现在有两个直接的用处</b>：打 4～5 分的，会当例子放进她的提示词；打高分和低分的，会给挑句子的裁判当口味样本。`
-    +(tu.n?`这个群你一共打过 ${tu.n} 句（高分 ${tu.hi} 句、低分 ${tu.lo} 句），最近一次是 ${fmtDay(tu.last)}。`:"这个群你还没打过分。")
-    +(tu.on?"":tu.off?" 裁判参考你的分这一项现在关着。":" 高分的不到 3 句，裁判那边还用不上。");
+  const ts_=tu.src||{},tp=ts_.pairs||{},ta=ts_.audit||{};
+  $("calibUse").innerHTML=`<b>你的分现在有两个直接的用处</b>：打 4～5 分的，会当例子放进她的提示词；你喜欢和不喜欢的句子，会给挑句子的裁判当口味样本（41.0 起二选一和每周改判点过的也算）。`
+    +(tu.n?`这个群你一共打过 ${tu.n} 句，最近一次是 ${fmtDay(tu.last)}。`:"这个群你还没打过分。")
+    +(tu.hi||tu.lo?`裁判手上现在有你喜欢的 ${tu.hi} 句、不喜欢的 ${tu.lo} 句`+((tp.hi||tp.lo||ta.hi||ta.lo)?`（其中二选一来的 ${(tp.hi||0)+(tp.lo||0)} 句，改判来的 ${(ta.hi||0)+(ta.lo||0)} 句）`:"")+"。":"")
+    +(tu.on?"":tu.off?" 裁判参考你的分这一项现在关着。":" 喜欢的不到 3 句，裁判那边还用不上。");
   $("calibStat").textContent=`你打了 ${r.n} 条`+(c.rho!=null?` · 评委和你的一致程度 ${c.rho}（${c.trusted?"可信":"还不可信，要 ≥ 0.6"}）`:(r.n<10?` · 再打 ${10-r.n} 条就能校准评委`:" · 下周一评测时校准"));
   $("calibBox").innerHTML=CAL.length?CAL.map((x,i)=>`<div class="lab-item" data-ci="${i}"><div class="lab-q">${x.context.map(esc).join("<br>")}</div>
     <div class="lab-did">她说：<b>${esc(x.said)}</b></div><div class="lab-acts">${[1,2,3,4,5].map(v=>`<button class="btn ${v>=4?"":"ghost"}" data-cs="${v}">${v}</button>`).join("")}</div></div>`).join("")
@@ -1832,6 +1841,18 @@ async function loadAgent(){let a;try{a=await api(`/api/agent?gid=${LSEL}`)}catch
     <div class="meta">${fmtDay(x.ts)} ${fmtTime(x.ts)} · ${x.rounds} 轮 · ${x.seconds} 秒${x.thinking?" · 开了思考":""}${x.forced?" · 到点交卷":""}${b.confidence?" · 把握 "+esc({high:"高",medium:"中",low:"低"}[b.confidence]||b.confidence):""}</div>
     ${b.premise?`<div class="small">前提：${esc(b.premise)}</div>`:""}${pts.map(p=>`<div class="small">· ${esc(p)}</div>`).join("")}${b.unknown?`<div class="small muted">没查到：${esc(b.unknown)}</div>`:""}
     ${src?`<div class="meta">来源：${src}</div>`:""}<details class="more"><summary>每一步</summary>${(x.steps||[]).map(s=>`<div class="meta">${esc(s)}</div>`).join("")||'<div class="meta">没用工具</div>'}</details></div></li>`}).join("")||'<li class="empty">还没查过（被问到最近的事、数据、新闻时她会先查一下）</li>'}
+/* ---------- 41.0 年度回顾：数、看长图、你点了才发到群里 ---------- */
+async function loadYear(){let d;try{d=await api(`/api/yearly?gid=${LSEL}`)}catch(e){return}
+  const s=d.stats||{},r=d.report||{};
+  if(!s.total){$("yearBox").innerHTML='<div class="empty">这一年库里还没有聊天记录</div>';return}
+  $("yearStat").textContent=`${s.year} 年 · ${s.total} 条 · ${s.days} 天有人说话`+(d.sent?` · ${fmtDay(d.sent)} 发到群里过`:" · 还没发到群里");
+  $("yearBox").innerHTML=`<div class="aud"><div><b>${esc(r.title||"")}</b></div>
+    <div class="audsaid">${(r.summary||[]).map(esc).join("；")}</div>
+    ${(r.sections||[]).map(x=>`<div class="meta"><b>${esc(x.h)}</b>：${(x.points||[]).map(p=>esc(p.text)).join(" / ")}</div>`).join("")}
+    <div class="lrow-acts mt"><a class="btn sm ghost" href="api/yearly/image?gid=${LSEL}&year=${s.year}" target="_blank" rel="noopener">看长图</a>
+    <button class="btn sm" id="yearSend">${d.sent?"再发一次到群里":"发到群里"}</button></div></div>`;
+  $("yearSend").onclick=async()=>{if(!confirm(`把 ${s.year} 年的年度回顾长图发到群里？图上有群友的称呼和各自说了多少条。`))return;
+    try{const x=await api("/api/yearly/send",{gid:LSEL,year:s.year,again:!!d.sent});toast(x.ok?"发出去了":"没发："+(x.why||""));if(x.ok)loadYear()}catch(e){toast("出错了："+e.message)}}}
 /* ---------- 40.1 调研报告：列表、点开看整份（来源带链接，只有你自己看得到）、看长图 ---------- */
 const safeUrl=u=>/^https?:\/\//i.test(String(u||""))?u:"";     /* 查来的网址是外面来的：只认 http / https */
 async function loadDeep(){let d;try{d=await api(`/api/deep?gid=${LSEL}`)}catch(e){return}
@@ -1939,14 +1960,16 @@ async function loadLLM(){
   $("llmTable").querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{if(!confirm(`删掉 ${b.dataset.rm}？`))return;const x=await api("/api/llm/remove",{name:b.dataset.rm});toast(x.message);loadLLM()});
   loadLLMHealth();
   const RN={chat:"群里说话",helper:"其它小活",memory:"整理印象 / 画像",night:"排她的一天",vision:"看图"};
-  $("routes").innerHTML=(((r.routes||{}).chat||[]).length?"":'<div class="small" style="color:var(--warn,#c60);margin-bottom:8px">还没有大模型接口，她现在不会说话：在右边填你的接口地址和 Key，测连通、选模型、加进去，再点“重启生效”</div>')+Object.entries(r.routes).map(([k,v])=>`<div class="route"><b>${esc(k)}</b><span class="muted small" style="min-width:96px">${esc(RN[k]||"")}</span>${(v||[]).map((n,i)=>`${i?'<span class="arrow">→</span>':""}<span class="tag ${i?"":"ok"}">${esc(n)}</span>`).join("")}</div>`).join("");
+  $("routes").innerHTML=(((r.routes||{}).chat||[]).length?"":'<div class="small" style="color:var(--warn,#c60);margin-bottom:8px">还没有大模型接口，她现在不会说话：在右边填你的接口地址和 Key，测连通、选模型、加进去，再点“重启生效”</div>')+Object.entries(r.routes).map(([k,v])=>`<div class="route"><b>${esc(k)}</b><span class="muted small" style="min-width:96px">${esc(RN[k]||"")}</span>${(()=>{const off=new Set(r.paid_off||[]);let lead=true;return (v||[]).map((n,i)=>{const o=off.has(n),first=!o&&lead;if(!o)lead=false;
+      return `${i?'<span class="arrow">→</span>':""}<span class="tag ${first?"ok":""}"${o?' style="text-decoration:line-through;opacity:.55" title="不在可以花钱的名单里、也没写明免费：没用"':""}>${esc(n)}</span>`}).join("")})()}</div>`).join("");
 }
 /* 39.0 接口体检、候场接口（off / shadow / live）、陪跑对比、DeepSeek 余额 */
 async function loadLLMHealth(){let h;try{h=await api("/api/llm/health")}catch(e){return}
   const b=h.balance||{},SN={off:"不用",shadow:"陪跑对比",live:"上场"},pc=x=>Math.round(100*(x||0))+"%";
-  $("llmBal").textContent=b.cny!=null?`DeepSeek 余额 ¥${b.cny}（${fmtTime(b.ts)} 查的）`:"";
+  const rw=h.runway||{};
+  $("llmBal").textContent=b.cny!=null?`DeepSeek 余额 ¥${b.cny}（${fmtTime(b.ts)} 查的）`+(rw.avg_cny!=null?` · 最近 ${rw.n} 天每天约 ¥${rw.avg_cny}`+(rw.days!=null?`，照这样还能用约 ${rw.days} 天`:""):""):"";
   $("llmStage").innerHTML=(h.staged||[]).length?`<div class="small">候场的接口：<b>${h.staged.map(esc).join("、")}</b>　现在：<b>${SN[h.stage]||esc(h.stage)}</b>　${["off","shadow","live"].map(s=>`<button class="btn sm${s===h.stage?" pri":""}" type="button" data-stage="${s}">${SN[s]}</button>`).join(" ")}</div>`
-    :`<div class="small muted">没有候场的接口。想换模型（比如 GPT）：在 config.llm.yaml 里给它标 staged: true、填好 Key、重启——它会先陪跑对比、不发到群里，比够了再在这里点“上场”。</div>`;
+    :`<div class="small muted">没有候场的接口。以后想换别家的模型：在 config.llm.yaml 里给它标 staged: true、填好 Key、重启——它会先陪跑对比、不发到群里，比够了再在这里点“上场”（见 docs/换模型.md）。</div>`;
   $("llmStage").querySelectorAll("[data-stage]").forEach(x=>x.onclick=async()=>{if(x.dataset.stage==="live"&&!confirm("让候场的接口上场？从下一句开始她先用它说话（出错会自动换回备用的）"))return;
     try{const r=await api("/api/llm/stage",{stage:x.dataset.stage});toast(r.message||r.error)}catch(e){toast("出错了："+e.message)}loadLLMHealth()});
   $("llmHealth").innerHTML=`<tr><th>接口</th><th style="text-align:left">模型</th><th>状态</th><th>最近成功</th><th style="text-align:left">最近出错</th><th>今天 成功 / 失败</th><th>今天花费</th></tr>`+(h.profiles||[]).map(p=>{
@@ -1954,6 +1977,22 @@ async function loadLLMHealth(){let h;try{h=await api("/api/llm/health")}catch(e)
     const bad=p.last_err&&(!p.last_ok||p.last_err>p.last_ok);
     const err=p.last_err?`<span style="${bad?"color:var(--bad)":""}">${fmtTime(p.last_err)} ${bad?esc((p.msg||"").slice(0,70)):""}</span>`:"—";
     return `<tr><td>${esc(p.name)}</td><td class="l mono">${esc(p.model||"")}</td><td>${st}${p.cooling?` <span class="tag wait">冷却 ${p.cooling} 秒</span>`:""}</td><td>${p.last_ok?fmtTime(p.last_ok):"—"}</td><td class="l">${err}</td><td>${p.ok} / ${p.fail?`<span style="color:var(--bad)">${p.fail}</span>`:0}</td><td>${p.usd?"$"+p.usd.toFixed(3):"—"}</td></tr>`}).join("");
+  /* 41.0 各用途的思考档：今天各用途调了几次、每次多久、输出和思考各多少 token；档位能在这里改（先比过再开） */
+  const USES=[["room","读局面"],["judge","挑句子（裁判）"],["critic","统一自检"],["listener","听者"],["digest","记忆整理"],["deep_plan","认真查·定题"]];
+  const tu=(h.today||{}).uses||{},th=h.thinking||{},EN={off:"不开",low:"low",high:"high",max:"max"};
+  $("llmTiers").innerHTML=`<tr><th style="text-align:left">用途</th><th style="text-align:left">思考档</th><th>今天几次</th><th>每次多久</th><th>每次输出</th><th>其中思考</th></tr>`+USES.map(([k,n])=>{
+    const u=tu[k]||{},c=u.n||0,cur=th[k]||"off";
+    return `<tr><td class="l">${n}</td><td class="l"><select class="input" style="min-height:30px;height:30px;width:auto;min-width:84px" aria-label="${n}的思考档" data-think="${k}">${Object.keys(EN).map(e=>`<option value="${e}"${e===cur?" selected":""}>${EN[e]}</option>`).join("")}</select></td>
+      <td>${c}${u.fail?` / <span style="color:var(--bad)">${u.fail} 次失败</span>`:""}</td><td>${c?(u.ms/c/1000).toFixed(1)+" 秒":"—"}</td><td>${c?Math.round(u.out/c)+" token":"—"}</td><td>${c&&u.think?Math.round(u.think/c)+" token":"—"}</td></tr>`}).join("");
+  $("llmTiers").querySelectorAll("[data-think]").forEach(x=>x.onchange=async()=>{if(x.value!=="off"&&!confirm(`给“${x.dataset.think}”开思考（${x.value}）？开了会慢一两秒、贵几倍。建议先在服务器上跑 scripts/tier_compare.py --use ${x.dataset.think} 比过再开。`)){loadLLMHealth();return}
+    try{const r=await api("/api/llm/thinking",{use:x.dataset.think,effort:x.value});toast(r.message||r.error)}catch(e){toast("出错了："+e.message)}loadLLMHealth()});
+  const dr=h.drift||{},fa=h.fp_alert||{};
+  $("llmDrift").innerHTML=(dr.msg?`<span style="color:var(--bad)">换版报警：${esc(dr.msg)}</span>`:`换版报警：${dr.checked?esc(dr.checked)+" 比过，没发现各用途的耗时和输出有大变化":"还没比过（要攒够同一版 3 天的数）"}`)
+    +(fa.ts?`　·　版本指纹最近一次变化：${fmtDay(fa.ts)}（${esc(String(fa.old||"").slice(0,8))} → ${esc(String(fa.new||"").slice(0,8))}）`:"")
+    +((h.paid_ok||[]).length?`<br>只有这几家可以花钱：<b>${h.paid_ok.map(esc).join("、")}</b>`+((h.paid_off||[]).length?`；这些接口不是这几家的、又没写明免费，没用：${h.paid_off.map(esc).join("、")}`:"；别家的接口都写明了免费"):"");
+  $("llmTierRuns").innerHTML=(h.tiers||[]).length?"最近的思考档对比（scripts/tier_compare.py）：<br>"+h.tiers.map(t=>`${fmtDay(t.ts)} ${esc(t.use)}${t.tag?"（"+esc(t.tag)+"）":""}：`+Object.entries(t.efforts||{}).map(([e,rs])=>`${EN[e]||esc(e)} ${rs.map(esc).join("、")}`).join("；")
+      +Object.entries(t.verdicts||{}).map(([e,v])=>`　→ ${esc(e)}：${v.on?"建议开":"先别开"}（${esc(v.why||"")}）`).join("")).join("<br>")
+    :"还没做过思考档对比。在服务器上跑：python scripts/tier_compare.py --use judge（同一批用例，不开和开各档各跑两遍）";
   const s=h.shadow||{},v=s.verdicts||{};
   $("llmShadow").innerHTML=s.n?`这 7 天陪跑 ${s.n} 次：能解析 ${pc(s.parse_ok)}，和现在的模型“说 / 不说”一致 ${s.same_act!=null?pc(s.same_act):"—"}，用时中位 ${s.ms_p50?(s.ms_p50/1000).toFixed(1)+" 秒":"—"}（慢的一成 ${s.ms_p90?(s.ms_p90/1000).toFixed(1)+" 秒":"—"}），花了 $${s.usd}；判过的：候场的好 ${v.shadow||0}、现在的好 ${v.main||0}、差不多 ${v.tie||0}（在服务器上跑 scripts/compare.py 判，够 100 对分出胜负再看）`
     :((h.staged||[]).length&&h.stage==="shadow"?"还没有陪跑记录（候场的接口填了 Key 才会陪跑）":"")}
@@ -2065,7 +2104,7 @@ async function loadWeekview(force){if(!S||!S.groups||!S.groups.length||!$("whyBo
   if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML=mline+tline+'<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
   const d=p.avg!=null?q.avg-p.avg:null;$("weekMeta").textContent=`这 7 天 ${q.scored} 句打了分`+(q.said>q.scored?`，${q.said-q.scored} 句还没打`:"");
   const line=x=>`<li><b class="num">${x.score}</b><span>${esc(x.said)}${x.tags&&x.score<=2?`<em>${esc(x.tags)}</em>`:""}${x.better&&x.score<=2?`<small>更好：${esc(x.better)}</small>`:""}</span></li>`;
-  $("weekBody").innerHTML=mline+tline+`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?"":d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
+  $("weekBody").innerHTML=mline+tline+`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?(p.rubric&&q.rubric&&p.rubric!==q.rubric&&p.scored?` · 打分口径从 ${esc(p.rubric)} 换成了 ${esc(q.rubric)}，不和前 7 天比`:""):d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}${q.other?` · 另有 ${q.other} 句是按旧口径打的，没算进来`:""}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
     +(q.tags.length?`<div class="small muted">最常见的毛病：${q.tags.map(([k,n])=>esc(k)+" "+n).join("、")}</div>`:"")
     +(q.adds_n?`<div class="small muted">复核记的“带了多少新东西”（0～3）：平均 ${q.adds_avg.toFixed(2)}，${q.adds_n} 句里 ${q.adds_zero} 句是 0</div>`:"")
     +`<ul class="weeksaid">${q.best.map(line).join("")}${q.worst.map(line).join("")}</ul>`}

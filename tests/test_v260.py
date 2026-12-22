@@ -19,8 +19,6 @@ def test_critic_verdict_kinds():
     w = critic_verdict({"bad": True, "which": 5, "kind": "事实", "why": "比分没依据", "span": "1-1", "fix": "改成不写比分"})
     assert "（有问题的是「1-1」）" in w and "改成" not in w                 # 不再带替换句
     assert critic_verdict({"bad": False}) == ""
-    old = critic_verdict({"bad": True, "which": 5, "why": "x", "fix": "改成 y"}, v2=False)
-    assert "改成 y" in old
 
 
 def test_critic_prompt_has_kinds_and_examples(cfg, brain):

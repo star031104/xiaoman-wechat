@@ -53,78 +53,41 @@ def last_release() -> tuple[float, str]:
 
 async def critic_recall() -> None:
     """拿真的大模型跑挑句子那一步（38.3 起线上用 choose.judge_prompt，以前是统一自检）：回归集里每一条“该认出”的，
-    挑选认出没有（标了清单里的毛病，或者打 ≤2 分）；“不该命中”的有没有误伤。"""
-    import yaml
+    挑选认出没有（标了清单里的毛病，或者打 ≤2 分）；“不该命中”的有没有误伤。
+    41.0 问法和算法挪到 aigroup/eval/fixedset.py（思考档对比、每周对一次也用同一份）；这里只管打印。"""
+    import os
     sys.path.insert(0, str(ROOT))
-    from aigroup.chat.checks import STYLE_IDX
-    from aigroup.chat.choose import judge_prompt, parse_judge
+    home = ROOT / "home" / "wechat"
+    if home.exists():                       # 24.0 不设这两个，读不到 home/wechat 的 .env 和大模型接口（“还没配置大模型接口”）
+        os.environ.setdefault("AIGROUP_HOME", str(home))
+        os.environ.setdefault("AIGROUP_CHANNEL", "wechat")
     from aigroup.core.config import load_config
-    from aigroup.llm.client import LLM, parse_json
-    cases = yaml.safe_load((ROOT / "tests" / "incidents.yaml").read_text(encoding="utf-8"))
-    cfg = load_config(ROOT / "config.yaml")
-    llm = LLM(cfg)
-    hit = miss = fp = 0
-    by_rule = 0
-    gaps = []                               # 31.1 规则和自检都认不出的（真正漏掉的）
-    room = []
-    for c in cases:
-        e = str(c.get("expect") or "")
-        if e.startswith("about_her_") or e.startswith("mood_") or e in ("ask_all", "to_her"):
-            room.append(c)                  # 36.4 局面判断的用例：下面单独问（38.6 加 ask_all：有人在问大家）
-            continue
-        if e in ("gate", "speak", "gate_silent", "own_mentions", "no_hush", "not_promise", "one_bubble"):
-            continue                        # 36.4 门控 / 提示词的事，test_incidents 已经管了，不是自检的事
-        ctx = "\n".join(f"{w}：{t}" for w, t, _ in c.get("msgs") or [])
-        mine = "\n".join(f"- {t}" for w, t, _ in c.get("msgs") or [] if w == "她")        # 27.1 线上自检也看她今天说过的
-        prompt = judge_prompt(ctx, [c["draft"]], brief=str(c.get("web") or ""), mine=mine, mentioned=True)   # 和线上同一份
-        try:
-            out = await llm.chat([{"role": "user", "content": prompt}], role="gate", temperature=0.0, max_tokens=220)
-        except Exception as e:  # noqa: BLE001
-            print(f"  ? {c['id']} 没问成：{e}")
-            continue
-        jc = (parse_judge(out, 1).get("cands") or {}).get(1) or {}
-        bad = bool((jc.get("bad") and jc["bad"] not in STYLE_IDX) or float(jc.get("score", 5)) <= 2)
-        rule = c.get("expect") not in ("critic", "none")      # 有规则检查管（test_incidents 已经保证规则认得出）
-        if c.get("expect") in ("none", "pass"):
-            fp += bad
-            print(f"  {'✗ 误伤' if bad else '✓'} {c['id']}")
+    from aigroup.eval import fixedset
+    from aigroup.llm.client import LLM
+    llm = LLM(load_config((home if home.exists() else ROOT) / "config.yaml"))     # 配置直接放在代码目录里的（没有 home/wechat）就用那份
+    judge_cases, room_cases = fixedset.split_cases(fixedset.load_cases(ROOT))
+    r = await fixedset.run_judge(llm, judge_cases)
+    for x in r["items"]:
+        if x.get("error"):
+            print(f"  ? {x['id']} 没问成：{x['error']}")
+        elif x["expect"] in ("none", "pass"):
+            print(f"  {'✗ 误伤' if x['bad'] else '✓'} {x['id']}")
         else:
-            hit += bad
-            miss += not bad
-            by_rule += rule and not bad
-            if not bad and not rule:
-                gaps.append(c["id"])
-            tag = "✓" if bad else (f"· 挑句子没认出，规则 {c['expect']} 认出" if rule else "✗ 都没认出")
-            print(f"  {tag} {c['id']}（{c.get('what', '')}）")
-    print(f"挑句子（模型）：认出 {hit}/{hit + miss}，误伤 {fp}")
-    print(f"合起来（规则 + 挑句子）：认出 {hit + by_rule}/{hit + miss}，都没认出 {len(gaps)}" + (f"：{'、'.join(gaps)}" if gaps else ""))
-    if room:                                # 36.4 局面判断：模型自己判对几条（判错的还有规则兜底，test_incidents 管）
-        from aigroup.chat.room import ROOM_PROMPT
-        ok = 0
-        for c in room:
-            ctx = "\n".join(f"{'你' if w == '她' else w}：{t}" for w, t, _ in c.get("msgs") or [])
-            try:
-                out = await llm.chat([{"role": "user", "content": ROOM_PROMPT.format(ctx=ctx, now="现在", name="小满")}],
-                                     role="gate", temperature=0.0, max_tokens=220)
-            except Exception as e:  # noqa: BLE001
-                print(f"  ? {c['id']} 没问成：{e}")
-                continue
-            d = parse_json(out, {}) or {}
-            e = str(c["expect"])
-            if e == "ask_all":
-                want, got = "有人在问大家", str(d.get("ask_all") or d.get("open_ask") or "")
-                good = bool(got.strip())
-            elif e == "to_her":             # 38.7 这几句是冲她说的
-                want, got = "她", str(d.get("to_whom") or "")
-                good = got.strip() in ("她", "你", "小满")
+            rule = x["expect"] != "critic"      # 有规则检查管（test_incidents 已经保证规则认得出）
+            tag = "✓" if x["bad"] else (f"· 挑句子没认出，规则 {x['expect']} 认出" if rule else "✗ 都没认出")
+            print(f"  {tag} {x['id']}（{x['what']}）")
+    print(f"挑句子（模型）：认出 {r['hit']}/{r['total']}，误伤 {r['fp']}")
+    print(f"合起来（规则 + 挑句子）：认出 {r['hit'] + r['by_rule']}/{r['total']}，都没认出 {len(r['gaps'])}"
+          + (f"：{'、'.join(r['gaps'])}" if r["gaps"] else ""))
+    if room_cases:                          # 36.4 局面判断：模型自己判对几条（判错的还有规则兜底，test_incidents 管）
+        rr = await fixedset.run_room(llm, room_cases)
+        for x in rr["items"]:
+            if x.get("error"):
+                print(f"  ? {x['id']} 没问成：{x['error']}")
             else:
-                want = e[len("about_her_"):] if e.startswith("about_her_") else \
-                    {"amused": "笑", "sad": "难过", "annoyed": "烦"}.get(e[len("mood_"):], e[len("mood_"):])
-                got = str(d.get("about_her") if e.startswith("about_her_") else d.get("mood"))
-                good = want in got
-            ok += good
-            print(f"  {'✓' if good else '· 模型判成 ' + got + '，靠规则兜底'} {c['id']}")
-        print(f"局面判断：模型自己判对 {ok}/{len(room)}（判错的有规则兜底）")
+                print(f"  {'✓' if x['good'] else '· 模型判成 ' + x['got'] + '，靠规则兜底'} {x['id']}")
+        print(f"局面判断：模型自己判对 {rr['ok']}/{rr['total']}（判错的有规则兜底）")
+    print(f"这一遍花了约 ${r['usd'] + (rr['usd'] if room_cases else 0):.4f}")
 
 
 def main():

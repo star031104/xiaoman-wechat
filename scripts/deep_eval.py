@@ -5,6 +5,8 @@
     python scripts/deep_eval.py --home home/wechat --probe          # 只探一下社区接口和代理通不通（各发一个请求）
     python scripts/deep_eval.py --home home/wechat --route "帮我查查某某多少钱" "你研究一下某某的评价"     # 只看路由把每句话分到哪一档
     python scripts/deep_eval.py --home home/wechat --chat "你研究一下某某的评价"      # 当成群友 @ 她说了这句，整条路走一遍（先回一句 → 后台查 → 交结果）
+    python scripts/deep_eval.py --home home/wechat --bank            # 41.0 题库（tests/group/deep_questions.yaml 的 20 道题）一道一道跑，存基线
+    python scripts/deep_eval.py --home home/wechat --bank 5 --tag 41.0   # 每类只跑第一道（抽 5 道）；结果名字里带 41.0
 输出：定出来的题目和子问题、每个研究员几轮 / 打开了几个原文 / 交了几条发现、核对删了几条、报告全文、总用时；
 --png 把长图存下来看；--say 再让她按报告写一轮要说的话（只打印，不发）。
 """
@@ -149,6 +151,83 @@ async def chat_modes(a, gc, gid: int, sent: list, brain) -> int:
     return 0
 
 
+def bank_row(qid: str, kind: str, s: dict | None, budget, secs: float) -> dict:
+    """题库里一道题的结果 → 一行数。"""
+    s = s or {}
+    rep = s.get("report") or {}
+    points = sum(len(sec.get("points") or []) for sec in rep.get("sections") or [])
+    return {"id": qid, "kind": kind, "ok": bool(rep.get("summary") or rep.get("sections")), "seconds": round(secs),
+            "searches": int(getattr(budget, "n_search", 0)), "opens": int(getattr(budget, "n_page", 0)),
+            "pages": int(s.get("pages") or 0), "findings": int(s.get("n_findings") or 0),
+            "dropped": int(s.get("dropped") or 0), "dropped_points": int(s.get("dropped_points") or 0),
+            "points": points, "sources": len(rep.get("sources") or []), "unknowns": len(rep.get("unknowns") or []),
+            "disagree": len(rep.get("disagree") or []), "title": str(rep.get("title") or "")[:30]}
+
+
+def bank_summary(rows: list[dict]) -> dict:
+    """题库跑完的汇总：交出报告的比例、各项的中位数、被核对删掉的比例。"""
+    ok = [r for r in rows if r["ok"]]
+
+    def med(k):
+        xs = sorted(r[k] for r in ok)
+        return xs[len(xs) // 2] if xs else 0
+    found = sum(r["findings"] + r["dropped"] for r in ok)
+    return {"n": len(rows), "ok": len(ok), "seconds": med("seconds"), "pages": med("pages"), "findings": med("findings"),
+            "sources": med("sources"), "points": med("points"),
+            "dropped_rate": round(sum(r["dropped"] for r in ok) / found, 3) if found else 0.0,
+            "with_unknowns": sum(1 for r in ok if r["unknowns"]), "with_disagree": sum(1 for r in ok if r["disagree"]),
+            "thin": [r["id"] for r in ok if r["sources"] < 3 or r["pages"] < 3]}
+
+
+async def run_bank(a, gc, gid, home: Path) -> int:
+    """41.0 题库：一道一道跑（不并行——并行会互相抢搜索的额度，数字不稳），每道题存一行。"""
+    import yaml
+
+    from aigroup.agent.deep import DeepBudget
+    from aigroup.eval.fixedset import tests_file
+    qs = yaml.safe_load(tests_file(ROOT, "deep_questions.yaml").read_text(encoding="utf-8"))
+    if a.bank and a.bank < len(qs):                       # 抽几道：每一类轮着取，各类都有
+        kinds: dict[str, list] = {}
+        for q in qs:
+            kinds.setdefault(q["kind"], []).append(q)
+        picked, i = [], 0
+        while len(picked) < a.bank:
+            for k in kinds.values():
+                if i < len(k) and len(picked) < a.bank:
+                    picked.append(k[i])
+            i += 1
+        qs = picked
+    g = gc.gk(gid)
+    rows = []
+    t_all = time.time()
+    for n, q in enumerate(qs, 1):
+        t0 = time.time()
+        budget = DeepBudget(searches=int(g.get("deep_searches", 60)), pages=int(g.get("deep_pages", 24)),
+                            deadline=t0 + float(g.get("deep_minutes", 8)) * 60)
+        try:
+            s = await gc._deep_work(gid, q["q"], "群友", q["q"], budget, t0)
+        except Exception as e:  # noqa: BLE001
+            print(f"  {q['id']} 出错：{e}", flush=True)
+            s = None
+        r = bank_row(q["id"], q["kind"], s, budget, time.time() - t0)
+        rows.append(r)
+        print(f"[{n}/{len(qs)}] {r['id']:7s} {'✓' if r['ok'] else '✗'} {r['seconds']:4d} 秒　读到 {r['pages']:2d} 个原文　发现 {r['findings']:2d} 条"
+              f"（删 {r['dropped']}）　报告 {r['points']:2d} 点 / {r['sources']:2d} 个来源　{r['title']}", flush=True)
+    summ = bank_summary(rows)
+    print(f"\n题库 {summ['n']} 道：交出报告 {summ['ok']} 道；中位数——用时 {summ['seconds']} 秒、读到 {summ['pages']} 个原文、"
+          f"{summ['findings']} 条发现、报告 {summ['points']} 点 / {summ['sources']} 个来源；核对删掉的发现占 {summ['dropped_rate']:.0%}；"
+          f"{summ['with_unknowns']} 道写了没查到的、{summ['with_disagree']} 道写了说法不一样的"
+          + (f"；来源或原文不到 3 个的：{'、'.join(summ['thin'])}" if summ["thin"] else ""))
+    from aigroup import __version__
+    d = home / "data" / "deep_eval"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{time.strftime('%Y%m%d-%H%M')}-bank{'-' + a.tag if a.tag else ''}.json"
+    f.write_text(json.dumps({"ts": time.time(), "ver": __version__, "tag": a.tag, "minutes": round((time.time() - t_all) / 60, 1),
+                             "summary": summ, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"明细：{f}")
+    return 0 if summ["ok"] >= max(1, summ["n"] * 0.8) else 1
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--home", default="home/wechat")
@@ -160,6 +239,8 @@ async def main():
     ap.add_argument("--set", nargs="*", default=[], help="临时改开关，k=v")
     ap.add_argument("--route", nargs="*", default=[], help="只看路由怎么分：每句话当成群友 @ 她说的")
     ap.add_argument("--chat", default="", help="当成群友 @ 她说了这句，整条路走一遍（只记不发）")
+    ap.add_argument("--bank", nargs="?", type=int, const=0, default=None, help="跑题库；后面跟数字 = 只抽这么多道（各类轮着取）")
+    ap.add_argument("--tag", default="", help="题库结果的文件名里带上这个（比如版本号）")
     a = ap.parse_args()
     home = (ROOT / a.home) if not Path(a.home).is_absolute() else Path(a.home)
     tmp = Path(tempfile.mkdtemp(prefix="deep_"))
@@ -179,8 +260,8 @@ async def main():
         cfg = load_config(tmp / "config.yaml")
         if a.probe:
             return await probe(cfg)
-        if not (a.q or a.route or a.chat):
-            print("要写 --q / --route / --chat，或者 --probe")
+        if not (a.q or a.route or a.chat or a.bank is not None):
+            print("要写 --q / --route / --chat / --bank，或者 --probe")
             return 2
         from aigroup.agent.deep import DeepBudget, deep_block
         from aigroup.brain import GroupBrain
@@ -211,6 +292,8 @@ async def main():
         t0 = time.time()
         if a.route or a.chat:
             return await chat_modes(a, gc, gid, sent, brain)
+        if a.bank is not None:
+            return await run_bank(a, gc, gid, home)
         budget = DeepBudget(searches=int(g.get("deep_searches", 60)), pages=int(g.get("deep_pages", 24)),
                             deadline=t0 + float(g.get("deep_minutes", 8)) * 60)
         s = await gc._deep_work(gid, a.q, "群友", a.q, budget, t0)

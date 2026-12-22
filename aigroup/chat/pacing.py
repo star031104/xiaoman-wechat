@@ -80,20 +80,31 @@ class PacingMixin:
         if old and (not mp4 or str(old).startswith("[mp4]")):
             return str(old).removeprefix("[mp4]")
         data, what = b"", "封面（视频本身还没下下来，只看得到封面）"
+        frames: list[bytes] = []
         if mp4:
             try:
-                data = await self._video_grid(mp4)
-                what = "4 张截图（按时间从左到右、从上到下）"
+                if self.gk(gid).get("video_per_frame", True) and hasattr(self.brain.llm, "describe_images"):
+                    # 41.0 一帧一张：以前把 4 帧（每帧缩到 480 宽）拼成一张 2×2 再给模型，画面上的字基本看不清；
+                    # 现在每帧 960 宽、一张一张给（一张图最多 1024 个 token，4 张也就几厘钱）
+                    frames = await self._video_frames(mp4)
+                    what = f"{len(frames)} 张截图（按时间先后）"
+                if not frames:
+                    data = await self._video_grid(mp4)
+                    what = "4 张截图（按时间从左到右、从上到下）"
             except Exception as e:  # noqa: BLE001
                 log.info("视频截图没成：%s", e)
-        if not data:
+        if not data and not frames:
             data = thumb or b""
             mp4 = ""
-        if not data:
+        if not data and not frames:
             return ""
         try:
-            desc = await self.brain.llm.describe_image(base64.b64encode(data).decode(), "",
-                                                       prompt=VIDEO_PROMPT.format(who=who, what=what))
+            if frames:
+                desc = await self.brain.llm.describe_images([base64.b64encode(x).decode() for x in frames],
+                                                            prompt=VIDEO_PROMPT.format(who=who, what=what))
+            else:
+                desc = await self.brain.llm.describe_image(base64.b64encode(data).decode(), "",
+                                                           prompt=VIDEO_PROMPT.format(who=who, what=what))
         except Exception as e:  # noqa: BLE001
             log.info("群视频没看成：%s", e)
             return ""
@@ -176,6 +187,28 @@ class PacingMixin:
             if hasattr(self, "watch_video"):               # 一个一个看：一下子补进来好几条时，同时看会把机器占满
                 await self.watch_video(gid, v, False, name, mid=it.get("mid"), quiet=True)
         return text != old
+
+    async def _video_frames(self, path: str, width: int = 960) -> list[bytes]:
+        """41.0 均匀截 4 帧，每帧单独一张 JPEG（960 宽）。没有 ffmpeg / 截不出来返回空（调用方退回 2×2 拼图）。"""
+        ff, fp = shutil.which("ffmpeg"), shutil.which("ffprobe")
+        if not ff or not fp:
+            return []
+        p = await asyncio.create_subprocess_exec(fp, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path,
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(p.communicate(), 15)
+        dur = float((out or b"0").decode().strip() or 0)
+        if dur <= 0:
+            return []
+        shots = []
+        for frac in (0.1, 0.37, 0.63, 0.9):
+            q = await asyncio.create_subprocess_exec(ff, "-v", "error", "-ss", f"{dur * frac:.2f}", "-i", path, "-frames:v", "1",
+                                                     "-vf", f"scale='min({width},iw)':-2", "-q:v", "4", "-f", "image2pipe",
+                                                     "-vcodec", "mjpeg", "-", stdout=asyncio.subprocess.PIPE,
+                                                     stderr=asyncio.subprocess.DEVNULL)
+            jpg, _ = await asyncio.wait_for(q.communicate(), 20)
+            if jpg:
+                shots.append(jpg)
+        return shots
 
     async def _video_grid(self, path: str) -> bytes:
         ff, fp = shutil.which("ffmpeg"), shutil.which("ffprobe")

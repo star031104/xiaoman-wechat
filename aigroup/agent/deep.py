@@ -28,6 +28,9 @@ tlog = logging.getLogger("aigroup.agent.trace")
 
 DEEP_BRIEF = "你认真查完了"                  # 交付时那段资料的开头；chat/speak.py 靠它认出“这一轮是在交调研结果”
 DEEP_ACK = "你接了个要认真查的活"
+DEEP_ASK = "他让你认真查，可题目还差一句没说清"      # 41.0 先问一句再查
+ASK_GAP = 15 * 60                               # 同一个人这么久以内只反问一次：他答了（或者不答）就照现有的题目查
+ASK_WAIT = 90                                   # 问完等这么久：他没接话（或者接了但没人去查）就照现有的题目开查，不干等
 
 SCOPE_PROMPT = """现在是 {now}（北京时间）。群里有人让「{name}」认真查一件事。你是带队的研究员：先把题目定清楚、拆开，后面会有几个研究员各查一块、互相看不到对方查了什么。
 
@@ -359,6 +362,13 @@ def findings_text(findings: list[dict]) -> str:
         + (f"【{f['stance']}】" if f.get("stance") else "") for f in findings)
 
 
+def deep_ask_block(goal: str, ask: str) -> str:
+    """41.0 题目缺了查不下去的东西：这一轮她只问一句，不开始查。"""
+    return (f"# {DEEP_ASK}：{goal}\n"
+            f"（先问他这一句，问完就停：{ask}\n"
+            " 只问这一个，别一口气问好几个；现在不开始查、不给结论、不猜他的意思。他答了你再去查。）")
+
+
 def deep_block(s: dict, fresh: bool = True, asker: str = "") -> str:
     """一份调研 → 放进她提示词里的一段。fresh：刚查完要交付；否则是之前查过、被追问时拿来答。"""
     rep = s.get("report") or {}
@@ -518,6 +528,45 @@ class DeepMixin:
             out.append(f"- 【正在认真查，还没查完】{run.get('goal', '')}（已经查了 {int((time.time() - run['ts']) / 60)} 分钟）")
         return "\n".join(out)
 
+    def deep_may_ask(self, gid: int, uid: int) -> bool:
+        """41.0 现在能不能先反问一句：开关开着（deep_clarify），而且 15 分钟里没问过这个人。问了就记一笔。"""
+        if not self.gk(gid).get("deep_clarify", True):
+            return False
+        asked = getattr(self, "_deep_asked", None)
+        if asked is None:
+            asked = self._deep_asked = {}
+        last = asked.get(gid) or {}
+        if int(last.get("uid") or 0) == int(uid) and time.time() - float(last.get("ts") or 0) < ASK_GAP:
+            return False
+        asked[gid] = {"uid": int(uid), "ts": time.time()}
+        return True
+
+    async def deep_ask_wait(self, gid: int, goal: str, asker: dict):
+        """41.0 问了他一句以后别干等：过 ASK_WAIT 秒，这件事还没人在查，就照现有的题目开查（他这期间补的话一起带上）。
+        他答了、路由已经接了单（正在查 / 已经出了报告）就不管。这条路不再让她先回一句——她刚问过，查完自己回来说。"""
+        t0 = time.time()
+        await asyncio.sleep(ASK_WAIT)
+        if not self.deep_on(gid) or self.deep_running(gid):
+            return
+        uid = int(asker.get("user_id") or 0)
+        c = self.db.conn
+        try:
+            if c.execute("SELECT 1 FROM qq_deep_reports WHERE group_id=? AND ts>? LIMIT 1", (gid, t0)).fetchone():
+                return
+        except Exception:  # noqa: BLE001  （存档表是第一次存报告时才建的）
+            pass
+        try:
+            said = [str(r["content"] or "").strip() for r in c.execute(
+                "SELECT content FROM qq_group_messages WHERE group_id=? AND user_id=? AND role='user' AND ts>? ORDER BY id LIMIT 3",
+                (gid, uid, t0)).fetchall()]
+        except Exception:  # noqa: BLE001
+            said = []
+        more = "；".join(x for x in said if x)[:80]
+        full = (f"{goal}（他补充：{more}）" if more else goal)[:200]
+        who = dict(asker, content=(str(asker.get("content") or "") + (" " + more if more else ""))[:200])
+        if self.deep_start(gid, full, who, True) is not None:
+            log.info("群 %s：问了一句%s，照现有的题目开查「%s」", gid, "他补了话" if more else "没人接", full[:50])
+
     def _deep_day_key(self, gid: int) -> str:
         return f"deep_n_{gid}_{self.brain.now():%Y-%m-%d}"
 
@@ -587,7 +636,7 @@ class DeepMixin:
         d = {}
         try:
             raw = await self.brain.llm.chat([{"role": "user", "content": prompt}], role="helper", temperature=0.3,
-                                            max_tokens=1500, background=True, json_mode=True)
+                                            max_tokens=1500, background=True, json_mode=True, use="deep_plan")
             d = lenient_json(raw or "") or {}
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：定题没成（按原问题查）：%s", gid, e)
@@ -672,7 +721,7 @@ class DeepMixin:
                 try:
                     if attempt == 0 and g.get("deep_write_thinking", True) and hasattr(self.brain.llm, "chat_tools"):
                         m = await self.brain.llm.chat_tools([{"role": "user", "content": prompt}], None, role="helper",
-                                                            thinking=True, max_tokens=8000)
+                                                            thinking=True, max_tokens=8000, use="deep_write")
                         raw = m.get("content") or ""
                     else:
                         raw = await self.brain.llm.chat([{"role": "user", "content": prompt}], role="helper", temperature=0.3,

@@ -96,6 +96,7 @@ class Flat:
     sticker_files: list[str] = field(default_factory=list)  # 表情包的文件名（多半是 md5，用来认出“同一张”）
     links: list[str] = field(default_factory=list)       # 分享卡片里的链接
     covers: list[tuple[str, str]] = field(default_factory=list)   # 39.1 分享卡片的封面图（地址, 卡片编号）；微信视频号
+    files: list[dict] = field(default_factory=list)      # 41.0 文件：{name, url, size}（被叫到才读，chat/files.py）
     forward_id: str | None = None                        # 合并转发
     poke: bool = False
 
@@ -161,7 +162,12 @@ def flatten(message, self_id: int | None, names: dict[str, str] | None = None) -
             if str(d.get("url") or "").startswith(("http://", "https://")):
                 f.covers.append((str(d["url"]), str(d.get("id") or "")))
         elif t == "file":
-            parts.append(f"[文件:{d.get('name') or d.get('file') or ''}]")
+            fname = str(d.get("name") or d.get("file") or "")
+            if d.get("url"):                       # 41.0 取得到文件的接入方式：记下来，聊天记录里写明她没打开看
+                f.files.append({"name": fname, "url": str(d["url"]), "size": int(d.get("size") or 0)})
+                parts.append(f"[文件:{fname}（你没打开看）]")
+            else:
+                parts.append(f"[文件:{fname}]")
         elif t == "forward":
             f.forward_id = str(d.get("id") or "") or None
             parts.append("[合并转发]")

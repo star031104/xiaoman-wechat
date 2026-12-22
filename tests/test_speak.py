@@ -75,7 +75,7 @@ def test_mention_survives_new_messages(cfg, brain):
 
 
 def test_plan_json_target_quote_and_attention(cfg, brain):
-    gc, ob = _gc(cfg, brain, talkativeness=1.0, cooldown_seconds=0)
+    gc, ob = _gc(cfg, brain, talkativeness=1.0, cooldown_seconds=0, moment_caps=False)   # 41.0 没人叫她时默认只发一条；这里测的是老算法
     for i, (uid, name, text) in enumerate([(FRIEND, "小王", "我新买的耳机到了"), (FRIEND2, "阿杰", "今天食堂好难吃"),
                                            (FRIEND2, "阿杰", "红烧肉是甜的"), (FRIEND2, "阿杰", "谁懂")], 1):
         gc._record(GROUP, uid, name, text, 100 + i)

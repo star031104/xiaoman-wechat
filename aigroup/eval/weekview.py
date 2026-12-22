@@ -27,19 +27,24 @@ def silence(db, gid: int, t0: float, t1: float) -> dict:
 
 
 def quality(db, gid: int, t0: float, t1: float) -> dict:
-    """这段时间她说的话里复核打过分的：均分、2 分及以下几句、最常见的毛病、最好和最差各两句。"""
+    """这段时间她说的话里复核打过分的：均分、2 分及以下几句、最常见的毛病、最好和最差各两句。
+    41.0 打分口径换过版（qq_human_score.rubric）：只算这段时间里最新那一版口径打的分——两版口径的分不能混着平均。
+    rubric = 算的是哪一版；other = 这段时间里按旧口径打的有几句（没算进均分）。"""
     rows = db.conn.execute(
-        "SELECT m.id, m.content, s.score, s.tags, s.better, s.adds FROM qq_group_messages m LEFT JOIN qq_human_score s "
+        "SELECT m.id, m.content, s.score, s.tags, s.better, s.adds, s.rubric FROM qq_group_messages m LEFT JOIN qq_human_score s "
         "ON s.msg_id=m.id AND s.src='claude-review' WHERE m.group_id=? AND m.role='assistant' AND m.ts>=? AND m.ts<? "
         "AND m.content NOT LIKE '[表情包%' ORDER BY m.id", (gid, t0, t1)).fetchall()
-    sc = [r for r in rows if r["score"] is not None]
+    allsc = [r for r in rows if r["score"] is not None]
+    rubric = str(allsc[-1]["rubric"] or "") if allsc else ""
+    sc = [r for r in allsc if str(r["rubric"] or "") == rubric]
     tags = collections.Counter(t for r in sc for t in str(r["tags"] or "").split("、") if t and t != "好")
     pick = lambda r: {"said": str(r["content"] or "")[:80], "score": int(r["score"]), "tags": str(r["tags"] or ""),      # noqa: E731
                       "better": str(r["better"] or "")[:80]}
     best = sorted(sc, key=lambda r: (-int(r["score"]), "好" not in str(r["tags"] or ""), -r["id"]))[:2]
     worst = sorted([r for r in sc if int(r["score"]) <= 2], key=lambda r: (int(r["score"]), -r["id"]))[:2]
     ad = [int(r["adds"]) for r in sc if "adds" in r.keys() and r["adds"] is not None]      # 40.0 复核顺手记的“带了多少新东西”（0~3）
-    return {"said": len(rows), "scored": len(sc), "avg": round(sum(int(r["score"]) for r in sc) / len(sc), 2) if sc else None,
+    return {"said": len(rows), "scored": len(sc), "rubric": rubric, "other": len(allsc) - len(sc),
+            "avg": round(sum(int(r["score"]) for r in sc) / len(sc), 2) if sc else None,
             "low": sum(1 for r in sc if int(r["score"]) <= 2), "tags": tags.most_common(3),
             "best": [pick(r) for r in best if int(r["score"]) >= 4], "worst": [pick(r) for r in worst],
             "adds_n": len(ad), "adds_avg": round(sum(ad) / len(ad), 2) if ad else None, "adds_zero": sum(1 for x in ad if x == 0)}
@@ -74,3 +79,49 @@ def talk(db, gid: int, t0: float, t1: float) -> dict:
         empty += c.get("adds") == "无"
     return {"called": int(called), "said": len(eff), "direct": sum(1 for r in eff if r["direct"]), "judged": judged, "empty": empty,
             "held": held, "empty_rate": round(empty / judged, 3) if judged else None}
+
+
+def bursts(db, gid: int, t0: float, t1: float, gap: float = 180.0) -> dict:
+    """41.0 连发：她连着说的几条算一串（中间没有群友说话、前后隔不到 gap 秒）。一串 1 条 / 2 条 / 3 条以上各几串。
+    复核标的“连发”是人看出来的；这个数是数出来的，两个版本可以直接比。"""
+    rows = db.conn.execute("SELECT ts, role FROM qq_group_messages WHERE group_id=? AND ts>=? AND ts<? ORDER BY id",
+                           (gid, t0, t1)).fetchall()
+    runs, cur, last = [], 0, 0.0
+    for r in rows:
+        if r["role"] == "assistant" and cur and float(r["ts"]) - last < gap:
+            cur += 1
+        else:
+            if cur:
+                runs.append(cur)
+            cur = 1 if r["role"] == "assistant" else 0
+        last = float(r["ts"])
+    if cur:
+        runs.append(cur)
+    return {"runs": len(runs), "one": sum(1 for x in runs if x == 1), "two": sum(1 for x in runs if x == 2),
+            "three_up": sum(1 for x in runs if x >= 3), "max": max(runs or [0])}
+
+
+def moments(db, gid: int, t0: float, t1: float) -> dict:
+    """41.0 她发出去的那些轮，这一刻各是哪种（chat/moment.py 记在回放的计划里）：{种类: 几轮}。"""
+    out: collections.Counter = collections.Counter()
+    for r in db.conn.execute("SELECT plan FROM qq_trace WHERE group_id=? AND ts>=? AND ts<? AND outcome='say' AND plan LIKE '%\"moment\"%'",
+                             (gid, t0, t1)).fetchall():
+        try:
+            out[str((json.loads(r["plan"]) or {}).get("moment") or "")] += 1
+        except (TypeError, ValueError):
+            continue
+    out.pop("", None)
+    return dict(out.most_common())
+
+
+def four(db, gid: int, t0: float, t1: float) -> dict:
+    """41.0 周报表格里的四个数：主指标、冲她说的条数、空话占比、“带了多少新东西”的均值；外加连发。
+    复核的均分会跟着口径变（40.0 换过一版），这四个数不靠打分口径：前三个只看群友的反应和裁判的记录。"""
+    from aigroup.eval.metrics import main_metric
+    m, t, q = main_metric(db, gid, t0, t1), talk(db, gid, t0, t1), quality(db, gid, t0, t1)
+    return {"main_good": m["good"], "main_done": m["done"], "main_rate": m["rate"], "main_ci": m["ci"], "disliked": m["disliked"],
+            "called": t["called"], "said": t["said"], "direct": t["direct"],
+            "empty": t["empty"], "judged": t["judged"], "empty_rate": t["empty_rate"], "held": t["held"],
+            "adds_avg": q["adds_avg"], "adds_n": q["adds_n"], "adds_zero": q["adds_zero"],
+            "avg": q["avg"], "scored": q["scored"], "low": q["low"], "rubric": q["rubric"], "other_rubric": q["other"],
+            "bursts": bursts(db, gid, t0, t1), "moments": moments(db, gid, t0, t1)}

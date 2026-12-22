@@ -16,6 +16,7 @@ from aigroup.core.safety import SPOTLIGHT_NOTE, clean_member_text, quote_member
 from aigroup.memory.people import profile_line
 
 log = logging.getLogger("aigroup.group")
+EXAMPLE_K = 2                # 人设里的示例对话一次给几组（41.0 起是常量，以前是开关 example_k）
 
 
 PRIVATE_KEYS = ("近况", "记得的事", "家", "学校", "工作", "住")    # 5.0 刚认识的人：这些先不写进提示词
@@ -428,7 +429,7 @@ class PromptMixin:
             for k in PRIVATE_KEYS:                  # 刚认识：他的近况、在哪、记得的私事先不给她（给了她就容易说出来）
                 prof.pop(k, None)
         g_ = self.gk(gid)
-        line = (profile_line(label, prof, fam, p["when"], note, cap=int(g_.get("person_chars", 450) or 450))
+        line = (profile_line(label, prof, fam, p["when"], note, cap=(self.cap(gid, "person_chars", 450) if hasattr(self, "cap") else int(g_.get("person_chars", 450) or 450)) or 450)
                 if g_.get("prompt_slim", True) else profile_line(label, prof, fam, p["when"], note))
         if just_met and prof and any(k != "印象" or prof[k] != "还不太了解，聊着慢慢熟" for k in prof):
             line += f"（这些是{self.teller(gid)}事先跟你讲的：别一上来就说出来）"
@@ -457,7 +458,7 @@ class PromptMixin:
         if any("也叫：" in x for x in out):
             out.insert(0, "（“也叫”后面是大家对这个人的别的叫法——真名、外号；群里说到这些名字，说的就是这个人）")
         g = self.gk(gid)
-        cap = int(g.get("roster_chars", 4800) or 0)
+        cap = self.cap(gid, "roster_chars", 4800) if hasattr(self, "cap") else int(g.get("roster_chars", 4800) or 0)
         out, cut_n = cap_roster(out, cap)
         self.__dict__.setdefault("_roster_cut", {})[gid] = cut_n      # 32.0 去掉了多少记一笔（小屋“今天”里看）
         if cut_n and self._allow(f"roster_cut_{gid}", 1):
@@ -570,7 +571,7 @@ class PromptMixin:
                 and not (hasattr(self, "v2") and self.v2(gid))):          # 33.0 v2 的示例在 system 里
             scored = sorted(((-sum(1 for w in e.keywords if w and w in text), i, e) for i, e in enumerate(p.examples)),
                             key=lambda x: (x[0], x[1]))
-            exs = [e for sc, _, e in scored if sc < 0][:int(self.gk(gid).get("example_k", 2) or 2)]
+            exs = [e for sc, _, e in scored if sc < 0][:EXAMPLE_K]
             if exs:
                 out.append("# 你平时这种时候会这样说（学口吻和分寸，别照抄）\n" + "\n\n".join(
                     "\n".join(f"{who}：{txt.replace('|||', ' / ')}" for who, txt in e.turns) for e in exs))
@@ -677,11 +678,9 @@ class PromptMixin:
         recall = self.recall_block(gid, query or hist[-400:], focus) if drop != "recall" else ""
         lore = ""
         if getattr(self, "lore", None) and drop != "lore":
-            if self.gk(gid).get("lore_v2", True):              # 22.1 群梗只由群友的话触发；30 天没人用过的不提
-                lore = self.lore.prompt_block(gid, self._recent_text(gid, users_only=True),
-                                              stale=self.lore.human_stale(gid, float(self.gk(gid).get("lore_stale_days", 30))))
-            else:
-                lore = self.lore.prompt_block(gid, self._recent_text(gid))
+            # 22.1 群梗只由群友的话触发；30 天没人用过的不提
+            lore = self.lore.prompt_block(gid, self._recent_text(gid, users_only=True),
+                                          stale=self.lore.human_stale(gid, float(self.gk(gid).get("lore_stale_days", 30))))
         autobio = (self.autobio_block(gid, query or self._recent_text(gid)) if hasattr(self, "autobio_block")
                    and drop != "autobio" else "")
         state, situ = self._state_lines(gid, now, b, mentioned=mentioned, owner_spoke=owner_spoke, ign=ign, focus=focus,
@@ -875,9 +874,10 @@ class PromptMixin:
         gnote_b = f"# 关于这个群（把你拉进来的人特意交代的，照着来）\n{gnote}" if gnote else ""
         if self.gk(gid).get("memory_merge", True):
             # 28.0 记忆合成几块、每块有上限：以前十几段各说各的（“你自己说过的事”“这一周的你”“你是怎样的人”……），相关的那条被淹没
-            daily = [merge_blocks("关于这个群", group_bits, int(self.gk(gid).get("mem_group_chars", 1800) or 1800)),
+            cap_of = (lambda k: (self.cap(gid, k, 1800) if hasattr(self, "cap") else int(self.gk(gid).get(k, 1800) or 0)) or 1800)
+            daily = [merge_blocks("关于这个群", group_bits, cap_of("mem_group_chars")),
                      gnote_b,
-                     merge_blocks("关于你自己（和这些保持一致）", self_bits, int(self.gk(gid).get("mem_self_chars", 1800) or 1800))]
+                     merge_blocks("关于你自己（和这些保持一致）", self_bits, cap_of("mem_self_chars"))]
         else:
             daily = [*group_bits[:2], gnote_b, group_bits[2], *self_bits, group_bits[3]]
         if not slim:                                          # 40.0 编出来的“今天的安排”不放了：她没有身体，这些事没发生过
@@ -1018,7 +1018,7 @@ class PromptMixin:
             i = system.find("# 群里的人")
             d = {"system": len(system), "user": len(user), "roster": len(system) - i if i >= 0 else 0,
                  "roster_cut": int((self.__dict__.get("_roster_cut") or {}).get(gid, 0)),
-                 "roster_cap": int(self.gk(gid).get("roster_chars", 4800) or 0)}
+                 "roster_cap": (self.cap(gid, "roster_chars", 4800) if hasattr(self, "cap") else int(self.gk(gid).get("roster_chars", 4800) or 0))}
             old = self.db.get(f"prompt_size_{gid}") or {}
             if {k: old.get(k) for k in d} != d:
                 self.db.set(f"prompt_size_{gid}", {**d, "ts": time.time()})

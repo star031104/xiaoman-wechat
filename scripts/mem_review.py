@@ -60,7 +60,8 @@ def her_name(home: Path) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["status", "export", "apply", "undo", "check", "image"])
+    ap.add_argument("cmd", choices=["status", "export", "apply", "undo", "check", "image", "standby"])
+    ap.add_argument("--seen", action="store_true", help="standby：把列出来的后备标成看过了")
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--home", default="home/wechat")
     ap.add_argument("--gid", type=int)
@@ -102,6 +103,14 @@ def main():
         ap_ = R.Applier(db, mem, gid, tz, dry=a.dry, note=str(sheet.get("note") or ""))
         res = ap_.run(sheet)
         print(json.dumps(res, ensure_ascii=False, indent=1))
+    elif a.cmd == "standby":
+        # 41.0 正式的复核没跑的那几天，服务器上 DeepSeek 提的操作单（只存没写）。先看一眼，觉得对的自己照着做；看完加 --seen
+        from aigroup.memory import standby
+        rows = standby.pending(db, gid)
+        print(json.dumps({"pending": rows, "note": "这些是后备提的，没有写进记忆。facts 是过得了校验的；要用就放进你自己的操作单里。"},
+                         ensure_ascii=False, indent=1))
+        if a.seen and rows:
+            print(json.dumps({"marked_seen": standby.mark_seen(db, gid, rows[-1]["id"])}, ensure_ascii=False))
     elif a.cmd == "undo":
         print(json.dumps({"undone": R.undo(db, int(a.arg))}, ensure_ascii=False))
     elif a.cmd == "check":
@@ -128,25 +137,30 @@ def main():
 
 
 def score_stats(db, gid: int) -> dict:
-    """38.3 复核时给她打的分：最近 3 天 / 之前 7 天的均分、≤2 分占比、常见毛病、挑句子挑对的比例。"""
+    """38.3 复核时给她打的分：最近 3 天 / 之前 7 天的均分、≤2 分占比、常见毛病、挑句子挑对的比例。
+    41.0 只算按现在这版口径（review.RUBRIC）打的；按旧口径打的有几句写在 old_rubric 里（两版的分不能混着比）。"""
+    from aigroup.memory.review import RUBRIC
     now = time.time()
 
     def part(a, b):
-        rows = db.conn.execute("SELECT score, tags, pick FROM qq_human_score WHERE group_id=? AND src='claude-review' AND ts>? AND ts<=?",
-                               (gid, now - a * 86400, now - b * 86400)).fetchall()
+        every = db.conn.execute("SELECT score, tags, pick, rubric, adds FROM qq_human_score WHERE group_id=? AND src='claude-review' "
+                                "AND ts>? AND ts<=?", (gid, now - a * 86400, now - b * 86400)).fetchall()
+        rows = [r for r in every if str(r["rubric"] or "") == RUBRIC]
         if not rows:
-            return {"n": 0}
+            return {"n": 0, "old_rubric": len(every)} if every else {"n": 0}
         tags: dict = {}
         for r in rows:
             for t in [x for x in str(r["tags"] or "").split("、") if x]:
                 tags[t] = tags.get(t, 0) + 1
         picks = [r["pick"] for r in rows if r["pick"]]
+        ad = [int(r["adds"]) for r in rows if r["adds"] is not None]
         return {"n": len(rows), "avg": round(sum(r["score"] for r in rows) / len(rows), 2),
                 "low": round(sum(1 for r in rows if r["score"] <= 2) / len(rows), 2),
                 "tags": dict(sorted(tags.items(), key=lambda x: -x[1])[:8]),
-                "pick_right": round(picks.count("对") / len(picks), 2) if picks else None}
+                "pick_right": round(picks.count("对") / len(picks), 2) if picks else None,
+                "adds_avg": round(sum(ad) / len(ad), 2) if ad else None, "old_rubric": len(every) - len(rows)}
     try:
-        return {"last3d": part(3, 0), "prev7d": part(10, 3)}
+        return {"rubric": RUBRIC, "last3d": part(3, 0), "prev7d": part(10, 3)}
     except Exception:  # noqa: BLE001
         return {}
 
