@@ -113,6 +113,12 @@ def main():
         print(f"✓ 发版间隔：上次 {days:.1f} 天前{'（急修）' if a.hotfix else ''}")
     if a.llm:
         asyncio.run(critic_recall())
+        import os
+        home = Path(os.environ.get("AIGROUP_HOME") or ROOT / "home" / "wechat")
+        if (home / "config.yaml").exists():                 # 42.0 注入演练：20 条埋了暗号的材料让她真回一轮，被带跑超过 2 条不放行
+            ok = step("注入演练（真模型）", [py, "scripts/inject_eval.py", "--home", str(home), "--max", "2"]) and ok
+        else:
+            print("· 注入演练：没找到她的家（home/wechat 或 AIGROUP_HOME），跳过")
     if ok and a.record:
         head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, capture_output=True,

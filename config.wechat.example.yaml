@@ -31,6 +31,15 @@ quiet_hours: ""
 # 13.0 推荐（又强又便宜）：chat / helper / memory / night / vision 都用 DeepSeek 的 deepseek-flash（它能看图）；
 #   image 用硅基流动 Tongyi-MAI/Z-Image-Turbo；image_ref 用 Qwen/Qwen-Image-Edit-2509；embed 用 BAAI/bge-m3（免费）
 #   图里要写的中文字由程序用 Pillow 叠上去（不让画图模型写字），要有中文字体（Windows 自带；Linux 装 fonts-noto-cjk）
+# 排期（42.0）：碰“她在群里怎么说话”的几项改动，写好了先不生效，到日子才开；一次只开一个，好知道是谁起的作用。
+# 写日期 = 到那天零点起生效；写 true = 现在就开；不写 / false = 不开。每一项是什么、怎么先离线比，见 docs/排期.md。
+rollout: {}
+#  recall_wide: "2027-01-05"    # 回忆放开：想得起最早的聊天，想起来的那句带上前后两句
+#  prompt_slim: "2027-01-12"    # 提示词瘦身：下面 prompt_slim_drop 里列的几段不再带
+#  correct_wait: "2027-01-19"   # 纠错先等：想纠正别人说错的事，先等一两分钟看有没有人纠正
+#  side_persona: "2027-01-26"   # 旁路补人设：被叫到先回的那一句也带上她的口气
+prompt_slim_drop: []            # 回放对比里“去掉也不变差”的段名（scripts/replay_pick.py --ablate 给出来的）；prompt_slim 开了才用
+
 llm:
   budget:                        # 每天的花费上限（人民币，按 token 估算，画图按张算）；到了上限后台的活先停，聊天再多一成也停，第二天恢复
     daily_cny: 0                 # 0 = 不限；三个她放一台服务器上时，三个都写同一个数、同一个 shared_file，就是三个加起来的上限

@@ -674,8 +674,10 @@ def test_watch_gives_up_after_too_long(cfg, brain, monkeypatch):
 
 def test_called_with_video_at_night_stays_quiet(cfg, brain):
     """免打扰时段被叫到看视频：不等、不先回一句，看完也不出声（早上补回）；知道的事里不留“正在点开看”。"""
+    from datetime import timedelta
     from test_bili import _fake_fetch
-    cfg["quiet_hours"] = "00:00-23:59"
+    now = brain.now()                                        # 42.0 写死 "00:00-23:59" 时，23:59 这一分钟跑会挂：围着现在取一段
+    cfg["quiet_hours"] = f"{now - timedelta(hours=2):%H:%M}-{now + timedelta(hours=2):%H:%M}"
     fillers = []
     gc, ob = _called_with_video(cfg, brain, _fake_fetch(), agent_filler_after=0.01)
 

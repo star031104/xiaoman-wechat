@@ -49,7 +49,33 @@ SCOPE_PROMPT = """现在是 {now}（北京时间）。群里有人让「{name}�
  "final": "最后的报告要回答清楚哪几点"}}
 subs 写 {lo}~{hi} 个：合起来刚好盖住问题，不多也不少；能并行查、谁也不用等谁。
 问的是“评价 / 口碑 / 怎么样 / 对比”的：原始数据（榜单、测试数字、价格）一块，中文社区的真实反馈一块，英文社区的真实反馈一块，负面的 / 翻车的 / 质疑的单独一块。
-问的是一件事的来龙去脉的：按“发生了什么 / 各方怎么说 / 现在到哪一步了”拆。别拆出“总结一下”“给出建议”这种不用查的。"""
+问的是一件事的来龙去脉的：按“发生了什么 / 各方怎么说 / 现在到哪一步了”拆。
+问的是“有哪些 / 列一下 / 盘点 / 推荐几个”的（要一份清单）：按“去哪几类地方才找得全”拆（官方目录或榜单一块、社区里大家常提的一块、近期新出的一块），每块的 done 写“列出名字、一句是什么、出处”；别按“第一个 / 第二个”拆。
+别拆出“总结一下”“给出建议”这种不用查的。"""
+
+# 42.0 补查一轮（学 open_deep_research 带队的那一步：研究员交回来以后先对着题目看缺什么，缺得要紧才再派人，不缺就写）
+REFLECT_PROMPT = """现在是 {now}（北京时间）。你是带队的研究员。第一轮几个研究员查完了，离交报告还有一点时间，只够再补查一轮。对着题目看手上的发现：还缺不缺要紧的。
+
+# 题目
+{question}
+（报告要回答清楚：{final}）
+
+# 第一轮的子问题，和各自交了几条发现
+{subs}
+
+# 手上的发现
+{findings}
+
+# 研究员说没查到的
+{unknowns}
+
+只输出 JSON：{{"enough": true, "gaps": [{{"q": "要补查的一个具体问题", "where": "去哪找", "done": "查到什么算补上"}}]}}
+- 报告要回答的每一点都有带出处的发现撑着（哪怕只有一两条）：enough 写 true，gaps 写空列表。不要为了“更全一点”再查。
+- 只有这几种算缺：要回答的某一点一条发现都没有；要紧的数字 / 日期只有一家说，或者两家对不上；题目问的是评价 / 对比，却只有一边的说法；题目要一份清单，却有一大类一个都没列到；某个子问题整个没查成。
+- gaps 最多 {k} 个，每个都具体到能直接去搜（带上名字、时间、要的是哪个数），别把第一轮的子问题原样再写一遍；研究员已经说“公开的地方查不到”的，别再派人去撞。"""
+GAP_SUBS = 2                # 补查最多再派几个研究员（0 = 不补查；scripts/deep_eval.py --no-gap 用它做前后对比）
+GAP_MIN_LEFT = 75.0         # 离“该动笔了”不到这么多秒：不补查
+GAP_MIN_PAGES = 3           # 能打开的网页额度剩不到这么多：不补查
 
 SUB_SYSTEM = """现在是 {now}（北京时间）。你是研究小组里的一个研究员，只负责一个子问题。带队的会把几个人的发现合起来写报告，所以你要交的是**带出处的原始发现**（数字、原话、谁说的、哪天），不是你的评语。
 
@@ -97,6 +123,7 @@ WRITE_PROMPT = """现在是 {now}（北京时间）。你是带队的研究员�
 - 只用上面的发现写：不许加里面没有的数字、名字、说法。每个要点后面的 cite 写它用了哪几条发现的编号。
 - 先结论后细节。几方说法不一样就都写出来、写清各是谁说的，放进 disagree，别替大家挑一个。
 - 标了“只看了摘要”的、只有一家说的，写成“有说法是……”，别当定论。
+- 题目要的是一份清单（有哪些 / 列一下 / 推荐几个）：sections 按类别分，一条要点写一个（名字 + 一句是什么 / 凭什么上榜），几处都提到的并成一条；verdict 写一共找到几个、哪两三个最值得看；没核实到的别拿来凑数。
 - 没查到的照实写进 unknowns，别用别的凑。
 - 大白话，像懂行的朋友在讲：不要“综上所述”“值得注意的是”“总体而言”，不要感叹号。
 - 不要写网址，也不要写工具里的编号（hn:123456 这种）；要指一个帖子就说“某某站那个讲什么的帖子”。
@@ -181,6 +208,8 @@ class SubResult:
     full: bool = False                                   # 轮数用满了
     error: str = ""
     data: dict = field(default_factory=dict)             # 交上来的 JSON
+    kept: int = 0                                        # 核对以后留下几条发现
+    gap: bool = False                                    # 42.0 是不是补查那一轮派出去的
 
 
 async def sub_loop(llm, messages: list[dict], tools: list[dict], execute, *, max_rounds: int = 5, deadline_s: float = 150.0,
@@ -686,6 +715,41 @@ class DeepMixin:
         res.data = d if isinstance(d, dict) else {}
         return res
 
+    async def _deep_gaps(self, gid: int, plan: dict, subs: list, findings: list[dict], unknowns: list[str], budget: DeepBudget) -> list[dict]:
+        """42.0 第一轮查完：对着题目看缺不缺要紧的，缺就返回要补查的一两个子问题（不缺、没时间、没额度都返回空）。
+        多问这一次模型大概两三秒；补查的那一轮和第一轮共用同一份时间、搜索、网页限额，总时长不会超。"""
+        from aigroup.chat.plan import lenient_json
+        g = self.gk(gid)
+        left = budget.deadline - time.time() - float(g.get("deep_write_seconds", 70) or 70)
+        if GAP_SUBS <= 0 or left < GAP_MIN_LEFT or budget.pages - budget.n_page < GAP_MIN_PAGES or budget.n_search >= budget.searches:
+            return []
+        prompt = REFLECT_PROMPT.format(
+            now=self._now_text(), question=plan["question"], final=plan["final"] or plan["question"], k=GAP_SUBS,
+            subs="\n".join(f"- {r.q[:60]}：{int(getattr(r, 'kept', 0))} 条" + ("（没查成）" if r.error else "") for r in subs),
+            findings=findings_text(findings)[:9000] or "（一条都没有）",
+            unknowns="\n".join(f"- {u}" for u in unknowns[:10]) or "（没有）")
+        try:
+            raw = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="helper", temperature=0.2,
+                                                             max_tokens=700, background=True, json_mode=True, use="deep_plan"), 25)
+            d = lenient_json(raw or "") or {}
+        except Exception as e:  # noqa: BLE001
+            log.info("群 %s：看缺什么那一步没成（不补查，直接写）：%s", gid, e)
+            return []
+        if not isinstance(d, dict) or d.get("enough") is True:
+            return []
+        had = {_norm(s["q"]) for s in plan["subs"]}
+        out = []
+        for x in d.get("gaps") or []:
+            q = str((x or {}).get("q") or "").strip()[:160] if isinstance(x, dict) else ""
+            if not q or _norm(q) in had:
+                continue
+            had.add(_norm(q))
+            out.append({"q": q, "where": str(x.get("where") or "").strip()[:120], "done": str(x.get("done") or "").strip()[:120]})
+        out = out[:GAP_SUBS]
+        if out:
+            tlog.info("群 %s 认真查：第一轮完了还缺 → 补查 %s", gid, " | ".join(s["q"][:40] for s in out))
+        return out
+
     async def _deep_work(self, gid: int, goal: str, asker: str, question: str, budget: DeepBudget, t0: float) -> dict | None:
         from aigroup.chat.plan import lenient_json
         g = self.gk(gid)
@@ -699,24 +763,41 @@ class DeepMixin:
                 return await self._deep_sub(gid, plan, k, budget)
         subs: list[SubResult] = list(await asyncio.gather(*(one(k) for k in range(len(plan["subs"])))))
         findings, unknowns, dropped, steps = [], [], 0, []
-        for r in subs:
-            keep, bad = check_findings(r, r.data.get("findings") if isinstance(r.data.get("findings"), list) else [])
-            dropped += bad
-            for f in keep:
-                findings.append({**f, "n": len(findings) + 1, "sub": r.q})
-            unknowns += [f"{r.q[:30]}：{str(u).strip()[:80]}" for u in (r.data.get("unknowns") or []) if str(u).strip()][:3]
-            if r.error or not keep:
-                unknowns.append(f"{r.q[:30]}：{'没查成' if r.error else '没查到带出处的东西'}")
-            steps += [f"〔{r.q[:16]}〕{s}" for s in r.steps]
-            tlog.info("群 %s 认真查：子问题「%s」%d 轮 %.0f 秒，打开 %d 个原文，交了 %d 条发现（删了 %d 条对不上出处的）%s", gid, r.q[:30],
-                      r.rounds, r.seconds, len(r.opened), len(keep), bad, "，到点交卷" if r.forced else "，轮数用满" if r.full else "")
+
+        def take(rs: list[SubResult], tag: str = ""):
+            nonlocal dropped, unknowns, steps
+            for r in rs:
+                keep, bad = check_findings(r, r.data.get("findings") if isinstance(r.data.get("findings"), list) else [])
+                dropped += bad
+                r.kept = len(keep)
+                for f in keep:
+                    findings.append({**f, "n": len(findings) + 1, "sub": r.q})
+                unknowns += [f"{r.q[:30]}：{str(u).strip()[:80]}" for u in (r.data.get("unknowns") or []) if str(u).strip()][:3]
+                if r.error or not keep:
+                    unknowns.append(f"{r.q[:30]}：{'没查成' if r.error else '没查到带出处的东西'}")
+                steps += [f"〔{r.q[:16]}〕{s}" for s in r.steps]
+                tlog.info("群 %s 认真查：%s子问题「%s」%d 轮 %.0f 秒，打开 %d 个原文，交了 %d 条发现（删了 %d 条对不上出处的）%s", gid, tag, r.q[:30],
+                          r.rounds, r.seconds, len(r.opened), len(keep), bad, "，到点交卷" if r.forced else "，轮数用满" if r.full else "")
+        take(subs)
+        n_first = len(subs)
+        gaps = await self._deep_gaps(gid, plan, subs, findings, unknowns, budget)
+        if gaps:                                                # 42.0 缺得要紧：再派一两个研究员补查（只补一轮）
+            base = len(plan["subs"])
+            plan["subs"] = plan["subs"] + gaps
+            more = list(await asyncio.gather(*(one(base + j) for j in range(len(gaps)))))
+            for r in more:
+                r.gap = True
+            take(more, "补查的")
+            subs += more
         blob = "\n".join(t for r in subs for t in r.tool_text)
         pages = sum(len(r.opened) for r in subs)
         rep = {}
         if findings:
             prompt = WRITE_PROMPT.format(now=self._now_text(), question=plan["question"], known="；".join(plan["known"]) or "（没有）",
                                          final=plan["final"] or plan["question"], findings=findings_text(findings),
-                                         unknowns="\n".join(f"- {u}" for u in unknowns[:10]) or "（没有）")
+                                         unknowns=("（后来补查过一轮：下面第一轮说没查到的，发现里已经有了的就不算没查到）\n"
+                                                   if len(subs) > n_first else "")
+                                         + ("\n".join(f"- {u}" for u in unknowns[:10]) or "（没有）"))
             for attempt in range(2):
                 try:
                     if attempt == 0 and g.get("deep_write_thinking", True) and hasattr(self.brain.llm, "chat_tools"):
@@ -744,10 +825,13 @@ class DeepMixin:
                    "dropped": dropped, "dropped_points": bad_pts, "subs": [{"q": r.q, "rounds": r.rounds, "seconds": round(r.seconds, 1),
                                                                              "opened": len(r.opened), "forced": r.forced,
                                                                              "full": r.full, "findings": len(r.data.get("findings") or []),
-                                                                             "error": r.error} for r in subs],
+                                                                             "error": r.error, "gap": bool(getattr(r, "gap", False))}
+                                                                            for r in subs],
+                   "gap_subs": len(subs) - n_first, "gap_findings": sum(int(getattr(r, "kept", 0)) for r in subs[n_first:]),
                    "image": False}
-        log.info("群 %s：认真查完了「%s」（%.0f 秒，%d 个子问题，搜 %d 次，打开 %d 个原文，%d 条发现，删了 %d 条对不上出处的、%d 处对不上数字的）",
-                 gid, goal[:40], secs, len(subs), budget.n_search, pages, len(findings), dropped, bad_pts)
+        log.info("群 %s：认真查完了「%s」（%.0f 秒，%d 个子问题%s，搜 %d 次，打开 %d 个原文，%d 条发现，删了 %d 条对不上出处的、%d 处对不上数字的）",
+                 gid, goal[:40], secs, n_first, f" + 补查 {len(subs) - n_first} 个" if len(subs) > n_first else "", budget.n_search, pages,
+                 len(findings), dropped, bad_pts)
         self._agent_log({"ts": time.time(), "gid": gid, "goal": goal, "depth": "report", "thinking": False,
                          "rounds": sum(r.rounds for r in subs), "seconds": round(secs, 1), "forced": any(r.forced for r in subs),
                          "stop": "report", "need": [s["q"][:60] for s in plan["subs"]][:4], "covered": [], "bad_cites": dropped + bad_pts,

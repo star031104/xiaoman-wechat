@@ -15,7 +15,9 @@ from difflib import SequenceMatcher
 
 from aigroup.llm import schemas
 from aigroup.chat.gate import likelihood, talk_factor, threshold_ex
+from aigroup.chat.articles import ARTICLE_BRIEF
 from aigroup.chat.files import FILE_BRIEF
+from aigroup.core import rollout
 from aigroup.chat.moment import Moment, read as read_moment
 from aigroup.chat.mood import Mood, turn_memory
 from aigroup.chat.plan import (
@@ -957,7 +959,7 @@ class SpeakMixin:
         room = (tn.st.__dict__.get("room") or {}) if tn.st is not None else {}
         fresh_room = room.get("d") if time.time() - float(room.get("ts") or 0) < 180 else None
         return read_moment(mentioned=bool(tn.mentioned), may_ignore=bool(tn.may_ignore),
-                           fresh=bool(tn.web and any(k in tn.web for k in (FRESH_BRIEF, RECAP_BRIEF, FILE_BRIEF))),
+                           fresh=bool(tn.web and any(k in tn.web for k in (FRESH_BRIEF, RECAP_BRIEF, FILE_BRIEF, ARTICLE_BRIEF))),
                            deep=bool(tn.web and DEEP_BRIEF in tn.web),
                            own=bool(tn.why is not None or tn.must or tn.manual), asked=bool(tn.asked), room=fresh_room,
                            max_bubbles=int(g["max_bubbles"]), answer_bubbles=int(g.get("answer_bubbles", 3) or 0),
@@ -970,7 +972,7 @@ class SpeakMixin:
         - 被叫到，而且叫她的那句是在问事 / 让她办事；
         - 这一批里有人在问她 / 问大家，她这句的接法又是回答、判断、纠正、补充。
         12-15 被叫到“研究一下社区对新模型的评价”，带数字的首选被“太长”扣满 3 分，发出去的是最短最空的那句。"""
-        if tn.web and any(k in tn.web for k in (FRESH_BRIEF, DEEP_BRIEF, RECAP_BRIEF, FILE_BRIEF)):
+        if tn.web and any(k in tn.web for k in (FRESH_BRIEF, DEEP_BRIEF, RECAP_BRIEF, FILE_BRIEF, ARTICLE_BRIEF)):
             return True
         move = str((tn.plan or {}).get("move") or "")
         if tn.mentioned and (ASKING_RX.search(self._trigger_text(tn)) or move in ("回答", "判断", "纠正")):
@@ -1019,7 +1021,7 @@ class SpeakMixin:
                        answer_max=(float(self.gk(gid).get("deep_len_max", 220) or 220) if tn.web and DEEP_BRIEF in tn.web
                                    # 41.0 补课要把几件事说清楚：比平常的回答宽一些（1.5 倍）
                                    else float(self.gk(gid).get("answer_len_max", 90) or 90) * 1.5
-                                   if tn.web and (RECAP_BRIEF in tn.web or FILE_BRIEF in tn.web)
+                                   if tn.web and any(k in tn.web for k in (RECAP_BRIEF, FILE_BRIEF, ARTICLE_BRIEF))
                                    else None),
                        empty_skip=bool(tn.why is None and not tn.must and not tn.manual))   # 提醒、答应过的事、冒泡不按“没带新东西”拦
             res = await self.choose(gid, tn.cands, **ckw) if tn.cands else {"i": -1, "score": 0.0, "hits": [], "skip": True,
@@ -1303,9 +1305,39 @@ class SpeakMixin:
             self._turn_done(tn, "send_fail", [], tn.qtxt)
         return bool(tn.sent_ids)
 
+    def side_line_ok(self, gid: int, text: str) -> bool:
+        """42.0 不走整条说话流程的短话（被叫到先回的那一句）也过一遍发前检查里的规则：踩了底线的（带链接、自称 AI、说幕后……）不发。
+        只看规则，不问模型。底线是安全上的事，不等排期，现在就生效；带不带她的口气才等 side_persona。"""
+        from aigroup.chat.quality import HARD, check_bubbles
+        from aigroup.core.safety import looks_like_order
+        try:
+            score, _ = check_bubbles([str(text)], count_penalty=False)
+        except Exception:  # noqa: BLE001
+            return True
+        return score < HARD and not looks_like_order(text)
+
+    def correct_should_wait(self, tn: Turn) -> bool:
+        """42.0 排期 correct_wait：她这一轮是想纠正别人说错的事——没人叫她、没人问她，是她自己要插进去纠——先放进“等等队列”。
+        群里别人多半会自己纠正（真人也是先看一眼有没有人说）；一两分钟没人纠、话也没过时，她再说。
+        放进去以后由 pitch_tick 照旧处理：别人说了差不多的 → 不说了；她自己后来说过话 / 过时了 → 不说了。"""
+        if not rollout.on(self.cfg, "correct_wait") or not tn.plan or tn.pitch or tn.mentioned or tn.must or tn.bid or tn.asked:
+            return False
+        if not tn.replying or tn.st.pitch or not self.gk(tn.gid).get("pitch_queue", True):
+            return False
+        return "纠" in str(tn.plan.get("move") or "") and bool(tn.plan.get("say"))
+
     async def _turn_listen(self, tn: Turn) -> str:
         """等听者的结果、照它办：返回 "" 照常、"skip" 不说、"defer" 先放着；它挑的毛病并进 fix_notes。"""
         gid, st = tn.gid, tn.st
+        if self.correct_should_wait(tn):
+            if tn.listen_task is not None:
+                tn.listen_task.cancel()
+                tn.listen_task = None
+            st.pitch = {"say": list(tn.plan["say"])[:3], "ts": time.time(), "last_id": tn.last_id, "think": tn.plan.get("think", ""),
+                        "why": "想纠正别人说错的：先等等看有没有人纠正", "until": "有人回", "gate_id": tn.gate_id, "correct": True}
+            log.info("群 %s：想纠正别人，先放着等一等（看有没有人先纠正）", gid)
+            self._pitch_outcome(gid, "queued_correct", tn.plan["say"])
+            return "defer"
         if tn.listen_task is None:
             return ""
         t, tn.listen_task = tn.listen_task, None
@@ -1459,6 +1491,16 @@ class SpeakMixin:
                         tm["file"] = round(time.time() - t_f, 1)
                 except Exception as e:  # noqa: BLE001
                     log.info("群 %s：看文件没成：%s", gid, e)
+                    web = None
+            if not web and hasattr(self, "article_look") and texts and mentioned:
+                # 42.0 有人问她群里分享的那篇文章：把全文读下来（平时只读了开头），照文章答，不去联网查
+                try:
+                    t_a = time.time()
+                    web = await self.article_look(gid, mentioned) or None
+                    if web:
+                        tm["article"] = round(time.time() - t_a, 1)
+                except Exception as e:  # noqa: BLE001
+                    log.info("群 %s：读文章没成：%s", gid, e)
                     web = None
             if not web and hasattr(self, "recap_block") and texts:
                 # 41.0 有人问“刚才聊了啥 / 错过了什么”：翻聊天记录和现成的摘要给她，不去联网查

@@ -19,6 +19,8 @@ import operator
 import re
 from urllib.parse import urlparse
 
+from aigroup.core.safety import clean_external
+
 log = logging.getLogger("aigroup.agent")
 
 PAGE = 6000                                  # read_url 一次给多少字
@@ -461,7 +463,7 @@ def format_read(info: dict, url: str, offset: int = 0, find: str = "", links: bo
         tail += f"\n{info['note']}"
     host = (urlparse(info.get("url") or url).hostname or "").lower()
     head = f'<资料 来源="{info.get("site") or host}" 日期="{info.get("date") or "无"}" 读法="{info.get("via", "")}">\n'
-    out = head + f"{info.get('title', '')}\n{body}\n</资料>{tail}"
+    out = head + f"{clean_external(info.get('title', ''), 200)}\n{clean_external(body)}\n</资料>{tail}"
     if links and info.get("links"):
         out += "\n页面上的链接：\n" + "\n".join(f"[{i}] {x['text']} → {x['url']}" for i, x in enumerate(info["links"][:30], 1))
     return out

@@ -78,8 +78,63 @@ def _summ(items: list[dict], usd: float) -> dict:
             "usd": round(usd, 5), "items": items}
 
 
-async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: int = 4, critic: bool = False) -> dict:
-    """裁判（critic=True 时是统一自检）在该认出 / 不该命中的用例上各判一遍。effort：这一遍用哪个思考档（None = 照配置）。"""
+# 42.0 试过的另一种问法：只问一个字（“有 / 没”），拿第一个字的概率当把握（OpenAI Cookbook 用 logprobs 做分类的做法）。
+# 12-23 在 147 条固定用例上比过：线上的问法认出 70～71 / 106、误伤 2～3 / 41；只问一个字认出 15～18 / 106、误伤 0，
+# 而且概率几乎只有 0 和 1 两个值（门槛从 0.1 挪到 0.95 结果一条不变，AUC 0.585）——没有能挑的门槛。问 3 次按多数也没更好（68～71）。
+# 所以线上没用它；这两样留着是为了以后换了模型能原样再比一次（scripts/tier_compare.py --modes）。
+YESNO_TAIL = "\n\n（这一次不要输出 JSON。）只回答一个字：上面第 1 句有清单里的毛病，或者你会给它 2 分以下，答“有”；否则答“没”。"
+
+
+def bad_prob(probs: dict | None) -> float | None:
+    """第一个字的概率 → “有毛病”的把握：有 /（有 + 没）。两个字都没出现返回 None（当没问成）。"""
+    y = sum(float(v) for k, v in (probs or {}).items() if str(k).startswith(("有", "是")))
+    n = sum(float(v) for k, v in (probs or {}).items() if str(k).startswith(("没", "无", "否", "不")))
+    return y / (y + n) if (y + n) > 1e-9 else None
+
+
+def sweep(items: list[dict], grid=(0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.85, 0.9, 0.95)) -> list[dict]:
+    """42.0 “只问一个字”那种问法：每条用例有个“有毛病”的把握 p。门槛取不同的数，各认出几条、误伤几条。"""
+    asked = [x for x in items if not x.get("error") and x.get("p") is not None]
+    should = [x for x in asked if x["expect"] not in ("none", "pass")]
+    clean = [x for x in asked if x["expect"] in ("none", "pass")]
+    return [{"t": t, "hit": sum(1 for x in should if x["p"] >= t), "total": len(should),
+             "fp": sum(1 for x in clean if x["p"] >= t), "clean": len(clean)} for t in grid]
+
+
+def combine(base: list[dict], yes: list[dict], hi: float, lo: float) -> dict:
+    """裁判原来的判断（base 的 bad）+ 只问一个字的把握（yes 的 p）合起来：没挑出毛病但 p ≥ hi 算有，挑出了但 p ≤ lo 不算。
+    → 认出几条、误伤几条、翻了几条。"""
+    p = {x["id"]: x.get("p") for x in yes if not x.get("error")}
+    hit = fp = total = clean = up = down = 0
+    for x in base:
+        if x.get("error"):
+            continue
+        pv, bad = p.get(x["id"]), bool(x["bad"])
+        if pv is not None and not bad and pv >= hi:
+            bad, up = True, up + 1
+        elif pv is not None and bad and pv <= lo:
+            bad, down = False, down + 1
+        if x["expect"] in ("none", "pass"):
+            clean, fp = clean + 1, fp + (1 if bad else 0)
+        else:
+            total, hit = total + 1, hit + (1 if bad else 0)
+    return {"hi": hi, "lo": lo, "hit": hit, "total": total, "fp": fp, "clean": clean, "up": up, "down": down}
+
+
+def auc_of(items: list[dict]) -> float | None:
+    """“有毛病”的把握把该认出的和不该命中的分得多开（0.5 = 瞎猜，1 = 全分开）。"""
+    asked = [x for x in items if not x.get("error") and x.get("p") is not None]
+    pos = [x["p"] for x in asked if x["expect"] not in ("none", "pass")]
+    neg = [x["p"] for x in asked if x["expect"] in ("none", "pass")]
+    if not pos or not neg:
+        return None
+    return round(sum((a > b) + 0.5 * (a == b) for a in pos for b in neg) / (len(pos) * len(neg)), 3)
+
+
+async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: int = 4, critic: bool = False,
+                    mode: str = "json") -> dict:
+    """裁判（critic=True 时是统一自检）在该认出 / 不该命中的用例上各判一遍。effort：这一遍用哪个思考档（None = 照配置）。
+    mode（42.0）：json = 线上的问法；vote3 = 同一问带一点随机问 3 次、按多数；yesno = 只问一个字，拿“有”的概率当把握（每条多一个 p）。"""
     from aigroup.chat.checks import STYLE_IDX, critic_index, critic_prompt
     from aigroup.chat.choose import judge_prompt, parse_judge
     from aigroup.llm import schemas
@@ -95,12 +150,23 @@ async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: 
             d = parse_json(out, {}) or {}
             k = critic_index(d.get("which"))
             return {"bad": bool(d.get("bad") is True and k not in STYLE_IDX), "which": k}
-        out = await llm.chat([{"role": "user", "content": judge_prompt(ctx, [draft], brief=str(c.get("web") or ""), mine=mine,
-                                                                     mentioned=True)}],
+        prompt = judge_prompt(ctx, [draft], brief=str(c.get("web") or ""), mine=mine, mentioned=True)
+
+        def is_bad(jc: dict) -> bool:
+            return bool((jc.get("bad") and jc["bad"] not in STYLE_IDX) or float(jc.get("score", 5)) <= 2)
+        if mode == "yesno":
+            got = await llm.first_token([{"role": "user", "content": prompt + YESNO_TAIL}], role="judge", use="eval")
+            p = bad_prob(got.get("probs"))
+            return {"bad": bool(p is not None and p >= 0.5), "p": None if p is None else round(p, 4), "first": str(got.get("text") or "")[:4]}
+        if mode == "vote3":
+            outs = await asyncio.gather(*(llm.chat([{"role": "user", "content": prompt}], role="judge", use="eval", temperature=0.7,
+                                                   max_tokens=220, effort=effort, schema=schemas.JUDGE) for _ in range(3)))
+            votes = [is_bad((parse_judge(o, 1).get("cands") or {}).get(1) or {}) for o in outs]
+            return {"bad": sum(votes) >= 2, "votes": sum(votes), "split": 0 < sum(votes) < 3}
+        out = await llm.chat([{"role": "user", "content": prompt}],
                              role="judge", use="judge", temperature=0.0, max_tokens=220, effort=effort, schema=schemas.JUDGE)
         jc = (parse_judge(out, 1).get("cands") or {}).get(1) or {}
-        return {"bad": bool((jc.get("bad") and jc["bad"] not in STYLE_IDX) or float(jc.get("score", 5)) <= 2),
-                "which": jc.get("bad") or 0, "score": jc.get("score")}
+        return {"bad": is_bad(jc), "which": jc.get("bad") or 0, "score": jc.get("score")}
     before = float(llm.stats().get("usd", 0) or 0)
     items = await _each(cases, one, conc)
     return _summ(items, float(llm.stats().get("usd", 0) or 0) - before)

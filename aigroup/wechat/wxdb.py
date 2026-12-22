@@ -699,6 +699,33 @@ class WeChatData:
         out.sort(key=lambda m: m.seq)
         return out[:limit]
 
+    def revoked(self, chat: str, since_ts: float = 0, limit: int = 500) -> list[dict]:
+        """42.0 这个群里被撤回的消息。微信 4.x 撤回时不是新插一行，而是把原来那一行**就地**换成系统提示
+        （类型 10000，正文 <sysmsg type="revokemsg">…），server_id、sort_seq、create_time 都不变——所以按水位线读新消息
+        永远读不到它，要单独扫（12-22 在服务器上看的真库：一个群 32 条撤回全是这个样子）。
+        since_ts：只看这个时间以后发的消息（撤回只能在两分钟内，平时扫最近十几分钟就够；0 = 全扫一遍）。
+        返回 [{"mid": 消息编号, "sender": wxid, "ts": 原消息的时间}]。"""
+        out: list[dict] = []
+        for rel, c, tn in self.tables_for(chat):
+            want = self._cols(c, tn)
+            n2i = self._n2i(rel, c)
+            try:
+                cur = c.execute(f"SELECT {', '.join(want)} FROM {tn} WHERE (local_type & 4294967295) IN (10000, 10002) "
+                                "AND create_time >= ? ORDER BY sort_seq DESC LIMIT ?", (int(since_ts), int(limit)))
+                for r in cur:
+                    row = _RowView(r, want)
+                    body = unpack_text(row["message_content"])
+                    if not body and "compress_content" in row.keys():
+                        body = unpack_text(row["compress_content"])
+                    if "revokemsg" not in (body or ""):
+                        continue
+                    sender = (n2i.get(int(row["real_sender_id"] or 0), "") if row["real_sender_id"] is not None else "")
+                    out.append({"mid": int(row["server_id"] or 0) or -int(row["local_id"] or 0), "sender": sender,
+                                "ts": int(row["create_time"] or 0)})
+            except Exception as e:  # noqa: BLE001
+                log.debug("扫撤回失败：%s", e)
+        return out
+
     def close(self):
         for _, c in self._conns.values():
             try:

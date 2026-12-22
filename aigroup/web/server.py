@@ -17,6 +17,7 @@ from pathlib import Path
 from aiohttp import web
 
 from aigroup.chat.settings import defaults_for
+from aigroup.core import rollout
 from aigroup.core.config import chan_group
 from aigroup.chat.settings import (  # noqa: F401  （测试从这里拿 clean_knob）
     KNOBS,
@@ -246,7 +247,7 @@ class GroupHome:
         """38.7 首页两块：今天 / 这 7 天没被叫到的时刻她为什么没说；这 7 天复核打的分（和前 7 天比）。
         39.0 加主指标：主动开口被接住、而且没让人嫌的比例（这 7 天 / 前 7 天）。"""
         from aigroup.eval.metrics import main_metric
-        from aigroup.eval.weekview import quality, silence, talk
+        from aigroup.eval.weekview import audit_agree, clean, quality, silence, talk
         gid = self._gid(req)
         now = self.brain.now().timestamp()
         day0, wk0 = self._day_start(0), now - 7 * 86400
@@ -258,7 +259,9 @@ class GroupHome:
                                            "rubric": prev["rubric"]},
                                   "main": main_metric(self.db, gid, wk0, now),
                                   "main_prev": main_metric(self.db, gid, wk0 - 7 * 86400, wk0),
-                                  "talk": talk(self.db, gid, wk0, now), "talk_prev": talk(self.db, gid, wk0 - 7 * 86400, wk0)})
+                                  "talk": talk(self.db, gid, wk0, now), "talk_prev": talk(self.db, gid, wk0 - 7 * 86400, wk0),
+                                  # 42.0 她和群友的“干净度”并排、复核和改判的一致率
+                                  "clean": clean(self.db, gid, wk0, now), "audit": audit_agree(self.db, gid)})
 
     async def audit_next(self, req):
         from aigroup.eval.audit import next_items
@@ -1833,7 +1836,11 @@ class GroupHome:
             "thinking": dict(getattr(llm, "thinking", None) or {}),
             "drift": self.db.get("llm_drift") or {}, "fp_alert": self.db.get("llm_fp_alert") or {},
             "paid_ok": list(getattr(llm, "paid_ok", None) or []), "paid_off": list(getattr(llm, "dropped_paid", None) or []),
-            "tiers": self._tier_runs(), "runway": self._runway()})
+            "tiers": self._tier_runs(), "runway": self._runway(),
+            # 42.0 最近一次说话的提示词各段字数（看哪段大、哪段在变）
+            "prompt": gc.prompt_sizes() if hasattr(gc, "prompt_sizes") else {},
+            # 42.0 排期：碰说话的几项各自哪天开、现在开没开（config.yaml 的 rollout）
+            "rollout": rollout.status(self.cfg)})
 
     def _runway(self, days: int = 7) -> dict:
         """41.0 余额照最近几天的花法还能用几天：最近 7 个花过钱的整天（不含今天）的日均，和余额一除。

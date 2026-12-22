@@ -39,7 +39,9 @@ def test_idle_bubble(cfg, brain, monkeypatch):
 
 def test_night_catch_up(cfg, brain):
     gc, ob = _gc(cfg, brain)
-    cfg["quiet_hours"] = "00:00-23:59"
+    from datetime import timedelta as _td
+    _n = brain.now()                                         # 42.0 不写死 "00:00-23:59"：23:59 这一分钟跑会挂
+    cfg["quiet_hours"] = f"{_n - _td(hours=2):%H:%M}-{_n + _td(hours=2):%H:%M}"
     _run(gc, _msg(FRIEND, "小王", "小满在吗", 8))
     _run(gc, _msg(FRIEND2, "阿杰", "小满明天去不去", 9))
     assert not ob.sent and [x["who"] for x in brain.db.get(f"qq_night_{GROUP}")] == ["小王", "阿杰"]

@@ -6,6 +6,10 @@
 用法（在服务器上，--home 是她的家）：
     python scripts/replay_pick.py --home home/wechat --n 30 --days 12 --judge
     python scripts/replay_pick.py --a judge_style=score --b judge_style=rank --n 20     # 只比一个开关
+    python scripts/replay_pick.py --a --b _rollout=recall_wide --n 60 --judge           # 42.0 排期里的一项：开和不开比（A 不写 = 家里现在的设置）
+    python scripts/replay_pick.py --a --ablate --n 100 --judge --shard 1/3              # 42.0 提示词一段一段去掉，各和不去的比（分 3 份并着跑）
+42.0 多了两个不是开关的写法（只在这个脚本里认）：_rollout=名字,名字（把排期里的这几项当成已经开了）、_drop=段名,段名（提示词里不带这几段）；
+--ablate [段名 ...]：不写段名 = 每一段各来一遍；A 那边每个时刻只跑一次，各段共用。每边还会记这一轮提示词有多少字。
 默认 A = 39.x 的那套，B = 40.0 的默认。两边都关掉额度、冷却（只比“这一刻会说什么”，不比“这一刻让不让说”），也都不联网查资料。
 输出每个时刻：真实发的、A、B，各自几句候选、挑中哪句；汇总：说了几次、平均字数、被挑中的是不是最短那句的比例、评委胜负。
 明细存 data/replay_pairs/pick-时间.json。
@@ -103,6 +107,10 @@ async def one_side(tmp: Path, base: Path, u: dict, kv: dict) -> dict:
     from aigroup.core.config import load_config
     from aigroup.wechat.bot import WeChatBot
     cfg = load_config(tmp / "config.yaml")
+    kv = dict(kv)
+    names = lambda v: [x.strip() for x in str(v or "").replace("，", ",").split(",") if x.strip()]   # noqa: E731
+    roll, drops = names(kv.pop("_rollout", "")), names(kv.pop("_drop", ""))
+    cfg["rollout"] = {**{k: False for k in (cfg.get("rollout") or {})}, **{k: True for k in roll}}   # 这一边只开写明的那几项
     # 把钟拨回“他刚说完这句”的那一刻（只在这个脚本的进程里）：不拨的话聊天记录里全是几天前的时间，
     # 她会当成在回旧话（“最后这条是 60 个多小时以前的了”），规则也会按回旧话扣分；钟点（晚上十点还是凌晨五点）也对不上
     back = _REAL_TIME() - (float(u["ts"]) + 6)
@@ -123,6 +131,7 @@ async def one_side(tmp: Path, base: Path, u: dict, kv: dict) -> dict:
     gc = GroupChat(cfg, brain, ob, ob.ids.id(str(q.get("owner") or "")) if q.get("owner") else 0,
                    [ob.gid(g) for g in ob.groups], [])
     gid = int(u["group_id"])
+    gc._prompt_drop = set(drops)                           # 空的 = 一段都不去掉（排期里的 prompt_slim 在这个脚本里不自动生效）
     gc.g.update({**COMMON, **kv})
     for o in gc.gover.values():                            # 这个群单独调过的开关盖在全局上面：一起改
         o.update({**COMMON, **kv})
@@ -135,6 +144,11 @@ async def one_side(tmp: Path, base: Path, u: dict, kv: dict) -> dict:
     texts = [t for b in sent for t in b if t]
     if texts:
         out["said"] = " / ".join(texts)
+    try:
+        ps = gc.prompt_sizes(gid) or {}
+        out["chars"] = int(ps.get("system_total") or 0) + int(ps.get("user_total") or 0)
+    except Exception:  # noqa: BLE001
+        out["chars"] = 0
     r = brain.db.conn.execute("SELECT quality, outcome FROM qq_trace ORDER BY id DESC LIMIT 1").fetchone()
     if r:
         out["outcome"] = out["outcome"] or str(r["outcome"] or "")
@@ -163,6 +177,23 @@ def shortest_picked(side: dict) -> bool | None:
     return said_len(side["said"]) <= ls[0] and ls[0] < ls[-1]
 
 
+def ablate_table(out: list[dict], names: list[str]) -> dict:
+    """一段一段去掉的结果：每段省了多少字、去掉以后话变没变、评委觉得谁好（A = 不去掉，B = 去掉）。
+    “去掉也不变差”= 评委判去掉输的（A 赢）不比判去掉赢的多出明显一截；结论要看 n 够不够（见 docs/排期.md 的门槛）。"""
+    res = {}
+    for n in names:
+        rows = [r for r in out if n in (r.get("V") or {})]
+        if not rows:
+            continue
+        saved = [int(r["A"].get("chars") or 0) - int(r["V"][n].get("chars") or 0) for r in rows]
+        res[n] = {"n": len(rows), "saved_chars": round(sum(saved) / len(rows)), "had": sum(1 for s in saved if s > 0),
+                  "changed": sum(1 for r in rows if r["V"][n]["said"] != r["A"]["said"]),
+                  "silent_a": sum(1 for r in rows if r["A"]["said"] == "[不说]"), "silent_b": sum(1 for r in rows if r["V"][n]["said"] == "[不说]"),
+                  "drop_wins": sum(1 for r in rows if r["V"][n].get("judge") == "B"), "keep_wins": sum(1 for r in rows if r["V"][n].get("judge") == "A"),
+                  "tie": sum(1 for r in rows if r["V"][n].get("judge") == "平")}
+    return res
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--home", default="home/wechat")
@@ -172,10 +203,21 @@ async def main():
     ap.add_argument("--days", type=float, default=10)
     ap.add_argument("--judge", action="store_true", help="便宜模型当评委，正反各判一次，两次一致才算赢")
     ap.add_argument("--mentioned", choices=["all", "yes", "no"], default="all", help="只要被叫到的 / 没被叫到的时刻")
+    ap.add_argument("--ablate", nargs="*", default=None, help="42.0 提示词一段一段去掉，各和 A 比（不写段名 = 每段都来）")
+    ap.add_argument("--shard", default="", help="i/k：把时刻分成 k 份只跑第 i 份（几个进程并着跑）")
+    ap.add_argument("--tag", default="")
     a = ap.parse_args()
     home = (ROOT / a.home) if not Path(a.home).is_absolute() else Path(a.home)
     A = OLD if a.a is None else parse_kv(a.a)
     B = NEW if a.b is None else parse_kv(a.b)
+    variants = None
+    if a.ablate is not None:
+        from aigroup.chat.prompt import DROPPABLE
+        bad = [x for x in a.ablate if x not in DROPPABLE]
+        if bad:
+            print(f"没有这几段：{bad}；能去掉的：{', '.join(DROPPABLE)}")
+            return
+        variants = {n: {**A, "_drop": n} for n in (a.ablate or list(DROPPABLE))}
     src = sqlite3.connect(f"file:{home / 'data' / 'group.db'}?mode=ro", uri=True)
     src.row_factory = sqlite3.Row
     rows = src.execute("SELECT id, group_id, user_id, name, content, role, to_her, qq_msg_id, ts FROM qq_group_messages WHERE ts>? ORDER BY id",
@@ -187,6 +229,9 @@ async def main():
         pts = [p for p in pts if bool(p[0]["to_her"]) == (a.mentioned == "yes")]
     step = max(1, len(pts) // max(1, a.n))
     pts = pts[::step][-a.n:]
+    if a.shard:
+        i, k = (int(x) for x in a.shard.split("/"))
+        pts = pts[i - 1::k]
     tmp = Path(tempfile.mkdtemp(prefix="pick_"))
     out = []
     try:
@@ -208,39 +253,62 @@ async def main():
                             for r in src.execute("SELECT name, role, content FROM qq_group_messages WHERE group_id=? AND id<=? "
                                                  "ORDER BY id DESC LIMIT 8", (u["group_id"], u["id"])).fetchall()[::-1])
             rec = {"id": u["id"], "ctx": ctx, "real": her["content"], "to_her": int(u["to_her"] or 0)}
-            for side, kv in (("A", A), ("B", B)):
-                rec[side] = await one_side(tmp, base, dict(u), kv)
-            if a.judge and rec["A"]["said"] != rec["B"]["said"]:
+
+            async def vote(x: str, y: str) -> str:
+                if not a.judge or x == y:
+                    return "平"
                 votes = []
-                for x, y in ((rec["A"]["said"], rec["B"]["said"]), (rec["B"]["said"], rec["A"]["said"])):
-                    v = await llm.chat([{"role": "user", "content": JUDGE.format(name="她", a=x, b=y, ctx=ctx)}],
-                                       role="helper", temperature=0.0, max_tokens=5)
+                for p, q in ((x, y), (y, x)):
+                    v = await llm.chat([{"role": "user", "content": JUDGE.format(name="她", a=p, b=q, ctx=ctx)}],
+                                       role="helper", temperature=0.0, max_tokens=5, use="eval")
                     votes.append(str(v or "").strip()[:1])
                 first = {"A": "A", "B": "B"}.get(votes[0], "平")
                 second = {"A": "B", "B": "A"}.get(votes[1], "平")
-                rec["judge"] = first if first == second else "平"
-            elif a.judge:
-                rec["judge"] = "平"
+                return first if first == second else "平"
+            rec["A"] = await one_side(tmp, base, dict(u), A)
+            if variants is not None:                       # 42.0 一段一段去掉：A 只跑这一次，各段共用
+                rec["V"] = {}
+                for name, kv in variants.items():
+                    side = await one_side(tmp, base, dict(u), kv)
+                    side["judge"] = await vote(rec["A"]["said"], side["said"])
+                    rec["V"][name] = {k: side.get(k) for k in ("said", "chars", "outcome", "judge")}
+                out.append(rec)
+                print(json.dumps({"id": rec["id"], "A": rec["A"]["said"][:50],
+                                  "变了的": {n: v["said"][:40] for n, v in rec["V"].items() if v["said"] != rec["A"]["said"]}},
+                                 ensure_ascii=False), flush=True)
+                continue
+            rec["B"] = await one_side(tmp, base, dict(u), B)
+            if a.judge:
+                rec["judge"] = await vote(rec["A"]["said"], rec["B"]["said"])
             out.append(rec)
             print(json.dumps({"id": rec["id"], "叫她": rec["to_her"], "真实": rec["real"][:60], "A": rec["A"]["said"][:90],
                               "B": rec["B"]["said"][:90], "评委": rec.get("judge", "")}, ensure_ascii=False), flush=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    d = home / "data" / "replay_pairs"
+    d.mkdir(exist_ok=True)
+    tag = (f"-{a.tag}" if a.tag else "") + (f"-{a.shard.replace('/', 'of')}" if a.shard else "")
+    if variants is not None:
+        summ = {"ts": time.strftime("%Y-%m-%d %H:%M"), "n": len(out), "A": A, "ablate": ablate_table(out, list(variants))}
+        print(json.dumps(summ, ensure_ascii=False, indent=1))
+        (d / f"ablate-{time.strftime('%Y%m%d-%H%M')}{tag}.json").write_text(json.dumps({"summary": summ, "items": out}, ensure_ascii=False,
+                                                                                indent=1), encoding="utf-8")
+        return
+
     def stat(side):
         said = [r[side]["said"] for r in out if r[side]["said"] != "[不说]"]
         sp = [x for x in (shortest_picked(r[side]) for r in out) if x is not None]
         return {"said": len(said), "avg_len": round(sum(said_len(x) for x in said) / max(1, len(said)), 1),
                 "picked_shortest": f"{sum(sp)}/{len(sp)}", "empty_skips": sum(1 for r in out if r[side].get("empty"))}
-    summ = {"ts": time.strftime("%Y-%m-%d %H:%M"), "n": len(out), "A": A, "B": B, "A_stat": stat("A"), "B_stat": stat("B")}
+    summ = {"ts": time.strftime("%Y-%m-%d %H:%M"), "n": len(out), "A": A, "B": B, "A_stat": stat("A"), "B_stat": stat("B"),
+            "chars": {s: round(sum(int(r[s].get("chars") or 0) for r in out) / max(1, len(out))) for s in ("A", "B")}}
     if a.judge:
         summ["judge"] = {k: sum(1 for r in out if r.get("judge") == k) for k in ("A", "B", "平")}
         from aigroup.eval.stats import summarize
         summ["stats"] = summarize(summ["judge"]["B"], summ["judge"]["A"], summ["judge"]["平"], a="A", b="B")
     print(json.dumps(summ, ensure_ascii=False, indent=1))
-    d = home / "data" / "replay_pairs"
-    d.mkdir(exist_ok=True)
-    (d / f"pick-{time.strftime('%Y%m%d-%H%M')}.json").write_text(json.dumps({"summary": summ, "items": out}, ensure_ascii=False, indent=1),
+    (d / f"pick-{time.strftime('%Y%m%d-%H%M')}{tag}.json").write_text(json.dumps({"summary": summ, "items": out}, ensure_ascii=False, indent=1),
                                                                  encoding="utf-8")
 
 

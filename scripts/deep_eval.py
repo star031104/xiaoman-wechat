@@ -7,6 +7,10 @@
     python scripts/deep_eval.py --home home/wechat --chat "你研究一下某某的评价"      # 当成群友 @ 她说了这句，整条路走一遍（先回一句 → 后台查 → 交结果）
     python scripts/deep_eval.py --home home/wechat --bank            # 41.0 题库（tests/group/deep_questions.yaml 的 20 道题）一道一道跑，存基线
     python scripts/deep_eval.py --home home/wechat --bank 5 --tag 41.0   # 每类只跑第一道（抽 5 道）；结果名字里带 41.0
+    python scripts/deep_eval.py --home home/wechat --bank --no-gap --tag 42.0-nogap    # 42.0 不补查的那一边（和带补查的比）
+    python scripts/deep_eval.py --home home/wechat --compare 甲.json 乙.json           # 两次题库结果并排看；加 --judge 再让模型两两比报告（正反各比一次）
+42.0 题库每道题多记：好报告该提到的点提到了几个（题库里 must 写的，地板不是天花板）、补查派了几个人 / 补回几条发现、
+来源来自几个站、几条要点有两个以上的来源撑着、写报告时被核对删掉的要点占多少（学 DeepResearch Bench 的两把尺子：内容 + 引用）。
 输出：定出来的题目和子问题、每个研究员几轮 / 打开了几个原文 / 交了几条发现、核对删了几条、报告全文、总用时；
 --png 把长图存下来看；--say 再让她按报告写一轮要说的话（只打印，不发）。
 """
@@ -151,17 +155,46 @@ async def chat_modes(a, gc, gid: int, sent: list, brain) -> int:
     return 0
 
 
-def bank_row(qid: str, kind: str, s: dict | None, budget, secs: float) -> dict:
+def report_text(rep: dict) -> str:
+    """报告压成一段字（标题、结论、要点、说法不一样的、没查到的）：数“该提到的点提到没有”、两份报告对比都用它。"""
+    rep = rep or {}
+    parts = [str(rep.get("title") or ""), str(rep.get("verdict") or ""), *[f"· {x}" for x in rep.get("summary") or []]]
+    for sec in rep.get("sections") or []:
+        parts.append(f"## {sec.get('h') or ''}")
+        parts += [f"- {p.get('text') or ''}（来源 {len(p.get('cite') or [])} 个）" for p in sec.get("points") or [] if isinstance(p, dict)]
+    if rep.get("disagree"):
+        parts.append("说法不一样的：" + "；".join(str(x) for x in rep["disagree"]))
+    if rep.get("unknowns"):
+        parts.append("没查到的：" + "；".join(str(x) for x in rep["unknowns"]))
+    return "\n".join(x for x in parts if x.strip(" ·#-"))
+
+
+def must_cover(text: str, must: list | None) -> tuple[int, list[str]]:
+    """题库里每道题写了几个“好报告该提到的点”，每个点给几种写法，提到任意一种就算。返回（提到了几个, 没提到的各取第一种写法）。
+    这是地板不是天花板：只说明没漏掉谁都会提的东西，不说明报告好。"""
+    low = (text or "").lower()
+    miss = [str(alts[0]) for alts in must or [] if alts and not any(str(a).lower() in low for a in alts)]
+    return len([x for x in must or [] if x]) - len(miss), miss
+
+
+def bank_row(qid: str, kind: str, s: dict | None, budget, secs: float, must: list | None = None) -> dict:
     """题库里一道题的结果 → 一行数。"""
     s = s or {}
     rep = s.get("report") or {}
-    points = sum(len(sec.get("points") or []) for sec in rep.get("sections") or [])
+    pts = [p for sec in rep.get("sections") or [] for p in sec.get("points") or []]
+    text = report_text(rep)
+    covered, missed = must_cover(text, must)
+    srcs = [x for x in rep.get("sources") or [] if isinstance(x, dict)]
     return {"id": qid, "kind": kind, "ok": bool(rep.get("summary") or rep.get("sections")), "seconds": round(secs),
             "searches": int(getattr(budget, "n_search", 0)), "opens": int(getattr(budget, "n_page", 0)),
             "pages": int(s.get("pages") or 0), "findings": int(s.get("n_findings") or 0),
             "dropped": int(s.get("dropped") or 0), "dropped_points": int(s.get("dropped_points") or 0),
-            "points": points, "sources": len(rep.get("sources") or []), "unknowns": len(rep.get("unknowns") or []),
-            "disagree": len(rep.get("disagree") or []), "title": str(rep.get("title") or "")[:30]}
+            "points": len(pts), "sources": len(rep.get("sources") or []), "unknowns": len(rep.get("unknowns") or []),
+            "disagree": len(rep.get("disagree") or []), "title": str(rep.get("title") or "")[:30],
+            "must": len([x for x in must or [] if x]), "covered": covered, "missed": missed,
+            "gap_subs": int(s.get("gap_subs") or 0), "gap_findings": int(s.get("gap_findings") or 0),
+            "sites": len({str(x.get("site") or "") for x in srcs if x.get("site")}),
+            "multi": sum(1 for p in pts if isinstance(p, dict) and len(p.get("cite") or []) >= 2), "text": text}
 
 
 def bank_summary(rows: list[dict]) -> dict:
@@ -172,11 +205,104 @@ def bank_summary(rows: list[dict]) -> dict:
         xs = sorted(r[k] for r in ok)
         return xs[len(xs) // 2] if xs else 0
     found = sum(r["findings"] + r["dropped"] for r in ok)
+    must = sum(int(r.get("must") or 0) for r in rows)                  # 没交出报告的题，该提到的点算全没提到
+    pts = sum(r["points"] for r in ok)
+    wrote = pts + sum(r["dropped_points"] for r in ok)
     return {"n": len(rows), "ok": len(ok), "seconds": med("seconds"), "pages": med("pages"), "findings": med("findings"),
             "sources": med("sources"), "points": med("points"),
             "dropped_rate": round(sum(r["dropped"] for r in ok) / found, 3) if found else 0.0,
             "with_unknowns": sum(1 for r in ok if r["unknowns"]), "with_disagree": sum(1 for r in ok if r["disagree"]),
-            "thin": [r["id"] for r in ok if r["sources"] < 3 or r["pages"] < 3]}
+            "thin": [r["id"] for r in ok if r["sources"] < 3 or r["pages"] < 3],
+            "coverage": round(sum(int(r.get("covered") or 0) for r in ok) / must, 3) if must else None,
+            "gap_runs": sum(1 for r in ok if r.get("gap_subs")), "gap_findings": sum(int(r.get("gap_findings") or 0) for r in ok),
+            "sites": sorted(int(r.get("sites") or 0) for r in ok)[len(ok) // 2] if ok else 0,
+            "multi_rate": round(sum(int(r.get("multi") or 0) for r in ok) / pts, 3) if pts else 0.0,
+            "dropped_points_rate": round(sum(r["dropped_points"] for r in ok) / wrote, 3) if wrote else 0.0}
+
+
+JUDGE = """下面是同一个题目的两份调研报告（甲、乙），都是给群友看的。只看内容，不看谁长。
+题目：{q}
+
+# 甲
+{a}
+
+# 乙
+{b}
+
+按这四条各比一次（每条写 "甲" / "乙" / "平"）：
+- cover：题目问到的几点，谁答得更全（没答到的点算缺）
+- concrete：谁的具体东西更多（数字、名字、日期、是谁说的），空话更少
+- honest：谁把“没查到 / 说法不一样 / 只有一家说”交代得更清楚，没有把猜的写成定论
+- useful：群友看完，谁的更能直接拿来做决定 / 讲给别人听
+最后 overall 写总的谁更好（"甲" / "乙" / "平"），why 一句话。
+只输出 JSON：{{"cover": "", "concrete": "", "honest": "", "useful": "", "overall": "", "why": ""}}"""
+DIMS = ("cover", "concrete", "honest", "useful", "overall")
+
+
+def side_by_side(a: dict, b: dict) -> list[str]:
+    """两次题库结果并排：每项数一行。"""
+    sa, sb = a.get("summary") or {}, b.get("summary") or {}
+    name = {"ok": "交出报告（道）", "seconds": "用时中位数（秒）", "pages": "读到的原文（中位数）", "findings": "发现（中位数）",
+            "points": "报告要点（中位数）", "sources": "来源（中位数）", "sites": "来自几个站（中位数）", "coverage": "该提到的点提到了",
+            "multi_rate": "两个以上来源撑着的要点", "dropped_rate": "核对删掉的发现", "dropped_points_rate": "核对删掉的要点",
+            "gap_runs": "补查了的题（道）", "gap_findings": "补查补回的发现（条）", "with_unknowns": "写了没查到的（道）",
+            "with_disagree": "写了说法不一样的（道）"}
+    pct = {"coverage", "multi_rate", "dropped_rate", "dropped_points_rate"}
+
+    def show(v, k):
+        return "—" if v is None else f"{v:.0%}" if k in pct else str(v)
+    return [f"{name[k]:　<14s}{show(sa.get(k), k):>8s} → {show(sb.get(k), k):<8s}" for k in name if k in sa or k in sb]
+
+
+def tally(votes: list[dict]) -> dict:
+    """votes：每道题 {dim: "a" / "b" / "tie"}（正反两次判得一样才算赢，不一样算平）。→ 每一条乙赢 / 平 / 输几道。"""
+    return {d: {"win": sum(1 for v in votes if v.get(d) == "b"), "tie": sum(1 for v in votes if v.get(d) == "tie"),
+                "lose": sum(1 for v in votes if v.get(d) == "a")} for d in DIMS}
+
+
+async def compare(a, llm=None) -> int:
+    """两次题库结果比一比：先并排看数；--judge 再让模型把同一道题的两份报告两两比（甲乙对调各比一次，两次一样才算数）。"""
+    from aigroup.chat.plan import lenient_json
+    A, B = (json.loads(Path(p).read_text(encoding="utf-8")) for p in a.compare)
+    print(f"甲：{a.compare[0]}（{A.get('tag') or A.get('ver')}）\n乙：{a.compare[1]}（{B.get('tag') or B.get('ver')}）\n")
+    print("\n".join(side_by_side(A, B)))
+    if not a.judge or llm is None:
+        return 0
+    ra, rb = {r["id"]: r for r in A.get("rows") or []}, {r["id"]: r for r in B.get("rows") or []}
+    import yaml
+
+    from aigroup.eval.fixedset import tests_file
+    qs = {q["id"]: q["q"] for q in yaml.safe_load(tests_file(ROOT, "deep_questions.yaml").read_text(encoding="utf-8"))}
+    both = [i for i in ra if i in rb and ra[i].get("text") and rb[i].get("text")]
+    votes, lines = [], []
+
+    async def once(q, x, y):
+        raw = await llm.chat([{"role": "user", "content": JUDGE.format(q=q, a=x[:6000], b=y[:6000])}], role="helper", temperature=0.0,
+                             max_tokens=400, background=True, json_mode=True, use="eval")
+        d = lenient_json(raw or "") or {}
+        return {k: str(d.get(k) or "").strip() for k in (*DIMS, "why")} if isinstance(d, dict) else {}
+    for i in both:
+        try:
+            fwd, rev = await asyncio.gather(once(qs.get(i, i), ra[i]["text"], rb[i]["text"]), once(qs.get(i, i), rb[i]["text"], ra[i]["text"]))
+        except Exception as e:  # noqa: BLE001
+            print(f"  {i} 没比成：{e}")
+            continue
+        v = {}
+        for d in DIMS:                                     # 正着比：甲=A 乙=B；反着比：甲=B 乙=A
+            f = {"甲": "a", "乙": "b"}.get(fwd.get(d, ""), "tie")
+            r = {"甲": "b", "乙": "a"}.get(rev.get(d, ""), "tie")
+            v[d] = f if f == r else "tie"
+        votes.append(v)
+        lines.append(f"  {i:7s} 总的：{ {'a': '甲', 'b': '乙', 'tie': '平'}[v['overall']] }　{fwd.get('why', '')[:60]}")
+    t = tally(votes)
+    print(f"\n两两比了 {len(votes)} 道（乙 赢 / 平 / 输）：")
+    for d, n in (("overall", "总的"), ("cover", "答得全"), ("concrete", "具体"), ("honest", "交代清楚"), ("useful", "有用")):
+        print(f"  {n:　<5s}{t[d]['win']:3d} / {t[d]['tie']:3d} / {t[d]['lose']:3d}")
+    print("\n".join(lines))
+    if a.out:
+        Path(a.out).write_text(json.dumps({"a": a.compare[0], "b": a.compare[1], "tally": t, "votes": dict(zip(both, votes))},
+                                          ensure_ascii=False, indent=1), encoding="utf-8")
+    return 0
 
 
 async def run_bank(a, gc, gid, home: Path) -> int:
@@ -209,15 +335,20 @@ async def run_bank(a, gc, gid, home: Path) -> int:
         except Exception as e:  # noqa: BLE001
             print(f"  {q['id']} 出错：{e}", flush=True)
             s = None
-        r = bank_row(q["id"], q["kind"], s, budget, time.time() - t0)
+        r = bank_row(q["id"], q["kind"], s, budget, time.time() - t0, q.get("must"))
         rows.append(r)
         print(f"[{n}/{len(qs)}] {r['id']:7s} {'✓' if r['ok'] else '✗'} {r['seconds']:4d} 秒　读到 {r['pages']:2d} 个原文　发现 {r['findings']:2d} 条"
-              f"（删 {r['dropped']}）　报告 {r['points']:2d} 点 / {r['sources']:2d} 个来源　{r['title']}", flush=True)
+              f"（删 {r['dropped']}）　报告 {r['points']:2d} 点 / {r['sources']:2d} 个来源　该提到的 {r['covered']}/{r['must']}"
+              + (f"　补查 {r['gap_subs']} 人 +{r['gap_findings']} 条" if r["gap_subs"] else "")
+              + (f"　没提到：{'、'.join(r['missed'][:3])}" if r["missed"] else "") + f"　{r['title']}", flush=True)
     summ = bank_summary(rows)
     print(f"\n题库 {summ['n']} 道：交出报告 {summ['ok']} 道；中位数——用时 {summ['seconds']} 秒、读到 {summ['pages']} 个原文、"
           f"{summ['findings']} 条发现、报告 {summ['points']} 点 / {summ['sources']} 个来源；核对删掉的发现占 {summ['dropped_rate']:.0%}；"
           f"{summ['with_unknowns']} 道写了没查到的、{summ['with_disagree']} 道写了说法不一样的"
           + (f"；来源或原文不到 3 个的：{'、'.join(summ['thin'])}" if summ["thin"] else ""))
+    print(f"42.0 加的：该提到的点提到了 {summ['coverage']:.0%}；" if summ["coverage"] is not None else "42.0 加的：", end="")
+    print(f"两个以上来源撑着的要点占 {summ['multi_rate']:.0%}；写报告时被核对删掉的要点占 {summ['dropped_points_rate']:.0%}；"
+          f"{summ['gap_runs']} 道补查了一轮（补回 {summ['gap_findings']} 条发现）")
     from aigroup import __version__
     d = home / "data" / "deep_eval"
     d.mkdir(parents=True, exist_ok=True)
@@ -241,6 +372,9 @@ async def main():
     ap.add_argument("--chat", default="", help="当成群友 @ 她说了这句，整条路走一遍（只记不发）")
     ap.add_argument("--bank", nargs="?", type=int, const=0, default=None, help="跑题库；后面跟数字 = 只抽这么多道（各类轮着取）")
     ap.add_argument("--tag", default="", help="题库结果的文件名里带上这个（比如版本号）")
+    ap.add_argument("--no-gap", action="store_true", help="42.0 不补查那一轮（拿来和带补查的比）")
+    ap.add_argument("--compare", nargs=2, default=None, metavar=("甲.json", "乙.json"), help="两次题库结果并排看")
+    ap.add_argument("--judge", action="store_true", help="--compare 时再让模型两两比报告（正反各一次）")
     a = ap.parse_args()
     home = (ROOT / a.home) if not Path(a.home).is_absolute() else Path(a.home)
     tmp = Path(tempfile.mkdtemp(prefix="deep_"))
@@ -260,6 +394,14 @@ async def main():
         cfg = load_config(tmp / "config.yaml")
         if a.probe:
             return await probe(cfg)
+        if a.no_gap:
+            from aigroup.agent import deep as _deep
+            _deep.GAP_SUBS = 0
+        if a.compare:
+            if a.judge:
+                from aigroup.brain import GroupBrain
+                return await compare(a, GroupBrain(cfg).llm)
+            return await compare(a)
         if not (a.q or a.route or a.chat or a.bank is not None):
             print("要写 --q / --route / --chat / --bank，或者 --probe")
             return 2

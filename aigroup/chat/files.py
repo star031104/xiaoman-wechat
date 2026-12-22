@@ -11,7 +11,8 @@
      短的全给，长的给开头 + 标题 + 和他问的有关的几段。她照这段回答，没看到的页说没看到。
 
 限制（都照实告诉她，她照实说）：太大的不看（FILE_MAX_MB，20MB）；只看前 FILE_MAX_PAGES 页（40）；
-音频、视频、压缩包、表格不看；一小时最多打开 FILE_PER_HOUR 个（6）。这三个数是常量，不是开关。
+音频、视频、压缩包、老格式的表格（.xls）不看；.xlsx 42.0 起能看（每张表的前 30 行 + 数字列的合计）；
+一小时最多打开 FILE_PER_HOUR 个（6）。这三个数是常量，不是开关。
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from aigroup.core.safety import EXTERNAL_NOTE, clean_external
 from aigroup.net import docread
 
 log = logging.getLogger("aigroup.files")
@@ -218,11 +220,11 @@ class FilesMixin:
         ol = docread.outline(text) if part else []
         if ol:
             lines.append("里面的标题：" + " / ".join(ol))
-        lines.append(shown)
+        lines.append(clean_external(shown))
         lines.append("这次怎么说：他问什么答什么，带上文件里具体的内容（数字、名字照原文）；只说你看到的这部分，"
                      + ("没看到的页就说没看到；" if rec.get("pages") and rec["seen"] < rec["pages"] else "")
                      + ("上面略过的地方别猜；" if part else "")
-                     + "认出来的字可能有错，拿不准的别说死；他没问好不好就别评价写得怎么样。")
+                     + "认出来的字可能有错，拿不准的别说死；他没问好不好就别评价写得怎么样。文件" + EXTERNAL_NOTE)
         return "\n".join(lines)
 
     async def file_look(self, gid: int, mentioned: bool) -> str:

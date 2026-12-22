@@ -837,6 +837,12 @@ body.on-home .alerts{display:none}
         <div id="llmShadow" class="small muted" style="margin-top:8px"></div>
         <div id="llmDrift" class="small" style="margin-top:10px"></div>
         <div class="tblwrap" style="margin-top:8px"><table class="dt" id="llmTiers"></table></div>
+        <div class="small" style="margin-top:14px">今天各用途的输入：每次多少 token、其中命中缓存的占多少（命中的价钱是没命中的五十分之一；哪个用途命中低，就是它的提示词前面有东西老在变）</div>
+        <div class="tblwrap" style="margin-top:6px"><table class="dt" id="llmUses"></table></div>
+        <div class="small" id="llmRolloutNote" style="margin-top:14px">排期（42.0）：碰“她怎么说话”的改动写好了先不生效，到日子才开，一次只开一个。在 config.yaml 的 rollout 里改日期。</div>
+        <div class="tblwrap" style="margin-top:6px"><table class="dt" id="llmRollout"></table></div>
+        <div class="small" id="llmPromptNote" style="margin-top:14px"></div>
+        <div class="tblwrap" style="margin-top:6px"><table class="dt" id="llmPrompt"></table></div>
         <div id="llmTierRuns" class="small muted" style="margin-top:8px"></div></div>
     </div>
     <div class="card c6">
@@ -1986,6 +1992,16 @@ async function loadLLMHealth(){let h;try{h=await api("/api/llm/health")}catch(e)
       <td>${c}${u.fail?` / <span style="color:var(--bad)">${u.fail} 次失败</span>`:""}</td><td>${c?(u.ms/c/1000).toFixed(1)+" 秒":"—"}</td><td>${c?Math.round(u.out/c)+" token":"—"}</td><td>${c&&u.think?Math.round(u.think/c)+" token":"—"}</td></tr>`}).join("");
   $("llmTiers").querySelectorAll("[data-think]").forEach(x=>x.onchange=async()=>{if(x.value!=="off"&&!confirm(`给“${x.dataset.think}”开思考（${x.value}）？开了会慢一两秒、贵几倍。建议先在服务器上跑 scripts/tier_compare.py --use ${x.dataset.think} 比过再开。`)){loadLLMHealth();return}
     try{const r=await api("/api/llm/thinking",{use:x.dataset.think,effort:x.value});toast(r.message||r.error)}catch(e){toast("出错了："+e.message)}loadLLMHealth()});
+  /* 42.0 各用途的输入和缓存命中；最近一次说话的提示词各段字数 */
+  const UN={chat:"说话",tools:"带工具（查资料）",judge:"挑句子（裁判）",room:"读局面",gate:"门控",memory:"记忆",helper:"小帮手",critic:"统一自检",listener:"听者",digest:"记忆整理",deep_plan:"认真查·定题",deep_write:"认真查·写报告",vision:"看图",wenyan:"文言候选",review_standby:"复核后备"};
+  const ul=Object.entries(tu).filter(([k,u])=>(u.n||0)>0).sort((a,b)=>(b[1].in||0)-(a[1].in||0));
+  $("llmUses").innerHTML=`<tr><th style="text-align:left">用途</th><th>今天几次</th><th>每次输入</th><th>命中缓存</th><th>今天花了</th></tr>`+(ul.length?ul.map(([k,u])=>{const c=u.n||0,i=u.in||0;
+    return `<tr><td class="l">${esc(UN[k]||k)}</td><td>${c}</td><td>${c?Math.round(i/c)+" token":"—"}</td><td>${i&&u.hit!=null?Math.round(100*u.hit/i)+"%":"—"}</td><td>${u.usd?"$"+u.usd.toFixed(4):"—"}</td></tr>`}).join(""):`<tr><td class="l" colspan="5">今天还没有调用</td></tr>`);
+  const pz=h.prompt||{};
+  $("llmPromptNote").textContent=pz.ts?`最近一次说话的提示词（${fmtTime(pz.ts)}）：前面固定的部分 ${pz.system_total} 字，后面每轮都变的部分 ${pz.user_total} 字`:"最近一次说话的提示词各段字数：这次启动以后她还没说过话";
+  $("llmPrompt").innerHTML=pz.ts?`<tr><th style="text-align:left">哪一段</th><th style="text-align:left">在哪</th><th>字数</th></tr>`+[...(pz.system||[]).map(x=>[x[0],"前面（固定）",x[1]]),...(pz.user||[]).map(x=>[x[0],"后面（每轮变）",x[1]])].map(r=>`<tr><td class="l">${esc(r[0])}</td><td class="l">${r[1]}</td><td>${r[2]}</td></tr>`).join(""):"";
+  const ro=h.rollout||[];
+  $("llmRollout").innerHTML=`<tr><th style="text-align:left">哪一项</th><th style="text-align:left">是什么</th><th>哪天开</th><th>现在</th></tr>`+ro.map(x=>`<tr><td class="l">${esc(x.name)}</td><td class="l">${esc(x.what)}</td><td>${x.when?esc(x.when):(x.on?"已开":"没排")}</td><td>${x.on?"<b>开着</b>":"没开"}</td></tr>`).join("");
   const dr=h.drift||{},fa=h.fp_alert||{};
   $("llmDrift").innerHTML=(dr.msg?`<span style="color:var(--bad)">换版报警：${esc(dr.msg)}</span>`:`换版报警：${dr.checked?esc(dr.checked)+" 比过，没发现各用途的耗时和输出有大变化":"还没比过（要攒够同一版 3 天的数）"}`)
     +(fa.ts?`　·　版本指纹最近一次变化：${fmtDay(fa.ts)}（${esc(String(fa.old||"").slice(0,8))} → ${esc(String(fa.new||"").slice(0,8))}）`:"")

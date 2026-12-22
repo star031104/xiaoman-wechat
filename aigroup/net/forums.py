@@ -23,6 +23,8 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
+from aigroup.core.safety import clean_external
+
 log = logging.getLogger("aigroup.forums")
 
 SOURCES = ("hn", "github", "v2ex")
@@ -220,7 +222,7 @@ def format_posts(posts: list[dict], source: str) -> str:
         meta = "，".join(x for x in (f"{p['score']} 分" if p.get("score") else "", f"{p['comments']} 条评论" if p.get("comments") else "") if x)
         out.append(f'<资料 id="{i}" 网站="{p.get("site", "")}" 日期="{p.get("date", "")}"'
                    + (f' 热度="{meta}"' if meta else "") + (f' thread="{p["thread"]}"' if p.get("thread") else "") + ">\n"
-                   f"{p.get('title', '')}\n{p.get('text', '')}\n{p.get('url', '')}\n</资料>")
+                   f"{clean_external(p.get('title', ''), 200)}\n{clean_external(p.get('text', ''))}\n{p.get('url', '')}\n</资料>")
     return "\n".join(out) + "\n（想看某个帖子下面大家怎么说：forum 的 thread 填上面的 thread 编号）"
 
 
@@ -229,7 +231,9 @@ def format_thread(t: dict) -> str:
         return "（这个帖子没打开；换一个，或者用 read_url 试试它的网址）"
     host = urlparse(str(t.get("url") or "")).hostname or ""
     head = (f'<资料 网站="{t.get("site") or host}" 日期="{t.get("date", "")}"'
-            + (f' 热度="{t["score"]} 分"' if t.get("score") else "") + f">\n{t.get('title', '')}\n{t.get('text', '')}\n{t.get('url', '')}")
+            + (f' 热度="{t["score"]} 分"' if t.get("score") else "")
+            + f">\n{clean_external(t.get('title', ''), 200)}\n{clean_external(t.get('text', ''))}\n{t.get('url', '')}")
     cs = t.get("comments") or []
-    body = "\n".join(f"- {c.get('by') or '有人'}" + (f"（{c['score']} 赞）" if c.get("score") else "") + f"：{c.get('text', '')}" for c in cs)
+    body = "\n".join(f"- {clean_external(c.get('by') or '有人', 30)}" + (f"（{c['score']} 赞）" if c.get("score") else "")
+                     + f"：{clean_external(c.get('text', ''))}" for c in cs)
     return head + ("\n\n热评（按热度）：\n" + body if body else "\n（没有评论，或者评论没读到）") + "\n</资料>"

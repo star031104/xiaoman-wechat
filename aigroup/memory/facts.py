@@ -96,13 +96,38 @@ def single_attr(text: str) -> str:
     return ""
 
 
-def find_quote(quote: str, rows: list[dict]) -> dict | None:
-    """引文（去掉标点空格后至少 4 个字）逐字出现在哪条群友消息里；找不到返回 None。"""
+VOICE_NOTE = re.compile(r"\[语音[^\[\]：:]{0,40}[：:]([^\[\]]*)\]")
+NOTE = re.compile(r"\[[^\[\]]{0,600}\]")
+NOTE_TAIL = re.compile(r"\[(?:图片|表情包?|动画表情|分享|链接|视频|文件|语音|回复|引用|卡片|拍一拍|戳了戳你|进群了)[^\]]*$")
+
+
+def own_words(content: str) -> str:
+    """42.0 一条消息里他自己打的字（说的话）。
+    消息正文里夹着她自己写进去的东西：[图片：……「图上的字」]、[分享：……]、[链接：……你点开看过了，讲的是：……]、
+    [文件:……]、[回复你的「……」]、[表情包：……]。这些是她看到的，不是他说的，核对“原话”时不能算（不然截图上的字、
+    视频的概括会被记成他本人的事）。语音是他自己说的：[语音 8 秒，带笑：……] 冒号后面的转写留下。
+    一条消息最多存 500 字，结尾可能是半截没闭合的方括号，也一起去掉。"""
+    t = VOICE_NOTE.sub(lambda m: f" {m.group(1)} ", str(content or ""))
+    for _ in range(4):                                       # 方括号套方括号的（图上的字里带 [xx]）多剥几层
+        t2 = NOTE.sub(" ", t)
+        if t2 == t:
+            break
+        t = t2
+    t = NOTE_TAIL.sub(" ", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def find_quote(quote: str, rows: list[dict], own: bool = True) -> dict | None:
+    """引文（去掉标点空格后至少 4 个字）逐字出现在哪条群友消息里；找不到返回 None。
+    42.0 默认只在他自己打的字里找（own_words）；own=False 连方括号里她看到的东西一起找（只用来说明“引文是哪来的”）。"""
     q = _plain(quote)
     if len(q) < 4:
         return None
     for r in reversed(rows):
-        if r.get("role") == "user" and q in _plain(r.get("content") or ""):
+        if r.get("role") != "user":
+            continue
+        c = r.get("content") or ""
+        if q in _plain(own_words(c) if own else c):
             return r
     return None
 
@@ -118,11 +143,14 @@ def vet_fact(text: str, quote: str, subject: int, src: str, rows: list[dict]) ->
     out = {"row": None, "src": src, "until_days": 0, "why": ""}
     row = find_quote(quote, rows) if quote else None
     if row is None:
-        if src in ("self", "other", ""):
+        seen = find_quote(quote, rows, own=False) if quote else None
+        if seen is not None:                                  # 42.0 引文是图上的字 / 链接和视频的概括 / 引用的别人的话：不是他说的
+            out.update(row=seen, src="guess", why="引文是她看到的图 / 链接 / 文件里的字，不是他自己说的")
+        elif src in ("self", "other", ""):
             out.update(src="guess", why="引文对不上原话")
         return out
     out["row"] = row
-    said = str(row.get("content") or "")
+    said = own_words(str(row.get("content") or ""))          # 42.0 转述 / 玩笑 / 打算这些也只看他自己打的字
     author = int(row.get("user_id") or 0)
     if subject > 0 and author and author != subject and src in ("self", ""):
         out.update(src="other", why="原话是别人说的")
@@ -155,6 +183,12 @@ def tokens(text: str) -> list[str]:
     return out
 
 
+WIDE_DOCS = 20000           # 42.0 回忆放开以后索引最多装多少条（以前 4000）
+WIN_SIDE = 2                # 想起来的那句，前后各带几句
+WIN_GAP = 600               # 前后那几句得是同一阵聊的：和挨着的那句隔不超过这么多秒
+WIN_CHARS = 60              # 带上的前后句，每句最多多少字
+
+
 class BM25:
     def __init__(self, docs: list[list[str]], k1: float = 1.5, b: float = 0.75):
         self.docs, self.k1, self.b = docs, k1, b
@@ -166,19 +200,22 @@ class BM25:
         n_eff = max(self.n, 50)        # 24.0 库很小时 idf 都很低，证据门槛会把什么都挡掉：按至少 50 条算
         self.idf = {w: math.log(1 + (n_eff - c + 0.5) / (c + 0.5)) for w, c in df.items()}
         self.tf = [Counter(d) for d in docs]
+        self.post: dict[str, list[tuple[int, int]]] = {}      # 42.0 倒排：词 → [(第几条, 出现几次)]。算分只碰含这个词的那几条
+        for i, tf in enumerate(self.tf):
+            for w, f in tf.items():
+                self.post.setdefault(w, []).append((i, f))
 
     def scores(self, q: list[str], weights: dict | None = None) -> list[float]:
-        """weights（24.0）：查询词的权重（说话的人自己的口头禅权重低，见 own_weights）；没给就都是 1。"""
-        out = []
+        """weights（24.0）：查询词的权重（说话的人自己的口头禅权重低，见 own_weights）；没给就都是 1。
+        42.0 走倒排（以前每个词把所有消息过一遍，消息一多就慢）；每条的分是按同样的词序加出来的，和以前一个数。"""
+        out = [0.0] * self.n
         qs = [w for w in set(q) if w in self.idf]
         wt = {w: float((weights or {}).get(w, 1.0)) for w in qs}
-        for d, tf in zip(self.docs, self.tf):
-            s, L = 0.0, len(d) or 1
-            for w in qs:
-                f = tf.get(w, 0)
-                if f:
-                    s += wt[w] * self.idf[w] * f * (self.k1 + 1) / (f + self.k1 * (1 - self.b + self.b * L / (self.avg or 1)))
-            out.append(s)
+        avg, k1, b = (self.avg or 1), self.k1, self.b
+        for w in qs:
+            a = wt[w] * self.idf[w]
+            for i, f in self.post.get(w, ()):
+                out[i] += a * f * (k1 + 1) / (f + k1 * (1 - b + b * (len(self.docs[i]) or 1) / avg))
         return out
 
 
@@ -386,7 +423,7 @@ class Memory:
         ensure_schema(db.conn)
         self.last_new = False
         self.self_aliases: list[str] = []        # 38.1 她自己的名字（群聊那边设成人设名），检索“她自己的事”用
-        self._idx: dict[int, tuple] = {}         # gid → (建索引时的最大消息 id, 行, BM25)；每 200 条新消息重建一次
+        self._idx: dict[int, dict] = {}         # gid → (建索引时的最大消息 id, 行, BM25)；每 200 条新消息重建一次
 
     # ---------------- 写 ----------------
     def add_fact(self, gid: int, text: str, *, speaker: int | None = None, subject: int | None = None,
@@ -552,17 +589,21 @@ class Memory:
         return p
 
     def recall(self, gid: int, query: str, *, skip_after_id: int | None = None, k_msgs: int = 4, k_facts: int = 4,
-               max_docs: int = 4000, now: float | None = None, own_texts: list[str] | None = None) -> dict:
+               max_docs: int = 4000, now: float | None = None, own_texts: list[str] | None = None, wide: bool = False) -> dict:
         """在本群里找和 query 相关的老消息和事实。skip_after_id：这个 id 之后的消息已经在聊天记录里了，不重复给。
         24.0：own_texts 是在说话的人自己最近的话（压掉他的口头禅）；事实要过证据门槛 MIN_CONF，
-        没有一条够强（STRONG_CONF）就只给 1 条；半小时内刚给过的不再给。"""
+        没有一条够强（STRONG_CONF）就只给 1 条；半小时内刚给过的不再给。
+        42.0 wide：索引装到 WIDE_DOCS 条（以前只装最近 4000 条，12 月量过：6367 条的群，11-03 以前那两千多条想不起来）；
+        想起来的每一句，写进提示词时带上前后各两句（prompt_block → windows）。"""
         now = now or time.time()
         q = tokens(query)
         out = {"messages": [], "facts": []}
+        if wide:
+            out["_win"] = {"gid": gid, "skip": skip_after_id}
         if not q:
             return out
         wts = own_weights(q, own_texts or [])
-        rows, bm = self._index(gid, max_docs)
+        rows, bm = self._index(gid, WIDE_DOCS if wide else max_docs)
         if skip_after_id:                                     # 聊天记录窗口里已经有的不重复给
             keep = [i for i, r in enumerate(rows) if r["id"] < skip_after_id]
         else:
@@ -665,15 +706,57 @@ class Memory:
 
     def _index(self, gid: int, max_docs: int = 4000):
         top = self.db.conn.execute("SELECT MAX(id) m FROM qq_group_messages WHERE group_id=?", (gid,)).fetchone()["m"] or 0
-        cur = self._idx.get(gid)
+        mine = self._idx.setdefault(gid, {})                  # 42.0 一个群按“装多少条”各存一份：放开的和没放开的不互相顶掉
+        cur = mine.get(max_docs)
         if cur and top - cur[0] < 25:                         # 聊天记录窗口只带最近 30 条：落后太多就重建，别让中间那段想不起来
             return cur[1], cur[2]
         rows = self.db.conn.execute("SELECT id, ts, name, role, content FROM qq_group_messages WHERE group_id=? "
                                     "ORDER BY id DESC LIMIT ?", (gid, max_docs)).fetchall()
-        rows = [dict(r) for r in rows if len(r["content"]) >= 4 and not r["content"].startswith("[进群了]")]
+        rows = [dict(r) for r in rows if len(r["content"]) >= 4 and not r["content"].startswith(("[进群了]", "[撤回了一条消息]"))]
         bm = BM25([tokens(r["content"]) for r in rows])
-        self._idx[gid] = (top, rows, bm)
+        mine[max_docs] = (top, rows, bm)
         return rows, bm
+
+    def windows(self, gid: int, hits: list[dict], skip_after_id: int | None = None) -> list[list[dict]]:
+        """42.0 想起来的每一句，带上它前后各 WIN_SIDE 句——得是同一阵聊的（和挨着的那句隔不超过 WIN_GAP 秒）；
+        挨着的、重叠的几段并成一段。返回一段段按时间排的消息，命中的那几句带 hit=True。
+        学的是“按小块找、带着窗口给”（sentence-window retrieval / 找到几句挨着的就并成一段 auto-merging）：
+        单拎一句“那就这么定了”看不出定了什么，带上前两句才知道。已经在聊天记录窗口里的（skip_after_id 之后的）不带。"""
+        c, segs = self.db.conn, []
+        cols = "id, ts, name, role, content"
+
+        def usable(r) -> bool:
+            t = str(r["content"] or "")
+            return bool(t.strip()) and not t.startswith(("[进群了]", "[撤回了一条消息]"))
+        for h in sorted(hits or [], key=lambda r: r["id"]):
+            seg = [{**dict(h), "hit": True}]
+            last = float(h["ts"])
+            for r in c.execute(f"SELECT {cols} FROM qq_group_messages WHERE group_id=? AND id<? ORDER BY id DESC LIMIT ?",
+                               (gid, h["id"], WIN_SIDE)).fetchall():
+                if last - float(r["ts"]) > WIN_GAP or not usable(r):
+                    break
+                seg.insert(0, {**dict(r), "hit": False})
+                last = float(r["ts"])
+            last = float(h["ts"])
+            for r in c.execute(f"SELECT {cols} FROM qq_group_messages WHERE group_id=? AND id>? AND id<? ORDER BY id LIMIT ?",
+                               (gid, h["id"], skip_after_id or 1 << 62, WIN_SIDE)).fetchall():
+                if float(r["ts"]) - last > WIN_GAP or not usable(r):
+                    break
+                seg.append({**dict(r), "hit": False})
+                last = float(r["ts"])
+            prev = segs[-1] if segs else None
+            if prev is not None:
+                nxt = c.execute("SELECT MIN(id) m FROM qq_group_messages WHERE group_id=? AND id>?", (gid, prev[-1]["id"])).fetchone()["m"]
+                if seg[0]["id"] <= prev[-1]["id"] or (nxt == seg[0]["id"] and float(seg[0]["ts"]) - float(prev[-1]["ts"]) <= WIN_GAP):
+                    have = {r["id"]: r for r in prev}
+                    for r in seg:
+                        if r["id"] in have:
+                            have[r["id"]]["hit"] = have[r["id"]]["hit"] or r["hit"]
+                        else:
+                            prev.append(r)
+                    continue
+            segs.append(seg)
+        return segs
 
     def before_text(self, f: dict) -> str:
         """34.0 这条取代了哪条旧的（最近的一条）。"""
@@ -706,12 +789,22 @@ class Memory:
                 exp += f"（日子：{datetime.fromtimestamp(float(f['t_event']), self.tz):%m-%d}）"
             lines.append(f"- （{day}）{who}{clean_member_text(f['text'], 120)}{src}{exp}{fuzzy}"
                          f"{('（以前是：' + clean_member_text(was, 40) + '）') if was else ''}{self.presence_note(f, names, focus)}")
-        for m in found.get("messages") or []:
+        win = found.get("_win") or {}
+        segs = self.windows(win["gid"], found.get("messages") or [], win.get("skip")) if win else [[m] for m in found.get("messages") or []]
+        for seg in segs:
+            m = next((r for r in seg if r.get("hit")), seg[0])
             day = datetime.fromtimestamp(m["ts"], self.tz).strftime("%m-%d %H:%M")
-            who = "你" if m["role"] == "assistant" else m["name"]
-            txt = clean_member_text(m["content"], 80)                 # 老数据可能没洗过：和聊天记录一样消毒、加引号
             old = "（很久以前的，印象有点模糊）" if time.time() - float(m["ts"]) > 30 * 86400 else ""
-            lines.append(f"- [{day}] {who} 说过：{txt if m['role'] == 'assistant' else quote_member(txt)}{old}")
+            if len(seg) == 1:
+                who = "你" if m["role"] == "assistant" else m["name"]
+                txt = clean_member_text(m["content"], 80)             # 老数据可能没洗过：和聊天记录一样消毒、加引号
+                lines.append(f"- [{day}] {who} 说过：{txt if m['role'] == 'assistant' else quote_member(txt)}{old}")
+                continue
+            lines.append(f"- [{day}] 那一阵聊的（→ 是你想起来的那句，前后几句是当时的上下文）{old}")   # 42.0 带前后
+            for r in seg:
+                who = "你" if r["role"] == "assistant" else r["name"]
+                txt = clean_member_text(r["content"], 80 if r.get("hit") else WIN_CHARS)
+                lines.append(f"  {'→' if r.get('hit') else '·'} {who}：{txt if r['role'] == 'assistant' else quote_member(txt)}")
         if not lines:
             return ""
         return "# 你隐约想起来的（以前群里的事，聊到了可以自然提一下，没聊到就别硬提；可能已经过时）\n" + "\n".join(lines)

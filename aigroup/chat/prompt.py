@@ -12,6 +12,7 @@ from datetime import datetime
 
 from aigroup.chat.plan import KINDS, lenient_json, strip_label
 from aigroup.core.config import chan_name
+from aigroup.core import rollout
 from aigroup.core.safety import SPOTLIGHT_NOTE, clean_member_text, quote_member
 from aigroup.memory.people import profile_line
 
@@ -134,6 +135,30 @@ def _score(v) -> dict:
 # 40.0 聊到这些才把“他那边的天气”放进提示词
 WEATHER_TALK = re.compile(r"天气|下雨|下雪|降温|升温|好冷|冷死|好热|热死|太阳|暴雨|台风|刮风|气温|几度|带伞|打伞|淋|回南天|"
                           r"穿(什么|啥|多少|短袖|羽绒|外套)|出门|出去玩|爬山|跑步|打球|骑车|晒")
+
+
+# 42.0 能单独去掉的段（名字是代码里一直用的那套）。人设、规则、聊天记录、此刻、输出格式不在里面：那些去不得。
+DROPPABLE = {
+    "recall": "隐约想起来的（以前的聊天和记下的事）", "autobio": "她自己的经历", "lore": "群里的梗和词条", "known": "查过记下的知识",
+    "today": "今天说过的", "examples": "例子（接得好的 / 对比的）", "person_card": "正在说话的人的卡片", "people_today": "他们今天说了啥",
+    "absent": "谁刚回来", "rel_exp": "和他相处的经过", "spec": "相处说明书", "moves": "最近常用的接法", "signatures": "口头禅提醒",
+    "held": "憋着没说的话",
+    # 一个人那张卡里的每一行也能单独去掉
+    "card_state": "卡片：他今天的状态", "card_absent": "卡片：刚回来", "card_avoid": "卡片：别碰的", "card_tease": "卡片：能调侃",
+    "card_how": "卡片：跟他怎么说", "card_favor": "卡片：人情", "card_care": "卡片：他在意的",
+}
+
+
+class Drop(frozenset):
+    """这一轮不带的几段。是个集合，但能直接和名字比：drop != "recall" 就是“recall 这段没被去掉”（老代码就是这么写的）。"""
+
+    def __eq__(self, other):
+        return other in self if isinstance(other, str) else frozenset.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = frozenset.__hash__
 
 
 def slim_recall(found: dict, now: float | None = None, days: float = 14, k: int = 2) -> dict:
@@ -489,7 +514,8 @@ class PromptMixin:
                 "SELECT content FROM qq_group_messages WHERE group_id=? AND user_id=? AND role='user' ORDER BY id DESC LIMIT 200",
                 (gid, spk)).fetchall()]
         try:
-            found = self.memory.recall(gid, query, skip_after_id=first, own_texts=own)
+            found = self.memory.recall(gid, query, skip_after_id=first, own_texts=own,
+                                       wide=rollout.on(self.cfg, "recall_wide"))       # 42.0 排期：到日子才放开（core/rollout.py）
             if self.gk(gid).get("prompt_slim", True):
                 found = slim_recall(found)                    # 40.0 只沾一点边的旧事不给（12-16 聊一张截图，给的是 50 天前别人面试的事）
             blk = self.memory.prompt_block(found, self.names(gid), focus)
@@ -674,7 +700,9 @@ class PromptMixin:
         batch = [stick, learned, "# 群里的人\n" + (self.roster(gid, focus) or "（还不熟悉）")]   # 24.0 兴趣、黑话挪到 user
         system = "\n\n".join(x for x in static + daily + batch if x)
         # ---- 每次都变的：放 user ----
-        drop = ""                     # 30.0 模块消融删了（小群攒不出样本）；situation_block 还认这个参数
+        # 30.0 线上的随机消融删了（小群攒不出样本）。42.0 这个参数改成“这一轮不带哪几段”：离线回放对比时由脚本指定
+        # （scripts/replay_pick.py --ablate）；排期里的 prompt_slim 到日子以后，config.yaml 的 prompt_slim_drop 里列的那几段不带。
+        drop = self.prompt_drop()
         recall = self.recall_block(gid, query or hist[-400:], focus) if drop != "recall" else ""
         lore = ""
         if getattr(self, "lore", None) and drop != "lore":
@@ -732,7 +760,38 @@ class PromptMixin:
             f"（系统：{why}。{tail}）",
         ] if x)
         self.note_prompt_size(gid, system, user)
+        self._note_prompt_sizes(gid, static + daily + batch, user)
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    def prompt_drop(self) -> "Drop":
+        """这一轮提示词里不带哪几段（名字见 DROPPABLE）。平时是空的。"""
+        names = getattr(self, "_prompt_drop", None)                       # 离线对比脚本临时指定的
+        if names is None and rollout.on(self.cfg, "prompt_slim"):
+            names = self.cfg.get("prompt_slim_drop") or ()
+        return Drop(n for n in (names or ()) if n in DROPPABLE)
+
+    def _note_prompt_sizes(self, gid: int, sys_blocks: list, user: str) -> None:
+        """42.0 记下这次说话的提示词各段有多少字（小屋“大模型”页看）：系统提示按块，后面那段按“# 标题”分。
+        只留最近一次的，放内存里；出错不影响说话。"""
+        try:
+            def head(x: str) -> str:
+                first = str(x).lstrip().split("\n", 1)[0].strip()
+                return (first.lstrip("# ").strip() or "（没有标题）")[:24]
+            sysl = [(head(x), len(x)) for x in sys_blocks if x]
+            usr = [(head(b), len(b)) for b in re.split(r"\n\n(?=# )", user or "") if b.strip()]
+            if not hasattr(self, "_prompt_sizes"):
+                self._prompt_sizes = {}
+            self._prompt_sizes[gid] = {"ts": time.time(), "system": sysl, "user": usr,
+                                       "system_total": sum(n for _, n in sysl), "user_total": sum(n for _, n in usr)}
+        except Exception:  # noqa: BLE001
+            pass
+
+    def prompt_sizes(self, gid: int | None = None) -> dict:
+        """最近一次说话的提示词各段字数（没说过话返回空）。"""
+        d = getattr(self, "_prompt_sizes", None) or {}
+        if gid is None and d:
+            gid = max(d, key=lambda g: d[g]["ts"])
+        return dict(d.get(gid) or {})
 
     def _plan_format(self, gid: int, p, plan: bool) -> str:
         """“怎么输出”那段：计划 JSON 的格式说明（或者老的纯文字格式）。字段要和 llm/schemas.plan_schema 对得上。"""

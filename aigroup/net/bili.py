@@ -71,7 +71,33 @@ text = 画面上看得清的字（字幕、标题、弹窗、招牌、聊天内�
 
 ZOOM_PROMPT = """这是 B 站视频《{title}》{at} 前后几秒放大看的 {n} 张截图（每张左上角是编号，右下角是时间）。
 {say}有人问：{q}
-逐张写画面上是什么（人物、动作、画面上的字、细节），每张 50 字以内；看不清就写“看不清”，不要编。只输出 JSON：{{"frames": [{{"cell": 1, "see": "……"}}]}}"""
+先逐张写画面上是什么（人物、动作、画面上的字、细节），每张 50 字以内；看不清就写“看不清”，不要编。
+再只凭这几张回答他问的（answer，40 字以内；画面上的字照抄；这几张里看不出来就写空字符串，别猜）。
+enough：这几张够不够回答他问的（true / false）。不够的话，where 写答案更可能在这几秒的 "before"（前面）还是 "after"（后面），说不准写 ""。
+只输出 JSON：{{"frames": [{{"cell": 1, "see": "……"}}], "answer": "……", "enough": true, "where": ""}}"""
+
+
+class Looked(list):
+    """放大看的结果：一格格画面（list，老用法照旧），外加这次看出来的答案（42.0）。
+    answer：只凭这几张对他那句话的回答（没看出来是空的）；enough：够不够；where：不够的话答案更像在前面还是后面。"""
+    answer: str = ""
+    enough: bool = True
+    where: str = ""
+
+
+LISTEN_WINDOW = 180         # 42.0 被问到没听过的一段：补听这么多秒
+LINES_KEEP = 30000          # 一个视频的台词最多留这么多字（以前 6000；补听以后会变长）
+
+
+def merge_lines(old: str, new: str) -> str:
+    """两份带时间的台词合成一份（同一个时间的以新的为准，按时间排）；“（后面没转）”这种尾巴去掉——哪段没听由 heard_to / heard_more 说。"""
+    rows: dict[int, str] = {}
+    for src in (old, new):
+        for ln in str(src or "").replace("（后面没转）", "").splitlines():
+            t = line_time(ln)
+            if t is not None and ln.split("]", 1)[-1].strip():
+                rows[t] = ln.strip()
+    return "\n".join(rows[t] for t in sorted(rows))
 
 
 FRAMES_MAX = 24             # 39.1 一个视频最多看几格画面
@@ -172,11 +198,21 @@ def say_time(q: str, lines: str) -> int | None:
     """39.1 群友没说时间、说的是内容（“他说到退款那里画面上写的啥”）：拿他话里的词去带时间的台词里找是哪一行。
     只比“两个字都不是虚词”的字组（退款、客服；“个人”“那里”不算），每个字组按“只在几行里出现过”算分（只出现在一行里的最值钱）；
     最高的那行要够分（≥1）而且比第二名高一倍才算找到——认不准就返回 None，不瞎猜。"""
+    rows = [(line_time(ln), ln.split("]", 1)[-1]) for ln in (lines or "").splitlines()]
+    return best_row(q, [(t, x) for t, x in rows if t is not None and x.strip()])
+
+
+def see_time(q: str, frames: list) -> int | None:
+    """42.0 台词里找不到（他问的是画面：“穿红衣服那个是谁”“白板上写的啥”）：去她看过的一格格画面的描述里找是哪一格。
+    和 say_time 一个算法、一样的把握才算数（最高分的那格要比第二名高一倍）。"""
+    rows = [(line_time(f"[{f.get('t')}]"), str(f.get("see") or "")) for f in frames or [] if isinstance(f, dict)]
+    return best_row(q, [(t, x) for t, x in rows if t is not None and x.strip()])
+
+
+def best_row(q: str, rows: list[tuple[int, str]]) -> int | None:
     q = re.sub(r"\[[^\]]*\]|@\S+|[^\u4e00-\u9fffA-Za-z0-9]", "", q or "")
     grams = {q[i:i + 2] for i in range(len(q) - 1)} - SAY_STOP
     grams = {g for g in grams if g[0] not in SAY_FUNC and g[1] not in SAY_FUNC}
-    rows = [(line_time(ln), ln.split("]", 1)[-1]) for ln in (lines or "").splitlines()]
-    rows = [(t, x) for t, x in rows if t is not None and x.strip()]
     if not grams or len(rows) < 2:
         return None
     score = [0.0] * len(rows)
@@ -421,14 +457,16 @@ class ASR:
     async def one(self, data: bytes, name: str = "a.mp3", mime: str = "audio/mpeg") -> str:
         return EMOJI_RE.sub("", await self.one_raw(data, name, mime)).strip()
 
-    async def transcribe(self, audio: bytes, seconds: int) -> str:
+    async def transcribe(self, audio: bytes, seconds: int, start: float = 0.0, length: float | None = None) -> str:
         """39.1 在停顿的地方切成一段段（20 秒上下），每段带上它从第几秒开始：“[03:12] ……”（要 ffmpeg）。
         以前固定一分钟一段、时间只到分钟，一分钟的话原样塞给好几格画面，声音和画面对不上。
-        没有 ffmpeg 就整段转、不带时间（只转 10 分钟以内的）。"""
-        limit = self.max_minutes * 60
+        没有 ffmpeg 就整段转、不带时间（只转 10 分钟以内的）。
+        42.0 start / length：只听从第 start 秒起的 length 秒（被问到没听过的那一段时补听；时间照全片的写）。"""
+        start = max(0.0, float(start or 0))
+        limit = float(length) if length else self.max_minutes * 60
         ff = shutil.which("ffmpeg")
         if not ff:
-            if seconds > 600:
+            if seconds > 600 or start:
                 return ""
             txt = await self.one(audio, "a.m4a", "audio/mp4")
             return f"[全程] {txt}" if txt else ""
@@ -437,11 +475,12 @@ class ASR:
             with open(src, "wb") as f:
                 f.write(audio)
             # 第一遍：转成 16k 单声道 mp3，顺便找出停顿（silencedetect 把结果写在 stderr 里）
-            cmd = [ff, "-hide_banner", "-nostats", "-nostdin", "-i", src, "-t", str(limit), "-vn", "-ac", "1", "-ar", "16000",
-                   "-af", SILENCE, "-b:a", "32k", allp]
+            cmd = [ff, "-hide_banner", "-nostats", "-nostdin", *(["-ss", f"{start:.2f}"] if start else []), "-i", src,
+                   "-t", str(limit), "-vn", "-ac", "1", "-ar", "16000", "-af", SILENCE, "-b:a", "32k", allp]
             r = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, timeout=240)
             info = (r.stderr or b"").decode("utf-8", "ignore")
-            total = min(float(limit), audio_seconds(info) or float(seconds or 0))
+            whole = audio_seconds(info)
+            total = min(float(limit), max(0.0, whole - start) if whole else float(seconds or 0))
             cuts = cut_points(parse_silence(info), total)
             starts = {"all.mp3": 0.0}
             if cuts and os.path.exists(allp):                     # 第二遍：按切点分段（不重新编码）
@@ -470,10 +509,10 @@ class ASR:
                                 return fn, ""
                             await asyncio.sleep(1.5)
             res = await asyncio.gather(*(go(fn) for fn in parts))
-        lines = [f"[{mmss(starts[fn])}] {t.strip()}" for fn, t in sorted(res, key=lambda x: starts[x[0]]) if spoken(t)]
-        if sum(len(WORD_RX.findall(ln.split("]", 1)[-1])) for ln in lines) < 8:
+        lines = [f"[{mmss(start + starts[fn])}] {t.strip()}" for fn, t in sorted(res, key=lambda x: starts[x[0]]) if spoken(t)]
+        if sum(len(WORD_RX.findall(ln.split("]", 1)[-1])) for ln in lines) < (4 if start else 8):
             return ""                                           # 全片加起来没几个字：这个视频没人说话（纯音乐、只有环境声）
-        more = "（后面没转）" if seconds > limit else ""
+        more = "（后面没转）" if seconds > limit and not start and not length else ""
         return "\n".join(lines) + more
 
 
@@ -839,7 +878,7 @@ class Bili:
         except Exception as e:  # noqa: BLE001
             log.info("放大看没成：%s", e)
             return []
-        out = []
+        out = Looked()
         for x in d.get("frames") or []:
             try:
                 k = int(x.get("cell")) - 1
@@ -849,7 +888,25 @@ class Bili:
             see = frame_words(x.get("see"), x.get("text"), 110)
             if see and tt is not None:
                 out.append({"t": mmss(tt), "see": see, "zoom": True})
+        ans = re.sub(r"\s+", " ", str(d.get("answer") or "")).strip()
+        out.answer = "" if re.fullmatch(r"(看不出来?|看不清|不知道|无|没有|不确定)[。.！!]?", ans) else ans[:80]
+        out.enough = bool(d.get("enough", True)) and bool(out)
+        out.where = str(d.get("where") or "").strip().lower() if str(d.get("where") or "").strip().lower() in ("before", "after") else ""
         return out
+
+    async def speech_window(self, bv: str, cid: int, start: float, length: float = LISTEN_WINDOW) -> str:
+        """42.0 只听从 start 秒起的 length 秒：长视频平时只听前 20 分钟，被问到后面哪一段才把那两三分钟补听了。
+        返回带时间的台词（时间照全片的写）；没开听写、没声音、没转成都返回空。"""
+        if self.asr is None or not self.asr.enabled:
+            return ""
+        try:
+            data = await self.audio(bv, cid)
+            if len(data) < 2000:
+                return ""
+            return await self.asr.transcribe(data, int(length), start=float(start), length=float(length))
+        except Exception as e:  # noqa: BLE001
+            log.info("补听 %s 那一段没成：%s", mmss(start), e)
+            return ""
 
     async def speech(self, bv: str, cid: int, seconds: int) -> str:
         if self.asr is None or not self.asr.enabled or seconds > 90 * 60:

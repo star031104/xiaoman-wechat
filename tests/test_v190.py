@@ -232,7 +232,9 @@ def test_agent_off_by_default(cfg, brain):
 
 # ---------------- 到点提醒 ----------------
 def test_tool_reminder_fires_even_in_quiet_hours(cfg, brain):
-    cfg["quiet_hours"] = "00:00-23:59"
+    from datetime import timedelta as _td
+    _n = brain.now()                                         # 42.0 不写死 "00:00-23:59"：23:59 这一分钟跑会挂
+    cfg["quiet_hours"] = f"{_n - _td(hours=2):%H:%M}-{_n + _td(hours=2):%H:%M}"
     gc, ob = _gc(cfg, brain, reply="小王 交作业啦", agent=True, active_hours="03:00-03:01", plans_per_day=0)
     pid = gc.remind_set(GROUP, {"when": _later(1), "what": "交作业", "for_who": "我", "repeat": "daily"}, FRIEND, "小王")
     assert "记下了" in pid

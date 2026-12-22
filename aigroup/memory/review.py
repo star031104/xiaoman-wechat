@@ -421,6 +421,10 @@ class Applier:
             return None, "她自己的事要引她自己说的话"
         if about > 0 and source == "self" and (r["role"] == "assistant" or author != about):
             return None, "来源写的是本人说的，可原话不是他说的"
+        if about > 0 and source == "self":
+            from aigroup.memory.facts import own_words
+            if q not in plain(own_words(r["content"])):       # 42.0 方括号里的是她看到的（图、截图上的字、链接和视频的概括、文件、引用），不是他说的
+                return None, "引文在方括号里（图 / 截图 / 链接 / 文件 / 引用的字），不是他自己打的；来源写本人说的，就得引他自己打的字"
         return dict(r), ""
 
     def _check_text(self, text: str) -> str:

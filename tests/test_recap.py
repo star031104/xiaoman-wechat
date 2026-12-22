@@ -71,7 +71,9 @@ def test_recap_block_nothing_said(cfg, brain):
 
 def test_recap_block_uses_episodes_when_long(cfg, brain):
     gc, _ = _gc(cfg, brain)
-    now = time.time()
+    # 42.0 钟固定在昨天 22 点：“今天聊了啥”只算当天零点以后的，凌晨跑这个测试时 6 小时前的话有一半落在前一天（以前凌晨会挂）
+    from datetime import datetime, timedelta
+    now = (datetime.now() - timedelta(days=1)).replace(hour=22, minute=0, second=0, microsecond=0).timestamp()
     _fill(gc, now, 90, 6 * 3600, step=200)                     # 6 小时里 90 条：太多，给摘要
     rows = gc._rows(GROUP, 200)
     a, b_ = rows[10], rows[40]

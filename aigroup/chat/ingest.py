@@ -23,6 +23,8 @@ from aigroup.onebot import fetch_bytes, flatten
 log = logging.getLogger("aigroup.group")
 tlog = logging.getLogger("aigroup.text.group")
 
+RECALLED = "[撤回了一条消息]"            # 42.0 被撤回的消息在她库里只剩这一句（原话不留）
+
 
 def trim_desc(desc: str, limit: int = 180) -> str:
     """看图结果压成一行、不超过 limit 字；截的话截在句号 / 分号 / 逗号 / 引号后面，别留半个「。"""
@@ -66,12 +68,61 @@ class IngestMixin:
         self.db.conn.commit()
         return int(cur.lastrowid)
 
+    def message_recalled(self, gid: int, mid) -> bool:
+        """42.0 有人把一条消息撤回了：她库里那条换成“[撤回了一条消息]”，原话不留；从这条话里记下的事作废，
+        这条的向量、图的细节删掉；还没回的这一批里把它拿掉——这一批只剩它，就不回了。
+        同一条重复通知（每次启动会全扫一遍）不重复处理。返回这次有没有真的处理。"""
+        if mid is None:
+            return False
+        row = self.db.conn.execute("SELECT id, content FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? "
+                                   "ORDER BY id DESC LIMIT 1", (gid, mid)).fetchone()
+        if not row or row["content"] == RECALLED:
+            return False
+        rid, now = int(row["id"]), time.time()
+        c = self.db.conn
+        c.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (RECALLED, rid))
+        dropped = 0
+        for sql, args in (("DELETE FROM qq_embed WHERE msg_id=?", (rid,)),
+                          ("DELETE FROM qq_images WHERE group_id=? AND msg_row=?", (gid, rid)),
+                          ("DELETE FROM qq_files WHERE group_id=? AND msg_row=?", (gid, rid)),
+                          ("DELETE FROM qq_articles WHERE group_id=? AND msg_row=?", (gid, rid))):
+            try:
+                c.execute(sql, args)
+            except Exception:  # noqa: BLE001    这张表这个部署里可能还没有
+                pass
+        try:
+            cur = c.execute("UPDATE qq_facts SET t_invalid=? WHERE group_id=? AND msg_id=? AND (t_invalid IS NULL OR t_invalid>?)",
+                            (now, gid, rid, now))
+            dropped = int(cur.rowcount or 0)
+        except Exception:  # noqa: BLE001
+            pass
+        c.commit()
+        mem = getattr(self, "memory", None)
+        if mem is not None and hasattr(mem, "_idx"):
+            mem._idx.pop(gid, None)                           # 回忆用的索引里还是原话：下次用时重建
+        st = self._st(gid)
+        had = len(st.batch_texts)
+        st.batch_texts = [t for t in st.batch_texts if t[0] != mid]
+        if st.batch_trigger == mid:
+            st.batch_trigger = None
+        if had and not st.batch_texts and not st.speaking and st.pending and not st.pending.done():
+            st.pending.cancel()                               # 这一批只有被撤回的这一句：不回了
+            st.pending = None
+            st.batch_mentioned = st.batch_owner = False
+            st.batch_who, st.batch_callers, st.batch_guess = "", [], ""
+            st.mentioned_since = st.mention_due = 0.0
+        log.info("群 %s：一条消息被撤回了（原话不留%s）", gid, f"，从它记下的 {dropped} 件事作废" if dropped else "")
+        return True
+
     async def on_notice(self, ev: dict):
         gid = int(ev.get("group_id") or 0)
         if gid not in self.groups:
             return
         nt, sub = ev.get("notice_type"), ev.get("sub_type")
         uid = int(ev.get("user_id") or 0)
+        if nt == "group_recall":                              # 42.0 撤回的话不接、不记
+            self.message_recalled(gid, ev.get("message_id"))
+            return
         if nt == "notify" and sub == "poke" and self.ob.self_id and int(ev.get("target_id") or 0) == self.ob.self_id:
             if uid == self.ob.self_id:
                 return
@@ -171,6 +222,9 @@ class IngestMixin:
             self.after_image(gid, mid_row, img_rec, f.images[0], name, uid)      # 38.2 存细节；缩略图排队补原图
         if getattr(f, "files", None) and hasattr(self, "note_file"):
             self.note_file(gid, mid_row, uid, name, f.files[0])                  # 41.0 文件：只记一笔，被叫到才打开
+        if hasattr(self, "note_article") and hasattr(getattr(self, "links", None), "take_pages"):
+            for pg in self.links.take_pages():                                   # 42.0 文章：只记一笔，被问到才读全文
+                self.note_article(gid, mid_row, uid, name, pg)
         st.batch_texts.append((ev.get("message_id"), uid, text, meta))
         st.last_msg_ts = now
         if self.mood is not None:

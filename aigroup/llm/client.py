@@ -358,6 +358,7 @@ class LLM:
                 if usage is not None:
                     det = getattr(usage, "completion_tokens_details", None)
                     uu["in"] += hit + miss
+                    uu["hit"] = uu.get("hit", 0) + hit       # 42.0 这个用途的输入里命中缓存的（看哪个用途在破坏前缀）
                     uu["out"] += out
                     uu["think"] += int(getattr(det, "reasoning_tokens", 0) or 0) if det is not None else 0
                     uu["usd"] = round(uu["usd"] + cost, 6)
@@ -537,6 +538,34 @@ class LLM:
                         p.cool(e)       # 问一个字没问出来、这张图本身不行、被软时限截掉，都不算接口坏了（别让聊天的模型冷却）
                     break
         raise RuntimeError(f"所有 {role} 接口都失败了：{last}")
+
+    async def first_token(self, messages: list[dict], role: str = "judge", use: str | None = None, max_tokens: int = 2) -> dict:
+        """42.0 只要回答的第一个字，连同它的概率（logprobs / top_logprobs）。做“有 / 没有”这种一个字的判断时，
+        拿“有”的概率当把握，比让模型自己报一个分数稳，也能挑门槛（OpenAI Cookbook 用 logprobs 做分类的做法）。
+        返回 {"text": 回答, "probs": {字: 概率（前 20 个候选）}, "ms": 用时}。只问这条路线的第一个接口、不兜底不重试；
+        接口不支持 logprobs（或者开着思考）会报错，调用的地方自己兜。DeepSeek：不开思考时支持，top_logprobs 最多 20。"""
+        import math
+        self.budget.check(float(self.stats().get("usd", 0) or 0), self._today(), False)
+        p = self._chain(role)[0]
+        kw = self._kwargs(p, 0.0, max_tokens, cache_key=f"xm-{role}", effort="off")
+        kw.update(logprobs=True, top_logprobs=20)
+        t0 = time.time()
+        try:
+            resp = await p.client.chat.completions.create(messages=self._with_note(messages), **kw)
+        except Exception:
+            self._record(role, p.name, False, use=use)
+            raise
+        self._record(role, p.name, True, ms=(time.time() - t0) * 1000, usage=getattr(resp, "usage", None), price=p.price,
+                     peak=caps_of(p).peak, use=use)
+        ch = resp.choices[0]
+        lp = getattr(ch, "logprobs", None)
+        first = (getattr(lp, "content", None) or [None])[0] if lp is not None else None
+        probs: dict[str, float] = {}
+        for t in (getattr(first, "top_logprobs", None) or []):
+            tok = str(getattr(t, "token", "") or "").strip()
+            if tok:
+                probs[tok] = probs.get(tok, 0.0) + math.exp(float(getattr(t, "logprob", -99.0)))
+        return {"text": strip_think(ch.message.content or ""), "probs": probs, "ms": round((time.time() - t0) * 1000)}
 
     async def call_profile(self, p: Profile, messages: list[dict], role: str = "chat", temperature: float | None = None,
                            max_tokens: int | None = None, json_mode: bool = False, schema: dict | None = None,

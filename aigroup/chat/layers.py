@@ -25,6 +25,7 @@ from aigroup.chat.choose import ChooseMixin
 from aigroup.chat.empathy import EmpathyMixin
 from aigroup.chat.feed import FeedMixin
 from aigroup.chat.feedback import FeedbackMixin
+from aigroup.chat.articles import ArticlesMixin
 from aigroup.chat.files import FilesMixin
 from aigroup.chat.followups import FollowupsMixin
 from aigroup.chat.grow import GrowMixin
@@ -56,7 +57,7 @@ from aigroup.memory.style import StyleMixin
 from aigroup.net.knowledge import NetMixin
 
 
-class Senses(FeedMixin, IngestMixin, VisionMixin, FilesMixin):
+class Senses(FeedMixin, IngestMixin, VisionMixin, FilesMixin, ArticlesMixin):
     """看到：收消息（ingest）、刷到的候选（feed）、看图（vision，38.2）、被叫到才打开的文件（files，41.0）。"""
 
 

@@ -220,6 +220,17 @@ class FakeAccount:
             self.publish()
         return self.sid
 
+    def revoke(self, chat: str, sid: int, publish: bool = True):
+        """42.0 撤回：微信把原来那一行就地换成系统提示（类型 10000），server_id / sort_seq / create_time 不变。"""
+        with self._lock:
+            self.msg.conn.execute(
+                f"UPDATE {self.table(chat)} SET local_type=10000, source=NULL, message_content=? WHERE server_id=?",
+                ('<?xml version="1.0"?><sysmsg type="revokemsg"><revokemsg><content>"某人" 撤回了一条消息</content>'
+                 '<revoketime>0</revoketime></revokemsg></sysmsg>', sid))
+            self.msg.conn.commit()
+            if publish:
+                self.publish()
+
     def publish(self):
         self.contact.publish()
         self.msg.publish()

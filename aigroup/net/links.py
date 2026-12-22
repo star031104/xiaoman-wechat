@@ -233,6 +233,7 @@ class LinkReader:
         self.brain = brain
         self._cache: dict[str, tuple[float, dict]] = {}
         self._videos: list[dict] = []                    # 刚读到的 B 站视频（等着“点开看”：读字幕、弹幕、热评）
+        self._pages: list[dict] = []                     # 42.0 刚读到的普通网页（文章）：先记一笔，有人问才读全文
 
     def via_proxy(self, url: str) -> bool:
         """40.0 这个网址要不要先走代理（配了代理、域名在 net.proxy_hosts 里）。"""
@@ -246,6 +247,11 @@ class LinkReader:
     def take_videos(self) -> list[dict]:
         """拿走刚读到的 B 站视频（每个只给一次）。"""
         out, self._videos = self._videos, []
+        return out
+
+    def take_pages(self) -> list[dict]:
+        """42.0 拿走刚读到的普通网页（公众号、新闻、博客……，没打开的也算；视频、图片、PDF 不算），每个只给一次。"""
+        out, self._pages = self._pages, []
         return out
 
     async def _get(self, url: str, headers: dict | None = None, max_bytes: int = MAX_BYTES,
@@ -506,4 +512,6 @@ class LinkReader:
                 return {"url": u, "site": site_name(host), "ok": False, "error": "超时"}
         infos = await asyncio.gather(*(one(u) for u in urls))
         self._videos += [i for i in infos if i.get("ok") and i.get("bv")]
+        self._pages = ([i for i in infos if i.get("url") and not i.get("bv")
+                        and i.get("kind") not in ("B站视频", "YouTube 视频", "图片", "PDF 文件")] + self._pages)[:8]
         return "\n".join(self.describe(i) for i in infos)

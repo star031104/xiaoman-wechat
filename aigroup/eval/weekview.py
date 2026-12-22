@@ -125,3 +125,71 @@ def four(db, gid: int, t0: float, t1: float) -> dict:
             "adds_avg": q["adds_avg"], "adds_n": q["adds_n"], "adds_zero": q["adds_zero"],
             "avg": q["avg"], "scored": q["scored"], "low": q["low"], "rubric": q["rubric"], "other_rubric": q["other"],
             "bursts": bursts(db, gid, t0, t1), "moments": moments(db, gid, t0, t1)}
+
+
+# ---------------- 42.0 “写得太干净”先有数 ----------------
+import re as _re  # noqa: E402
+
+_NOTE = _re.compile(r"\[[^\[\]]{0,600}\]")
+_END_PUNCT = _re.compile(r"[。！？!?.~～…，,；;、]$")
+_EMOJI_ONLY = _re.compile(r"^[\s\W\d_]*$")
+
+
+def _style(rows: list) -> dict:
+    """一批消息的“干净度”：只看字面，不问模型。rows：按时间排的 (ts, 文字)。
+    end_punct  句末带标点的占比（真人随手打字大多不带句号）
+    avg_len    平均几个字（方括号里的注解不算）
+    one_char   只有一两个字的占比；emoji_only 纯表情 / 纯符号的占比
+    per_burst  一口气说几条（两条之间不超过 60 秒算一口气）"""
+    texts = [(_NOTE.sub("", str(t or "")).strip(), float(ts)) for ts, t in rows]
+    texts = [(t, ts) for t, ts in texts if t]
+    n = len(texts)
+    if not n:
+        return {"n": 0, "end_punct": None, "avg_len": None, "one_char": None, "emoji_only": None, "per_burst": None}
+    bursts, last = 0, None
+    for _, ts in texts:
+        if last is None or ts - last > 60:
+            bursts += 1
+        last = ts
+    return {"n": n, "end_punct": round(sum(1 for t, _ in texts if _END_PUNCT.search(t)) / n, 3),
+            "avg_len": round(sum(len(t) for t, _ in texts) / n, 1),
+            "one_char": round(sum(1 for t, _ in texts if len(t) <= 2) / n, 3),
+            "emoji_only": round(sum(1 for t, _ in texts if _EMOJI_ONLY.match(t)) / n, 3),
+            "per_burst": round(n / bursts, 2)}
+
+
+def clean(db, gid: int, t0: float, t1: float) -> dict:
+    """42.0 她和群友的“干净度”并排（只看、不改）：她的句末标点、字数、一口气几条，离群友差多远。
+    群友按人各算一遍再取中位数（话多的人不把别人盖掉）；群友那边至少 20 句才算。"""
+    rows = db.conn.execute("SELECT ts, role, user_id, content FROM qq_group_messages WHERE group_id=? AND ts>=? AND ts<? ORDER BY id",
+                           (gid, t0, t1)).fetchall()
+    her = _style([(r["ts"], r["content"]) for r in rows if r["role"] == "assistant"])
+    by: dict = {}
+    for r in rows:
+        if r["role"] == "user":
+            by.setdefault(r["user_id"], []).append((r["ts"], r["content"]))
+    each = [s for s in (_style(v) for v in by.values()) if s["n"] >= 20]
+
+    def med(key):
+        xs = sorted(s[key] for s in each if s[key] is not None)
+        return xs[len(xs) // 2] if xs else None
+    friends = {"people": len(each), "n": sum(s["n"] for s in each), **{k: med(k) for k in ("end_punct", "avg_len", "one_char", "emoji_only", "per_burst")}}
+    return {"her": her, "friends": friends}
+
+
+def audit_agree(db, gid: int, t0: float | None = None, t1: float | None = None) -> dict:
+    """42.0 每天的复核和管理的人“改判”（小屋首页那一块）对一次：一致的占多少，不一致的是打高了多还是打低了多，按复核当时给的分看。
+    t0 / t1 不给 = 全部改判。"""
+    from aigroup.eval import audit
+    audit.ensure(db)
+    rows = [r for r in db.conn.execute("SELECT claude, verdict, ts FROM qq_audit WHERE group_id=?", (gid,)).fetchall()
+            if (t0 is None or float(r["ts"]) >= t0) and (t1 is None or float(r["ts"]) < t1)]
+    n = len(rows)
+    by: dict = {}
+    for r in rows:
+        b = by.setdefault(int(r["claude"]), {"n": 0, "ok": 0, "high": 0, "low": 0})
+        b["n"] += 1
+        b[r["verdict"] if r["verdict"] in ("ok", "high", "low") else "ok"] += 1
+    return {"n": n, "ok": sum(b["ok"] for b in by.values()), "high": sum(b["high"] for b in by.values()),
+            "low": sum(b["low"] for b in by.values()), "agree": round(sum(b["ok"] for b in by.values()) / n, 3) if n else None,
+            "by_score": {str(k): by[k] for k in sorted(by)}}

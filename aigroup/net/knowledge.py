@@ -17,6 +17,7 @@ import logging
 import re
 import time
 
+from aigroup.core.safety import clean_external
 from aigroup.memory.lore import key_hit
 
 log = logging.getLogger("aigroup.net")
@@ -180,6 +181,15 @@ class Knowledge:
 
 
 WATCH_MAX = 600.0           # 39.1 看一个视频最多花这么多秒（每一步自己都有时限，这是最后一道）
+ZOOM_STEP = 7               # 42.0 放大看一次看 6 秒；不够、要往前 / 往后挪的时候挪这么多秒
+LATER_RX = re.compile(r"后面|后来|后半|最后|结尾|结局|有没有(?:说|讲|提)|提到|讲没讲|说没说|全片|整个视频|通篇")
+
+
+def ask_key(q: str) -> str:
+    """一句问话的“指纹”：去掉方括号里的注解、@、标点和空白，留最后 40 个字——同一句话在同一段问两次不重看。"""
+    return re.sub(r"\[[^\]]*\]|@\S+|[^\u4e00-\u9fffA-Za-z0-9]", "", q or "")[-40:]
+
+
 ZOOM_RX = re.compile(r"画面|镜头|看到|那里|那段|那个|这个|是谁|谁啊|是啥|是什么|什么东西|图|字|写的|写着|穿的|穿着|拿着|手里|背景|"
                      r"长什么样|长啥样|什么颜色|哪个|截图|屏幕")
 
@@ -394,7 +404,7 @@ class NetMixin:
                 log.info("群 %s：这一小时看的视频够多了，%s 先不看", gid, bv)
                 self._video_mark(gid, mid, ttl, why="这会儿刷得太多，没点开")
                 return None
-            from aigroup.net.bili import ASR, FRAMES_MAX, Bili
+            from aigroup.net.bili import ASR, FRAMES_MAX, LINES_KEEP, Bili
             b = Bili(self.links.fetch_bytes, self.brain.llm, ASR(self.cfg), grid=bool(self.g.get("video_grid", True)))
             t0 = time.time()
             try:
@@ -413,7 +423,7 @@ class NetMixin:
             cache = {"title": w["title"], "block": Bili.describe(w, s), "gist": str(s["gist"])[:80],
                      "keys": [k for k in (s.get("keys") or []) if isinstance(k, str)][:5],
                      "points": [str(x) for x in (s.get("points") or [])][:6], "subtitle": bool(w.get("subtitle") or w.get("heard")),
-                     "lines": str(w.get("subtitle") or w.get("heard") or "")[:6000],      # 15.0 原话（带时间），追问时翻
+                     "lines": str(w.get("subtitle") or w.get("heard") or "")[:LINES_KEEP],  # 15.0 原话（带时间），追问时翻（42.0 留 3 万字，以前 6000）
                      "frames": list(w.get("frames") or [])[:30], "author": w.get("author", ""), "ts": time.time(),
                      "bv": bv, "cid": w.get("cid"), "dur": w.get("dur"),                 # 31.0 追问时放大看要用
                      "look": look, "heard_to": w.get("heard_to") or 0}                   # 39.1 画面怎么看的、看了几格、声音听到哪
@@ -474,70 +484,180 @@ class NetMixin:
         return None
 
     async def video_zoom(self, gid: int, query: str) -> bool:
-        """31.0 有人问视频某个时间“画面上 / 那个镜头 / 那里是啥”，而那附近（±20 秒）没有看过的画面：
-        对那几秒截 4 张拼一张 2×2 放大看一次，记进这个视频的画面里（video_detail 会翻出来）。一个群一小时最多 6 次。
-        39.1 没说时间、说的是内容（“他说到退款那里画面上写的啥”）也行：拿他话里的词去台词里找是哪一段（认不准就不看）。"""
-        if not query or int(self.g.get("video_frames", 8) or 0) <= 0 or getattr(self, "links", None) is None:
+        """31.0 有人问视频某个时间“画面上 / 那个镜头 / 那里是啥”：对那几秒截 4 张拼一张 2×2 放大看一次，记进这个视频的画面里
+        （video_detail 会翻出来）。39.1 没说时间、说的是内容（“他说到退款那里画面上写的啥”）也行：去台词里找是哪一段。
+        42.0 回看跟着“他问的”走（学 Deep Video Discovery 的三档：全片要点 → 片段 → 一格画面，被问到才往细里走）：
+          ① 找是哪一段：他说的时间 → 他话里的词在台词里 → 在她看过的画面描述里（以前只找台词，问画面上的东西找不到）；
+          ② 那一段的声音还没听（长视频平时只听前 20 分钟）：把那两三分钟补听了；
+          ③ 放大看的时候让看图模型直接回答他问的，并说够不够；不够又说得出该往前还是往后，就挪一步再看一次（最多两轮）；
+          ④ 同一句话在同一段问过就不再看（以前是“那附近看过就不看”，换个问题也不看）；一个群一小时最多放大看 6 次、补听 4 次。
+        认不准是哪一段就不看（不瞎猜）；问的是后面的内容又没听过，就在后台把剩下的听完（video_listen_rest），下回再问就有了。"""
+        if not query or getattr(self, "links", None) is None:
             return False
-        from aigroup.net.bili import ASR, Bili, ask_time, line_time, say_time
+        from aigroup.net.bili import ASR, LINES_KEEP, LISTEN_WINDOW, Bili, ask_time, merge_lines, say_time, see_time
         vids = [v for v in (self.db.get(f"qq_videos_{gid}") or []) if time.time() - float(v.get("ts") or 0) < 6 * 3600]
         hit = self._video_hit(vids, query) if vids else None
         if not hit or not hit.get("cid") or not hit.get("bv"):
             return False
-        t = ask_time(query, hit.get("lines", ""))
-        if t is None:                                       # 39.1 没说时间、说的是内容（“他说到退款那里”）：去台词里找是哪一段
-            t = say_time(query, hit.get("lines", ""))
-        if t is None or not ZOOM_RX.search(query):
-            return False
-        fr = list(hit.get("frames") or [])
-        if any((ft := line_time(f"[{f.get('t')}]")) is not None and abs(ft - t) <= 20 for f in fr if f.get("zoom")) or \
-                any((ft := line_time(f"[{f.get('t')}]")) is not None and abs(ft - t) <= 3 for f in fr):
-            return False
-        if not self._allow(f"video_zoom_{gid}", 6):
-            return False
-        b = Bili(self.links.fetch_bytes, self.brain.llm, ASR(self.cfg))
-        try:
-            got = await b.zoom(str(hit["bv"]), int(hit["cid"]), t, int(hit.get("dur") or 0), hit.get("title", ""), query,
-                               str(hit.get("lines") or ""))
-        except Exception as e:  # noqa: BLE001
-            log.info("群 %s：视频放大看没成：%s", gid, e)
-            return False
-        if not got:
-            return False
         key = hit.pop("_key")
-        hit["frames"] = (fr + got)[-40:]
-        self.db.set(key, hit)
-        log.info("群 %s：放大看了《%s》%02d:%02d 附近 %d 张", gid, hit.get("title", "")[:20], t // 60, t % 60, len(got))
+        bv, cid, dur = str(hit["bv"]), int(hit["cid"]), int(hit.get("dur") or 0)
+        lines, heard_to = str(hit.get("lines") or ""), int(hit.get("heard_to") or 0)
+        unheard = bool(heard_to and dur > heard_to + 30)
+        t = ask_time(query, lines)
+        if unheard and re.search(r"最后|结尾|末尾|结局", query):
+            t = max(heard_to, dur - LISTEN_WINDOW + 20)         # “最后说了啥”：台词只到前 20 分钟，真的结尾在片尾
+        if t is None:
+            t = say_time(query, lines)
+        if t is None:
+            t = see_time(query, hit.get("frames") or [])
+        if t is None:
+            if unheard and LATER_RX.search(query):
+                self.video_listen_rest(gid, key)                 # 问的是后面讲没讲什么，而后面没听：后台把剩下的听完
+            return False
+        t = int(min(t, dur - 1)) if dur else int(t)
+        b = Bili(self.links.fetch_bytes, self.brain.llm, ASR(self.cfg))
+        done = {"any": False}
+
+        def save(**kw):                                          # 补听和放大看同时跑，各存各的字段，不互相盖
+            cur = self.db.get(key) or {}
+            cur.update(kw)
+            self.db.set(key, cur)
+            done["any"] = True
+
+        async def listen():
+            if not unheard or t < heard_to - 5 or any(a - 2 <= t <= z for a, z in (hit.get("heard_more") or [])):
+                return
+            if not self._allow(f"video_listen_{gid}", 4):
+                return
+            a = max(float(heard_to), t - 60.0)
+            more = await b.speech_window(bv, cid, a, LISTEN_WINDOW)
+            cur = self.db.get(key) or {}
+            save(lines=merge_lines(str(cur.get("lines") or ""), more)[:LINES_KEEP] if more else str(cur.get("lines") or ""),
+                 heard_more=[*(cur.get("heard_more") or []), [int(a), int(min(a + LISTEN_WINDOW, dur or a + LISTEN_WINDOW))]][-12:])
+            log.info("群 %s：补听了《%s》%02d:%02d 起 %d 秒（%s）", gid, hit.get("title", "")[:20], int(a) // 60, int(a) % 60,
+                     LISTEN_WINDOW, f"{len(more)} 字" if more else "没听到话")
+
+        async def look():
+            if not ZOOM_RX.search(query) or int(self.g.get("video_frames", 8) or 0) <= 0:
+                return
+            qk = ask_key(query)
+            if any(a.get("k") == qk and abs(int(a.get("t") or -999) - t) <= 20 for a in (hit.get("asks") or [])):
+                return                                           # 这句话在这一段问过了
+            at = t
+            for rnd in (1, 2):
+                if not self._allow(f"video_zoom_{gid}", 6):
+                    return
+                try:
+                    got = await b.zoom(bv, cid, at, dur, hit.get("title", ""), query, lines)
+                except Exception as e:  # noqa: BLE001
+                    log.info("群 %s：视频放大看没成：%s", gid, e)
+                    return
+                if not got:
+                    return
+                ans, enough = str(getattr(got, "answer", "") or ""), bool(getattr(got, "enough", True))
+                where = str(getattr(got, "where", "") or "")
+                cur = self.db.get(key) or {}
+                save(frames=(list(cur.get("frames") or []) + list(got))[-40:],
+                     asks=[*(cur.get("asks") or []), {"k": qk, "t": int(at), "a": ans[:80], "ok": enough, "ts": time.time()}][-8:])
+                log.info("群 %s：放大看了《%s》%02d:%02d 附近 %d 张（第 %d 轮%s）", gid, hit.get("title", "")[:20], at // 60, at % 60,
+                         len(got), rnd, "，看出来了" if ans and enough else "，没看出来" if not ans else "")
+                nxt = max(0, at - ZOOM_STEP) if where == "before" else min((dur - 1) if dur else at + ZOOM_STEP, at + ZOOM_STEP)
+                if enough or where not in ("before", "after") or nxt == at:
+                    return
+                at = int(nxt)
+
+        await asyncio.gather(listen(), look())                   # 回话那边等不及会取消：看到哪算哪（每一步都已经存了）
+        return done["any"]
+
+    def video_listen_rest(self, gid: int, key: str) -> bool:
+        """42.0 长视频平时只听前 20 分钟。有人问到后面的内容、又说不出是哪一段：在后台把剩下的听完（一段段补，90 分钟以内的才听），
+        听到的并进这个视频的台词里——这一回她照实说“只听了前面”，下回再问就答得上。一个视频只补一次，一小时最多补 2 个。"""
+        cur = self.db.get(key) or {}
+        if cur.get("rest") or not cur.get("bv") or not cur.get("cid") or getattr(self, "links", None) is None:
+            return False
+        dur, heard_to = int(cur.get("dur") or 0), int(cur.get("heard_to") or 0)
+        if not heard_to or dur <= heard_to + 30 or dur > 90 * 60 or not self._allow("video_listen_rest", 2):
+            return False
+        cur["rest"] = "doing"
+        self.db.set(key, cur)
+
+        async def go():
+            from aigroup.net.bili import ASR, LINES_KEEP, Bili, merge_lines
+            asr = ASR(self.cfg)
+            b = Bili(self.links.fetch_bytes, self.brain.llm, asr)
+            step, a, got, t0 = max(300, int(asr.max_minutes) * 60), float(heard_to), 0, time.time()
+            try:
+                while a < dur - 5:
+                    more = await b.speech_window(str(cur["bv"]), int(cur["cid"]), a, min(step, dur - a))
+                    now = self.db.get(key) or {}
+                    now["lines"] = merge_lines(str(now.get("lines") or ""), more)[:LINES_KEEP] if more else str(now.get("lines") or "")
+                    now["heard_more"] = [*(now.get("heard_more") or []), [int(a), int(min(a + step, dur))]][-12:]
+                    self.db.set(key, now)
+                    got += len(more)
+                    a += step
+                now = self.db.get(key) or {}
+                now.update(rest="done", heard_to=0)                # 全听完了：以后不再提“只听了前面”
+                self.db.set(key, now)
+                log.info("群 %s：把《%s》剩下的听完了（多了 %d 字，用了 %d 秒）", gid, str(cur.get("title") or "")[:20], got, time.time() - t0)
+            except Exception as e:  # noqa: BLE001
+                now = self.db.get(key) or {}
+                now["rest"] = "fail"
+                self.db.set(key, now)
+                log.info("群 %s：补听《%s》剩下的没成：%s", gid, str(cur.get("title") or "")[:20], e)
+        if hasattr(self, "_spawn"):
+            self._spawn(go())
+        else:
+            asyncio.ensure_future(go())
         return True
 
     def video_detail(self, vids: list, query: str) -> str:
-        """15.0 有人追问视频里的内容（“第 3 分钟那段”“最后说了啥”“画面上那个是谁”）：翻出那附近的原话和画面。"""
-        from aigroup.net.bili import ask_time
+        """15.0 有人追问视频里的内容（“第 3 分钟那段”“最后说了啥”“画面上那个是谁”）：翻出那附近的原话和画面。
+        42.0 为这句话回去看过的，把看出来的答案放最前面；那一段的声音没听过就照实写（别拿前面听到的去猜后面）。"""
+        from aigroup.net.bili import ask_time, line_time, say_time, see_time
         hit = self._video_hit(vids, query)
         if not hit or not (hit.get("lines") or hit.get("frames")):
             return ""
-        t = ask_time(query, hit.get("lines", ""))
+        lines_all = str(hit.get("lines") or "")
+        dur, heard_to = int(hit.get("dur") or 0), int(hit.get("heard_to") or 0)
+        unheard = bool(heard_to and dur > heard_to + 30)
+        t = ask_time(query, lines_all)
+        if unheard and re.search(r"最后|结尾|末尾|结局", query) and (hit.get("heard_more") or []):
+            t = max(z for _, z in hit["heard_more"]) - 30
         if t is None:
-            from aigroup.net.bili import say_time
-            t = say_time(query, hit.get("lines", ""))
-        lines = [ln for ln in str(hit.get("lines") or "").splitlines() if ln.strip()]
+            t = say_time(query, lines_all)
+        if t is None:
+            t = see_time(query, hit.get("frames") or [])
+        lines = [ln for ln in clean_external(lines_all).replace("（后面没转）", "").splitlines() if ln.strip()]
         fr = list(hit.get("frames") or [])
+        ear = ""
+        if unheard:
+            got = "、".join(f"{a // 60:02d}:{a % 60:02d}–{z // 60:02d}:{z % 60:02d}" for a, z in (hit.get("heard_more") or [])[-4:])
+            ear = (f"\n（声音你只听了前 {heard_to // 60} 分钟" + (f"，后来又补听了 {got}" if got else "")
+                   + ("，剩下的正在补听" if hit.get("rest") == "doing" else "") + "；没听的那些讲了什么你不知道，被问到就照实说没听到那儿，别猜）")
         if t is not None:
-            from aigroup.net.bili import line_time
+            qk = ask_key(query)
+            mine = [a for a in (hit.get("asks") or []) if abs(int(a.get("t") or -999) - t) <= 30]
+            mine.sort(key=lambda a: (0 if a.get("k") == qk else 1, -float(a.get("ts") or 0)))
+            looked = ""
+            if mine and mine[0].get("k") == qk:
+                a0 = mine[0]
+                looked = (f"\n你为他这句话回去看了 {int(a0['t']) // 60:02d}:{int(a0['t']) % 60:02d} 前后几秒："
+                          + (f"{a0['a']}" + ("" if a0.get("ok") else "（只看出这些，不太确定）") if a0.get("a")
+                             else "没看出来（照实说没看清，别编）"))
             near = [ln for ln in lines if (lt := line_time(ln)) is not None and abs(lt - t) <= 45]
             fnear = [f for f in fr if (ft := line_time(f"[{f.get('t')}]")) is not None and abs(ft - t) <= 90]
             body = "\n".join(near[:8]) or "（那附近没有原话）"
             fnear.sort(key=lambda f: (0 if f.get("zoom") else 1, abs((line_time(f"[{f.get('t')}]") or 0) - t)))
             fb = "；".join(f"{f['t']} {f['see']}" for f in fnear[:4])
-            return (f"# 《{hit.get('title', '')}》{t // 60:02d}:{t % 60:02d} 附近（你看的时候记下的）\n{body}"
-                    + (f"\n画面：{fb}" if fb else "") + "\n（只说这里有的，没有的就说没注意到）")
+            return (f"# 《{hit.get('title', '')}》{t // 60:02d}:{t % 60:02d} 附近（你看的时候记下的）{looked}\n{body}"
+                    + (f"\n画面：{fb}" if fb else "") + ear + "\n（只说这里有的，没有的就说没注意到）")
         body = "\n".join(lines)
         if len(body) > 1600:                                       # 太长：头、中、尾各留一点
             body = body[:700] + "\n……\n" + body[len(body) // 2: len(body) // 2 + 400] + "\n……\n" + body[-500:]
         step = max(1, -(-len(fr) // 10))
         fb = "\n".join(f"- {f['t']}：{f['see']}" for f in fr[::step][:10])
         return (f"# 《{hit.get('title', '')}》里说的话（你看的时候记下的，带时间）\n{body or '（没听到内容）'}"
-                + (f"\n# 你看到的画面\n{fb}" if fb else "") + "\n（只说这里有的，没有的就说没注意到）")
+                + (f"\n# 你看到的画面\n{fb}" if fb else "") + ear + "\n（只说这里有的，没有的就说没注意到）")
 
     def learn_link(self, gid: int, desc: str):
         """群友发的链接读到了内容：也记一条（标题当话题）。"""

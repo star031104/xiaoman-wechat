@@ -18,6 +18,8 @@ from urllib.parse import urlparse
 
 from aigroup.agent import prompts as P
 from aigroup.agent.loop import tool_loop
+from aigroup.core import rollout
+from aigroup.core.safety import clean_external
 
 log = logging.getLogger("aigroup.agent")
 tlog = logging.getLogger("aigroup.trace")
@@ -60,7 +62,7 @@ def format_results(results: list[dict], engine: str) -> str:
         cred = f' 网站权威="{["很低", "低", "一般", "高", "很高"][auth]}"' if isinstance(auth, int) and 0 <= auth <= 4 else ""
         dup = ' 同源="是"' if i in same else ""
         out.append(f'<资料 来源="{site or host or "未知"}" 日期="{_date_key(r) or "无"}"{cred}{dup}>\n'
-                   f'{r.get("title", "")}\n{r.get("snippet", "")}\n链接：{r.get("url", "")}\n</资料>')
+                   f'{clean_external(r.get("title", ""), 200)}\n{clean_external(r.get("snippet", ""))}\n链接：{r.get("url", "")}\n</资料>')
     tail = "" if engine in ("Tavily", "DeepSeek", "缓存") else (
         f"\n（这次用的是{engine}，结果没有发布日期：别把它们当成“最近”的事，需要日期就 read_url 打开看）")
     return "\n".join(out) + tail
@@ -887,16 +889,23 @@ class AgentMixin:
         if self.gk(gid).get("agent_filler_gen", True) and goal:
             used = list(self.db.get("agent_fillers_used") or [])[-6:]
             p = self.brain.persona
+            side = rollout.on(self.cfg, "side_persona")          # 42.0 排期：旁路上说的话也带她的口气（到日子才带）
+            voice = ""
+            if side and hasattr(self, "anchor"):
+                voice = "\n" + (self.v2_anchor(gid) if hasattr(self, "v2") and self.v2(gid) else self.anchor())
             prompt = (f"你是群聊里的{p.name}（{(p.identity or '')[:40]}）。有人问你一件事，你要去查一下：{goal[:60]}。\n"
                       f"最近的聊天：\n{self.transcript(gid, 4)}\n\n"
                       "先在群里回他一句很短的话（4~12 个字），用你平时的口气，表示你去查 / 去看看；不要说结论、不要问问题、不要引号。"
-                      + (f"别和这些一样：{'、'.join(used)}。" if used else "") + "只输出这一句。")
+                      + (f"别和这些一样：{'、'.join(used)}。" if used else "") + "只输出这一句。" + voice)
             try:
                 out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="gate",
                                                                  temperature=0.9, max_tokens=30), 6)
                 out = re.sub(r"^[“\"']|[”\"']$", "", (out or "").strip().splitlines()[0] if (out or "").strip() else "")
                 if 2 <= len(out) <= 20 and not re.search(r"[？?]|作为|AI|助手|手机|相册", out):     # 35.2 P7 别编“查查手机”
                     text = out
+                if text and hasattr(self, "side_line_ok") and not self.side_line_ok(gid, text):   # 42.0 底线规则现在就过（链接、自称 AI……）
+                    log.info("群 %s：先回的那句没过发前检查，换成现成的（%s）", gid, text)
+                    text = ""
             except Exception as e:  # noqa: BLE001
                 log.info("先回一句没写出来：%s", e)
             if text:
@@ -949,7 +958,7 @@ class AgentMixin:
     async def _agent_recall(self, gid: int, q: str) -> str:
         out = []
         try:
-            found = self.memory.recall(gid, q, k_msgs=6, k_facts=6)
+            found = self.memory.recall(gid, q, k_msgs=6, k_facts=6, wide=True)   # 42.0 她自己去翻记忆（叫到才走）：全量找、带前后
             blk = self.memory.prompt_block(found, self.names(gid))
             if blk:
                 out.append(blk)

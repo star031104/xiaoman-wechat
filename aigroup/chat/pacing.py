@@ -176,6 +176,9 @@ class PacingMixin:
             desc = await self.read_links(own, list(it.get("links") or []))
             if hasattr(getattr(self, "links", None), "take_videos"):
                 vids = self.links.take_videos()
+            if hasattr(self, "note_article") and hasattr(getattr(self, "links", None), "take_pages"):
+                for pg in self.links.take_pages():                               # 42.0 补消息时读到的文章也记一笔
+                    self.note_article(gid, int(it["row"]), int(it.get("uid") or 0), name, pg)
             if desc and desc not in text:
                 text = f"{text} {desc}"
                 if self.g.get("remember_web", True) and hasattr(self, "learn_link"):

@@ -275,6 +275,8 @@ class WeChatBot:
         self.members: dict[str, set[str]] = {}
         self._self_seen: collections.deque = collections.deque(maxlen=80)
         self._seen_ids: collections.deque = collections.deque(maxlen=3000)
+        self._revoked: set = set()                # 42.0 已经报过的撤回（群, 消息编号）
+        self._revoke_swept = False                # 42.0 启动后全扫过一遍撤回没有
         self._inflight: list[list] = []            # 正在发 / 刚发的 [群, 种类, 内容, 开始时间, 确认失败]
         self._sent_times: collections.deque = collections.deque(maxlen=500)
         self._skews: collections.deque = collections.deque(maxlen=7)     # 电脑时钟比微信的消息时间快多少秒（拿她自己发的消息量）
@@ -584,8 +586,28 @@ class WeChatBot:
                     if ev:
                         stats["recv"] += 1
                         events.append(ev)
+        # 42.0 撤回：原来那一行被就地换成系统提示，水位线读不到，单独扫（第一次全扫，之后只看最近一刻钟发的）
+        gone: list[tuple] = []
+        swept = getattr(self, "_revoke_swept", False)
+        if changed or not swept:
+            known = getattr(self, "_revoked", None)
+            if known is None:
+                known = self._revoked = set()
+            since = (time.time() - self.skew() - 900) if swept else 0
+            for g in self.groups:
+                for rv in d.revoked(g, since):
+                    key = (g, rv["mid"])
+                    if key in known or key in gone:
+                        continue
+                    gone.append(key)
+                    events.append({"post_type": "notice", "notice_type": "group_recall", "group_id": self.gid(g),
+                                   "user_id": self.ids.id(rv["sender"]) if rv["sender"] else 0,
+                                   "message_id": rv["mid"], "time": rv["ts"]})
         # 到这里都没出错：一起生效
         self.wm = wm
+        if gone or not swept:
+            self._revoked.update(gone)
+            self._revoke_swept = True
         self._seen_ids.extend(seen)
         self._self_seen.extend(selfs)
         self._backlog = self._backlog or backlog
