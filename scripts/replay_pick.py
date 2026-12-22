@@ -210,14 +210,7 @@ async def main():
     home = (ROOT / a.home) if not Path(a.home).is_absolute() else Path(a.home)
     A = OLD if a.a is None else parse_kv(a.a)
     B = NEW if a.b is None else parse_kv(a.b)
-    variants = None
-    if a.ablate is not None:
-        from aigroup.chat.prompt import DROPPABLE
-        bad = [x for x in a.ablate if x not in DROPPABLE]
-        if bad:
-            print(f"没有这几段：{bad}；能去掉的：{', '.join(DROPPABLE)}")
-            return
-        variants = {n: {**A, "_drop": n} for n in (a.ablate or list(DROPPABLE))}
+    variants = None                                        # --ablate 的各段在下面设好 AIGROUP_HOME 以后再定（先 import aigroup 会认错家）
     src = sqlite3.connect(f"file:{home / 'data' / 'group.db'}?mode=ro", uri=True)
     src.row_factory = sqlite3.Row
     rows = src.execute("SELECT id, group_id, user_id, name, content, role, to_her, qq_msg_id, ts FROM qq_group_messages WHERE ts>? ORDER BY id",
@@ -248,6 +241,13 @@ async def main():
         from aigroup.core.config import load_config
         from aigroup.llm.client import LLM
         llm = LLM(load_config(tmp / "config.yaml"))
+        if a.ablate is not None:
+            from aigroup.chat.prompt import DROPPABLE
+            bad = [x for x in a.ablate if x not in DROPPABLE]
+            if bad:
+                print(f"没有这几段：{bad}；能去掉的：{', '.join(DROPPABLE)}")
+                return
+            variants = {n: {**A, "_drop": n} for n in (a.ablate or list(DROPPABLE))}
         for u, her in pts:
             ctx = "\n".join(("她" if r["role"] == "assistant" else r["name"]) + "：" + str(r["content"] or "")[:70]
                             for r in src.execute("SELECT name, role, content FROM qq_group_messages WHERE group_id=? AND id<=? "

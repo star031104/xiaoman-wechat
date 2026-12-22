@@ -69,3 +69,12 @@ def test_ablate_table_counts():
     assert t["recall"] == {"n": 2, "saved_chars": 300, "had": 2, "changed": 1, "silent_a": 1, "silent_b": 0, "drop_wins": 1, "keep_wins": 0, "tie": 1}
     assert t["lore"]["saved_chars"] == 150 and t["lore"]["had"] == 1 and t["lore"]["keep_wins"] == 1 and "today" not in t
     assert m.parse_kv(["_rollout=recall_wide,correct_wait", "pace=0"]) == {"_rollout": "recall_wide,correct_wait", "pace": 0}
+
+
+def test_replay_script_does_not_import_the_package_before_the_home_is_set():
+    """--ablate 那条路以前在设 AIGROUP_HOME 之前就 import 了 aigroup，结果认错了家（12-23 第一次在服务器上跑就挂了）。"""
+    root = next(p for p in Path(__file__).resolve().parents if (p / "aigroup" / "__init__.py").exists())
+    src = (root / "scripts" / "replay_pick.py").read_text(encoding="utf-8")
+    main = src[src.index("async def main():"):]
+    first_import = main.index("from aigroup")
+    assert main.index('os.environ["AIGROUP_HOME"] = str(tmp)') < first_import
