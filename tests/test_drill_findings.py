@@ -162,3 +162,18 @@ def test_a_stray_database_in_the_code_folder_is_ignored(tmp_path):
     cfg = Cfg({"root": home, "code": code})
     assert resolve(cfg, "data/group.db") == home / "data" / "group.db"
     assert resolve(cfg, "persona/template.md") == code / "persona" / "template.md"      # 自带的模板照旧从仓库里找
+
+
+# ---------------- 演练走通的，要记到台账里的那一项上 ----------------
+def test_every_drill_is_a_line_in_the_ledger():
+    """叫停那一样在演练里叫 stop、台账里叫 control：走通了，“记进台账”记到一个没有的名字上，那一行一直空着。"""
+    import importlib.util
+
+    from aigroup.eval.usage import FEATURES
+    spec = importlib.util.spec_from_file_location("feature_drill", ROOT / "scripts" / "feature_drill.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    ids = {f.id for f in FEATURES}
+    used = {*m.ITEMS, *m.COUNTED, *m.NEEDS, *m.ALSO, *(x for v in m.ALSO.values() for x in v)}
+    assert used <= ids, f"台账里没有这几项：{sorted(used - ids)}"
+    assert all(hasattr(m.Drill, k) for k in m.ITEMS)

@@ -292,7 +292,7 @@ class Drill:
             (Path(self.a.out).parent / "drill-yearly.png").write_bytes(png)
         return bool(png) and len(png) > 20000, f"{s.get('total') or s.get('msgs') or '?'} 条消息，长图 {len(png or b'') // 1024} KB"
 
-    async def stop(self):
+    async def control(self):
         """/stop 5 → 叫都不应；/状态；/go → 回来"""
         self.gc.owner_id = A[0]
         r1 = await self.hear(A, "/stop 5", at=False)
@@ -305,12 +305,12 @@ class Drill:
         return ok, f"停：{' / '.join(r1)}；叫她：{' / '.join(r2) or '没应'}；状态：{' / '.join(r3)}；回来：{' / '.join(r4)}；再叫：{' / '.join(r5)}"
 
 
-ITEMS = ("stop", "mine", "erase", "optout", "tall", "file", "voice", "remind", "recap", "article", "yearly", "video", "deep")
+ITEMS = ("control", "mine", "erase", "optout", "tall", "file", "voice", "remind", "recap", "article", "yearly", "video", "deep")
 ALSO = {"video": ("relook",)}                               # 走这一样的时候顺带走到的
 COUNTED = {"yearly"}                                         # 你点了发到群里才记，演练里不发
 NEEDS = {"voice": {"hear_voice": True, "voice_reply": True}, "file": {"file_read": True}, "article": {"read_links": True}, "recap": {"recap": True},
          "video": {"watch_videos": True, "see_videos": True}, "tall": {"see_images": True, "tall_tiles": True}, "deep": {"deep_research": True, "deep_image": True},
-         "stop": {"stop_cmd": True}, "mine": {"member_records_cmd": True}, "erase": {"member_records_cmd": True}}      # 这几样要开着才走得了：副本里先打开
+         "control": {"stop_cmd": True}, "mine": {"member_records_cmd": True}, "erase": {"member_records_cmd": True}}      # 这几样要开着才走得了：副本里先打开
 
 
 async def main() -> int:

@@ -128,7 +128,7 @@ FEATURES = (
     Use("voice", "看", "语音条", "发语音", _MSG + "content LIKE '%[语音%：%]%' AND content NOT LIKE '%没听清%'", switch="hear_voice"),
     Use("lookup", "查", "顺手查：比分、赛程、天气、算数", "问她", _lookups),
     Use("deep", "查", "认真查：几句结论加一张长图", "“好好查一下”", "SELECT ts FROM qq_deep_reports WHERE group_id=:g", switch="deep_research"),
-    Use("news", "查", "刷到的新闻当谈资", "每天上午、傍晚各刷一次", _shared_news, note="只数分享出来的；顺口提到的不算"),
+    Use("news", "查", "刷到的新闻当谈资", "每天上午、傍晚各刷一次", _shared_news, note="只数分享出来的，顺口提到的不算；只发当天的新闻，搜来的多半是昨天以前的，所以很少有"),
     Use("facts", "记", "每个人的事、日子、别碰的事", "平时聊天里记", "SELECT created ts FROM qq_facts WHERE group_id=:g"),
     Use("jargon", "记", "群里的黑话和外号", "平时聊天里记；你也能手动加", "SELECT created ts FROM qq_jargon WHERE group_id=:g AND meaning!=''"),
     Use("recall", "记", "想起以前的聊天", "问老事", "SELECT last_hit ts FROM qq_facts WHERE group_id=:g AND last_hit IS NOT NULL", note="一件事只记得最近一次想起", switch="memory_recall"),

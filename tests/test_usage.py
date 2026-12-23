@@ -246,7 +246,9 @@ def test_nightly_writes_it_and_page_reads_it(cfg, brain):
 
     async def go():
         async with TestClient(TestServer(home.app())) as c:
-            assert (await c.get("/")).status == 200                      # 看门狗、巡检脚本打的：不算
+            robot = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148 Safari/537.36"
+            for h in ({}, {"User-Agent": robot}):                        # 看门狗、巡检脚本打的（上线后还会拿无头浏览器把每一页开一遍）：不算
+                assert (await c.get("/", headers=h)).status == 200
             assert gc.db.conn.execute("SELECT COUNT(*) FROM qq_events WHERE kind='use'").fetchone()[0] == 0
             for _ in range(2):                                           # 一小时里开几次都只记一笔
                 assert (await c.get("/", headers={"User-Agent": "Mozilla/5.0"})).status == 200

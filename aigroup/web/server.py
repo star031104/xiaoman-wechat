@@ -248,7 +248,8 @@ class GroupHome:
 
     async def page(self, req):
         from aigroup.eval import usage
-        if "Mozilla" in req.headers.get("User-Agent", ""):   # 42.1 台账里“小屋”这一项：浏览器打开才算（看门狗、巡检脚本不算），一小时最多记一笔
+        ua = req.headers.get("User-Agent", "")
+        if "Mozilla" in ua and "Headless" not in ua:         # 42.1 台账里“小屋”这一项：有人拿浏览器打开才算（看门狗、巡检脚本不算），一小时最多记一笔
             usage.note(self.db, 0, "home", every=3600)
         resp = web.Response(text=PAGE.read_text(encoding="utf-8"), content_type="text/html",
                             headers={"Cache-Control": "no-store"})
