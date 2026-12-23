@@ -20,6 +20,7 @@ from datetime import datetime
 
 from aigroup.chat import policy
 from aigroup.chat.plan import BUSY_RE, TRAIT_WORDS
+from aigroup.core import rollout
 
 log = logging.getLogger("aigroup.character")
 TIER_CLOSE_CALLS = 20        # 被这个人叫到过多少次以上才可能算“熟”（41.0 起是常量，以前是没人调过的开关 tier_close_calls）
@@ -95,7 +96,9 @@ def exit_clean(text: str) -> str:
 # 41.0 persona_version = v4（瘦身版，默认不用）：人设换成同目录下的 .v4.md，系统提示里这几块的字数上限收紧。
 # 只在你没单独调过那一项（还是默认值）时才收紧；你调过的照你的来。
 # roster_chars 一开始定的 1100：上线当天回放发现三四个人的小群里，光是每个人的详细画像（300 字一个）就超了，改成 1400。
-SLIM_CAPS = {"mem_self_chars": 500, "mem_group_chars": 500, "roster_chars": 1400, "person_chars": 300}
+# 43.1 量了才知道：只收紧上限，8325 字只降到 6874——最大的两块（怎么回、群里的人）一个字没少：前一块没有上限，
+#      后一块里“近况、和你、别碰”是一定要留的，person_chars 调多小都压不动。现在这两块也各有短版（下面的 rules_slim、people.profile_line 的 lean）。
+SLIM_CAPS = {"mem_self_chars": 400, "mem_group_chars": 400, "roster_chars": 1400, "person_chars": 300}
 
 
 class CharacterMixin:
@@ -108,7 +111,9 @@ class CharacterMixin:
         return on and self.v2_persona() is not None
 
     def slim(self, gid=None) -> bool:
-        return str(self.gk(gid).get("persona_version", "") or "").lower() == "v4"
+        """瘦身版开着没有：人设版本选了 v4，或者选的是 v2、排期里的 slim_persona 到日子了（43.1）。不给群号 = 看总的设置。"""
+        v = str((self.g if gid is None else self.gk(gid)).get("persona_version", "") or "").lower()
+        return v == "v4" or (v == "v2" and rollout.on(self.cfg, "slim_persona"))
 
     def cap(self, gid, key: str, default: int) -> int:
         """系统提示里一块最多多少字。瘦身版（v4）开着、这一项又没单独调过，就用收紧的数。"""
@@ -120,7 +125,7 @@ class CharacterMixin:
 
     def v2_persona(self):
         path = str(self.g.get("persona_v2_file") or "")
-        if path and str(self.g.get("persona_version", "") or "").lower() == "v4":
+        if path and self.slim():
             from aigroup.core.config import resolve
             p4 = path[:-len(".v2.md")] + ".v4.md" if path.endswith(".v2.md") else path.rsplit(".", 1)[0] + ".v4.md"
             try:
@@ -128,7 +133,7 @@ class CharacterMixin:
                     path = p4
                 elif getattr(self, "_v4_warned", None) != p4:
                     self._v4_warned = p4
-                    log.warning("人设版本选了 v4，可没找到 %s：先用原来那份（只收紧字数）", p4)
+                    log.warning("瘦身版开着，可没找到 %s：先用原来那份人设（别的几块照样收紧）", p4)
             except Exception:  # noqa: BLE001
                 pass
         if getattr(self, "_v2p_path", None) != path:
@@ -161,6 +166,8 @@ class CharacterMixin:
             exs = "# 你平时说话的样子（你以前就是这么说的；学口吻，别照抄）\n" + "\n\n".join(
                 "\n".join(f"{who}：{txt.replace('|||', ' / ')}" for who, txt in e.turns) for e in p.examples[:6])
         pstyle = str(self.gk(gid).get("policy_style", "40"))       # 40.0 四条原则的说法（39 = 39.x 原文）
+        if self.slim(gid):
+            return [intro, p.body, exs, floor_text(bool(self.gk(gid).get("ai_jokes", True))), self.rules_slim(gid, fmt, pstyle, ob_hint)]
         rules = f"""# 怎么看消息、怎么回
 - [图片：…] 是你看图记下的大概印象，「」里是图上的字；写着“缩略图 / 原图还没加载出来”的就是没看清。只写着 [视频] [语音] [文件] 的你打不开；写着“不支持展示”“没打开”的分享、链接你也看不到内容：别抱怨打不开、别追着问“发的啥”，接他后面那句话就行，接不上就 skip。
 - 叫人用“群里的人”里的称呼；把你拉进群的那个人{'你叫他“' + self.fav_name(gid) + '”' if self.gk(gid).get('fav_name_public') else '，只有你俩在聊、或者你想他的时候叫他“' + self.fav_name(gid) + '”，当着别人用大家的叫法'}。想 @ 谁写 [@名字]，不 @全体成员。
@@ -170,6 +177,19 @@ class CharacterMixin:
 {fmt}
 - 要发的话里不要 markdown、列表、括号里的动作，不要“名字：”前缀和时间。{ob_hint}"""
         return [intro, p.body, exs, floor_text(bool(self.gk(gid).get("ai_jokes", True))), rules]
+
+    def rules_slim(self, gid, fmt: str, pstyle: str, ob_hint: str = "") -> str:
+        """43.1 瘦身版的“怎么看消息、怎么回”：条数和意思同上，去掉举的例子和说了两遍的。底线那一段不在这里，一个字不动。"""
+        fav = (f"把你拉进群的那个人你叫他“{self.fav_name(gid)}”" if self.gk(gid).get("fav_name_public")
+               else f"“{self.fav_name(gid)}”是把你拉进群的那个人，只在你俩单独聊、或者你想他的时候这么叫")
+        return f"""# 怎么看消息、怎么回
+- [图片：…] 是你看图记下的大概印象，「」里是图上的字，写着“缩略图”的就是没看清。只写着 [视频] [语音] [文件] 的、写着“没打开”“不支持展示”的，你看不到内容：别抱怨打不开、别追着问“发的啥”，接他后面那句话，接不上就 skip。
+- 叫人用“群里的人”里的称呼；{fav}。想 @ 谁写 [@名字]，不 @全体成员。
+{policy.skip_line(pstyle, short=True)}
+- 回话照这四条（你写的几种说法，会照这四条挑一句发出去）：
+{policy.speaker_text(pstyle, short=True)}
+{fmt}
+- 要发的话里不要 markdown、列表、括号里的动作，不要“名字：”前缀和时间。{ob_hint}"""
 
     def v2_anchor(self, gid) -> str:
         return "（记住：你是小满，嘴上懒得管，其实全记着。短句、口语，句末不加句号。）"

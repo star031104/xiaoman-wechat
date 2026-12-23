@@ -55,6 +55,12 @@ def test_what_everyone_says_does_not_count(qs, tmp_path):
     assert _scan(qs, tmp_path, by_three + five_times, "我也不知道怎么回事\n今天晚上吃什么好呢\n") == []
 
 
+def test_one_sound_repeated_is_nobodys_line(qs, tmp_path):
+    """43.1 一串“哈哈哈”“呜呜呜呜”谁都会打，只有一个人打过那么长的也不算他的原话。"""
+    rows = [(FRIEND, "user", "哈" * 9), (FRIEND2, "user", "嘿哈" * 5), (FRIEND, "user", "66666666")]
+    assert _scan(qs, tmp_path, rows, f"{'哈' * 10}\n{'嘿哈' * 5}\n66666666\n") == []
+
+
 def test_picture_text_and_shared_titles(qs, tmp_path):
     rows = [(FRIEND, "user", "[图片：一张海报，上面写着「周年庆全场第二件半价」]"),
             (FRIEND2, "user", "[分享：手把手教你给旧书柜换个新颜色] https://b23.tv/x")]

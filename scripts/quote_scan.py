@@ -9,7 +9,7 @@
 对四样：群友打的字、群友发的图上认出来的字、群友分享的标题、她自己说过的话。
 - 前三样有一句就不过；她自己说过的只列出来（多半是规则要认的那几个说法），加 --strict 才拦
 - 去掉标点和空格，剩 MIN 个字以上的才算一句
-- 谁都会说的话不算：三个以上的人说过，或者说过五次以上（“我也不知道啊”“早上好”）
+- 谁都会说的话不算：三个以上的人说过，或者说过五次以上（“我也不知道啊”“早上好”）；一串“哈哈哈”“呜呜呜”也不算
 - 差不多的：仓库里一句话和库里某一句像到 NEAR 以上（改了一两个字的）
 - 确实是误报的行，行尾写 `quote: ok`
 """
@@ -59,7 +59,7 @@ def said(db_path: str | Path) -> dict[str, dict]:
     def add(kind: str, who, text: str):
         for piece in re.split(r"[\n\r]+|\s/\s", LINK.sub(" ", str(text or ""))):
             k = norm(piece)
-            if len(k) < MIN or k.isascii() and len(k) < 2 * MIN:
+            if len(k) < MIN or k.isascii() and len(k) < 2 * MIN or len(set(k)) < 3:      # 43.1 一串“哈哈哈”谁都会打
                 continue
             x = out.setdefault(k, {"kind": kind, "raw": piece.strip(), "people": set(), "times": 0})
             x["people"].add(who)

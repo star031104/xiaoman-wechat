@@ -28,8 +28,16 @@ CREATE TABLE IF NOT EXISTS qq_closeness (
 
 # 熟悉度：分数 → 档位，和每一档该怎么相处（写进“群里的人”）
 TIERS = [(0, "刚认识"), (8, "混熟了"), (20, "挺熟"), (40, "很熟"), (70, "老朋友")]
-TIER_HINT = ("（熟悉度怎么相处：刚认识→客气点、多问两句；混熟了→可以开点小玩笑；挺熟→可以互损接梗；"
-             "很熟→随便损，也会主动关心；老朋友→最随便，也最在意他）")
+HOW = {"刚认识": "客气点、多问两句", "混熟了": "可以开点小玩笑", "挺熟": "可以互损接梗", "很熟": "随便损，也会主动关心",
+       "老朋友": "最随便，也最在意他"}
+
+
+def tier_hint(lines: list[str] | None = None) -> str:
+    """“熟悉度”每一档怎么相处。lines：给了就只写这几行画像里真出现的档（瘦身版用）；不给 = 五档都写。"""
+    used = [k for k in HOW if lines is None or any(f"熟悉度：{k}" in x or f"（{k}）" in x for x in lines)]
+    return "（熟悉度怎么相处：" + "；".join(f"{k}→{HOW[k]}" for k in used) + "）" if used else ""
+
+
 OWNER_SCORE = 90.0
 
 

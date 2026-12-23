@@ -132,3 +132,16 @@ def test_joke_topic_scale_lets_the_judge_flag_a_joke_that_ignores_the_point():
     old, new = judge_prompt("老张：在吗", ["在"]), judge_prompt("老张：在吗", ["在"], topic=True)
     assert CRITIC_GUIDE in old and CRITIC_GUIDE_TOPIC not in old and CRITIC_GUIDE_TOPIC in new
     assert "20、21、24 条" in CRITIC_GUIDE_TOPIC and "20、21、24 条" not in CRITIC_GUIDE and "玩笑也得接着他刚说的那件事" in CRITIC_GUIDE_TOPIC
+
+
+def test_every_check_measures_the_scale_that_is_live():
+    """43.1 发版闸门、每周对数、思考档对比量的都是线上正在用的那把尺子：joke_topic 开了，它们一起换；没开就还是原来的。"""
+    assert fixedset.live_mode({}) == "json" and fixedset.live_mode({"rollout": {"joke_topic": "2999-01-01"}}) == "json"
+    assert fixedset.live_mode({"rollout": {"joke_topic": "2020-01-01"}}) == "topic" and fixedset.live_mode({"rollout": {"joke_topic": True}}) == "topic"
+    llm = _LLM()
+    j, _ = fixedset.split_cases(CASES)
+    r = asyncio.run(fixedset.run_judge(llm, j, mode="topic"))
+    assert r["mode"] == "topic" and asyncio.run(fixedset.run_judge(llm, j))["mode"] == "json"       # 每份结果都写明是哪把尺子量的
+    for name in ("release_gate.py", "tier_compare.py"):
+        src = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        assert "fixedset.live_mode(" in src, name

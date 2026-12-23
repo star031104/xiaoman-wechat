@@ -159,6 +159,26 @@ class Drop(frozenset):
     __hash__ = frozenset.__hash__
 
 
+def plan_format_slim(mb: int, ncand: int, stick_on: bool) -> str:
+    """43.1 瘦身版（persona_version = v4）的“怎么输出”：字段和 _plan_format 一样，说明减半。
+    几处带引号的原话（"act": "say" 或 "skip"、"alt": [[、["第三种说法的原话"]、"sticker": "想跟）是 llm/schemas._MARK 认字段用的，别改。"""
+    alt = ((',\n    "alt": [["第二种说法的原话"]' + (', ["第三种说法的原话"]' if ncand >= 3 else '') + ']'
+            + f'（再写 {ncand - 1} 种，各换一个切入点' + ('，其中一种要别人多半想不到' if ncand >= 3 else '')
+            + '；每种都从头说起、能单独发出去，答事实时都带上关键的那个数字或名字；只写要发的原话，不写标签）') if ncand > 1 else "")
+    stk = (',\n    "sticker": "想跟一张表情包就写情绪（开心/大笑/无语……）；只想捧个场就只写它、say 留空 []；其他时候写 null"' if stick_on else "")
+    return f"""- 怎么输出：只输出一个 JSON 对象（json），不要别的：
+  {{"think": "一句话：他这句想要什么，你此刻真实的念头——想不想说、想接谁、怎么接",
+    "kind": "I1 / I2 / S1 / S2 之一（I1：有人在直接跟你说话；I2：没人叫你，但接一句很自然；S1：和你无关；S2：提到了你，但不是在跟你说话）",
+    "act": "say" 或 "skip"（S1、S2 一般就 skip）,
+    "to": 你要接的那条消息的编号（数字；不针对哪一条就写 null）,
+    "len": "short" 或 "mid" 或 "long"（一句 / 两三句 / 认真说一段）,
+    "say": ["要发的第一条", "第二条（可以没有）"]{alt}{stk},
+    "next": null 或 {{"wait_for": 编号（等这条消息的人再开口时你再接）, "timeout": 秒数（数字）}},
+    "hold": null 或 "一句你很想说、但现在时机不对的话",
+    "move": "接住/回答/追问/接梗/损/关心/分享/吐槽/自嘲 之一"}}
+- say 里最多 {mb} 条，每条一句话左右，像随手打的字。"""
+
+
 def slim_recall(found: dict, now: float | None = None, days: float = 14, k: int = 2) -> dict:
     """40.0 想起来的事只留对得上的：关键词对得很准的（_conf 够高），或者是这两周的；最多 k 条。老消息最多 2 条。"""
     now = now or time.time()
@@ -353,11 +373,13 @@ class PromptMixin:
             for k in PRIVATE_KEYS:                  # 刚认识：他的近况、在哪、记得的私事先不给她（给了她就容易说出来）
                 prof.pop(k, None)
         g_ = self.gk(gid)
-        line = (profile_line(label, prof, fam, p["when"], note, cap=(self.cap(gid, "person_chars", 450) if hasattr(self, "cap") else int(g_.get("person_chars", 450) or 450)) or 450)
+        lean = bool(hasattr(self, "slim") and self.slim(gid))          # 43.1 瘦身版：每一项都用短的，近况留最近的
+        line = (profile_line(label, prof, fam, p["when"], note, lean=lean,
+                             cap=(self.cap(gid, "person_chars", 450) if hasattr(self, "cap") else int(g_.get("person_chars", 450) or 450)) or 450)
                 if g_.get("prompt_slim", True) else profile_line(label, prof, fam, p["when"], note))
         if just_met and prof and any(k != "印象" or prof[k] != "还不太了解，聊着慢慢熟" for k in prof):
             line += f"（这些是{self.teller(gid)}事先跟你讲的：别一上来就说出来）"
-        fp = self.fingerprint_of(uid, gid) if hasattr(self, "fingerprint_of") else ""
+        fp = self.fingerprint_of(uid, gid) if hasattr(self, "fingerprint_of") and not lean else ""
         if fp:
             line += f"；打字习惯：{fp}"                      # 13.0 每晚统计的，比“说话风格”更准
         return line                                       # 24.0 “正聊着”、天气挪到 user 的“在聊的人”
@@ -376,11 +398,14 @@ class PromptMixin:
                 gist = (p["profile"] or {}).get("印象") or p["note"] or "不太熟"
                 al = f"（也叫：{'、'.join(p['aliases'])}）" if p.get("aliases") else ""
                 out.append(f"- {p['name']}{al}：{gist}（{p['familiarity']}）")
+        lean = bool(hasattr(self, "slim") and self.slim(gid))
         if out and hasattr(self, "closeness_label"):
-            from aigroup.chat.social import TIER_HINT
-            out.insert(0, TIER_HINT)
+            from aigroup.chat.social import tier_hint
+            hint = tier_hint(out if lean else None)                 # 43.1 瘦身版只写这个群里真有的那几档
+            out = [hint, *out] if hint else out
         if any("也叫：" in x for x in out):
-            out.insert(0, "（“也叫”后面是大家对这个人的别的叫法——真名、外号；群里说到这些名字，说的就是这个人）")
+            out.insert(0, "（“也叫”是大家对他的别的叫法，说的是同一个人）" if lean else
+                       "（“也叫”后面是大家对这个人的别的叫法——真名、外号；群里说到这些名字，说的就是这个人）")
         g = self.gk(gid)
         cap = self.cap(gid, "roster_chars", 4800) if hasattr(self, "cap") else int(g.get("roster_chars", 4800) or 0)
         out, cut_n = cap_roster(out, cap)
@@ -391,20 +416,33 @@ class PromptMixin:
             log.warning("群 %s：“群里的人”只剩详细画像也超了预算（roster_chars=%d）：调小 profile_detail 或调大 roster_chars", gid, cap)
         return "\n".join(out)
 
+    def _recall_ask(self, gid: int, focus: list | None) -> tuple[int | None, list[str]]:
+        """回忆用的两样：聊天记录窗口从哪条开始（那以后的不重复给）、在说话的人自己最近的话（24.0 压掉他的口头禅）。"""
+        first = min((v.get("id") or 0 for v in (self._tmap.get(gid) or {}).values()), default=0) or None
+        spk = next((int(u) for u in (focus or []) if isinstance(u, int) and u > 0), None)
+        return first, [str(r["content"] or "") for r in self.db.conn.execute(
+            "SELECT content FROM qq_group_messages WHERE group_id=? AND user_id=? AND role='user' ORDER BY id DESC LIMIT 200",
+            (gid, spk)).fetchall()] if spk else []
+
+    def dug_block(self, gid: int, query: str, focus: list | None = None) -> str:
+        """43.1 排期 recall_wide：刚才这句和哪句老话对得很准，就把那一阵聊的翻出来，单独一段；对不上是空的——平常聊天和没开时一个字不差。
+        为什么单独一段：下面那块“和这几句有关的”几样记忆平分一千八百字，回忆只分得到三百来字，带上前后就被截断；
+        又只留最近的两句，老的那句正好被丢掉。12-24 量过：检索找得到 24/30，真进了提示词的只有 3/30。"""
+        if not rollout.on(self.cfg, "recall_wide") or not self.gk(gid).get("memory_recall", True) or not query.strip():
+            return ""
+        first, own = self._recall_ask(gid, focus)
+        try:
+            return self.memory.dug_text(self.memory.dig(gid, query, skip_after_id=first, own_texts=own))
+        except Exception as e:  # noqa: BLE001
+            log.info("翻原话出错：%s", e)
+            return ""
+
     def recall_block(self, gid: int, query: str, focus: list | None = None) -> str:
         if not self.gk(gid).get("memory_recall", True) or not query.strip():
             return ""
-        tmap = self._tmap.get(gid) or {}
-        first = min((v.get("id") or 0 for v in tmap.values()), default=0) or None
-        own: list[str] = []
-        spk = next((int(u) for u in (focus or []) if isinstance(u, int) and u > 0), None)
-        if spk:                                               # 24.0 在说话的人自己的话：压掉他的口头禅
-            own = [str(r["content"] or "") for r in self.db.conn.execute(
-                "SELECT content FROM qq_group_messages WHERE group_id=? AND user_id=? AND role='user' ORDER BY id DESC LIMIT 200",
-                (gid, spk)).fetchall()]
+        first, own = self._recall_ask(gid, focus)
         try:
-            found = self.memory.recall(gid, query, skip_after_id=first, own_texts=own,
-                                       wide=rollout.on(self.cfg, "recall_wide"))       # 42.0 排期：到日子才放开（core/rollout.py）
+            found = self.memory.recall(gid, query, skip_after_id=first, own_texts=own)
             if self.gk(gid).get("prompt_slim", True):
                 found = slim_recall(found)                    # 40.0 只沾一点边的旧事不给（12-16 聊一张截图，给的是 50 天前别人面试的事）
             blk = self.memory.prompt_block(found, self.names(gid), focus)
@@ -527,7 +565,7 @@ class PromptMixin:
         rules = self._rules_text(gid, p, fmt)
         stick_on = bool(self.gk(gid).get("stickers", True))
         gnote = str(self.gk(gid).get("group_note") or "").strip()
-        learned = self.learner.expressions_block(gid) if self.gk(gid).get("learn", True) else ""
+        learned = self.learner.expressions_block(gid, 3 if hasattr(self, "slim") and self.slim(gid) else 0) if self.gk(gid).get("learn", True) else ""
         jargon = self.learner.jargon_block(gid, hist) if self.gk(gid).get("learn", True) else ""
         from aigroup.memory.review import notes_text
         norms = notes_text(self.db, "norms", gid)
@@ -558,6 +596,7 @@ class PromptMixin:
         # （scripts/replay_pick.py --ablate）；排期里的 prompt_slim 到日子以后，config.yaml 的 prompt_slim_drop 里列的那几段不带。
         drop = self.prompt_drop()
         recall = self.recall_block(gid, query or hist[-400:], focus) if drop != "recall" else ""
+        dug = self.dug_block(gid, query or hist[-400:], focus) if drop != "recall" else ""      # 43.1 排期 recall_wide：对得很准的原话
         lore = ""
         if getattr(self, "lore", None) and drop != "lore":
             # 22.1 群梗只由群友的话触发；30 天没人用过的不提
@@ -602,7 +641,7 @@ class PromptMixin:
             mem_parts = [recall, autobio, lore, known, today, dayb]
         user = "\n\n".join(x for x in [
             hist_block if early else "",
-            likes, jargon, readb, *mem_parts, vids, web, fb,
+            likes, jargon, readb, *mem_parts, dug, vids, web, fb,
             "" if early else hist_block,
             "# 此刻\n" + "\n".join(state),
             imgb,
@@ -655,7 +694,9 @@ class PromptMixin:
         can_react = bool(getattr(self.ob, "can_react", True))      # 微信不能给消息点表情
         score = ""                       # 29.0 九问自评、五项打分删了（默认关了很久，模型给自己打分不可信）
         v2p = bool(hasattr(self, "v2") and self.v2(gid))        # 38.3 v2 的“怎么回”在 character.py，这里不再重复
-        if plan:
+        if plan and v2p and self.slim(gid) and not can_react and not self.gk(gid).get("wenyan_cand", False):
+            fmt = plan_format_slim(mb, ncand, stick_on)
+        elif plan:
             # 38.3 多写几句挑一句：另外几种要换个接法，不是同一句换几个字（会有人按“接话题不评人、像群友、长短、场面”挑）
             # 38.6 示例里不放“另一种接法：”“最短的那种”这种带冒号的说明：模型会当成标签抄进句子（12-10“最短：你人先别看”）
             if str(self.gk(gid).get("cand_style", "angles")) == "classic":       # 38.3 的写法：接内容 / 接梗或情绪 / 最短的

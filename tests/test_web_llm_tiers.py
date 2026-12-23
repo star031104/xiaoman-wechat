@@ -25,7 +25,7 @@ def test_thinking_tiers_view_and_change(cfg, brain):
     d = Path(cfg.root) / "data" / "tier_compare"
     d.mkdir(parents=True, exist_ok=True)
     (d / "20261222-1400-judge.json").write_text(json.dumps({
-        "ts": 1797915000, "use": "judge", "ver": "41.0.0", "tag": "",
+        "ts": 1797915000, "use": "judge", "ver": "41.0.0", "tag": "", "scale": "topic",
         "efforts": {"off": [{"hit": 65, "total": 107}, {"hit": 67, "total": 107}], "low": [{"hit": 70, "total": 107}, {"hit": 72, "total": 107}]},
         "verdicts": {"low": {"on": True, "why": "每一遍都更高（67 → 70），每次慢 0.9 秒"}}}), encoding="utf-8")
 
@@ -35,7 +35,7 @@ def test_thinking_tiers_view_and_change(cfg, brain):
             assert h["thinking"] == {"critic": "high"} and h["paid_ok"] == ["deepseek"] and h["paid_off"] == ["sf"]
             assert h["drift"]["checked"] == "2026-12-22"
             assert h["tiers"][0]["use"] == "judge" and h["tiers"][0]["efforts"]["low"] == ["70/107", "72/107"]
-            assert h["tiers"][0]["verdicts"]["low"]["on"] is True
+            assert h["tiers"][0]["verdicts"]["low"]["on"] is True and h["tiers"][0]["scale"] == "topic"      # 43.1 用哪把尺子量的
             r = await (await c.post("/api/llm/thinking", json={"use": "room", "effort": "low"})).json()
             assert r["ok"] and r["effort"] == "low" and llm.effort_for("judge", "room") == "low"
             assert brain.db.get("llm_thinking")["room"] == "low"

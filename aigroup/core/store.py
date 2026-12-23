@@ -89,3 +89,54 @@ def ensure_columns(conn, table: str, cols: dict[str, str]):
     for col, ddl in cols.items():
         if col not in have:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
+# ---------------- 43.1 回放、演练：把 kv 退回到以前的某一刻（只给临时副本用） ----------------
+# 把钟往回拨的时候，库里那一刻以后才记下的“这会儿怎么样”（刚重新上线、心情、她最近的接法……）得当没发生过：
+# 代码里“离现在不到半小时”这种判断，对将来的时间永远成立。12-22、12-23 的四次回放就栽在这：库里记着“12-21 18:35 刚重新上线”，
+# 十个时刻有七个被当成“你不在时的旧话”拦掉，提示词里也多了一段“只当知道了，别回”。
+# 下面这几样是每晚、每周整理出来的（相处说明书、关系、走样处方、学到的词……），不是哪一刻的状态，留着才像平时。
+NIGHTLY_KV = ("drift_rx", "qq_spec_", "qq_relexp_", "qq_relgraph_", "qq_reltone_", "label_nb", "judge_calib")
+
+
+def _is_ts(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 1.5e9 < float(v) < 2.5e9
+
+
+def _later(x, at: float) -> bool:
+    """这一项是 at 以后才记的：它自己就是个时间，或者带着 ts。"""
+    return _is_ts(x) and float(x) > at or isinstance(x, dict) and _is_ts(x.get("ts")) and float(x["ts"]) > at
+
+
+def _before(v, at: float):
+    """一个 kv 的值退回到 at 那一刻：后来才记的去掉；整个都是后来的返回 None；没有要去的原样返回（同一个对象）。"""
+    if _later(v, at):
+        return None
+    if isinstance(v, list):
+        out = [x for x in v if not _later(x, at)]
+    elif isinstance(v, dict) and not _is_ts(v.get("ts")):
+        out = {k: x for k, x in v.items() if not _later(x, at)}
+    else:
+        return v
+    return v if len(out) == len(v) else (out or None)
+
+
+def rewind_kv(conn, at: float) -> list[str]:
+    """库的副本里，把 kv 退回到 at（时间戳）那一刻。返回动过的键。"""
+    changed = []
+    for k, raw in conn.execute("SELECT k, v FROM kv").fetchall():
+        if str(k).startswith(NIGHTLY_KV):
+            continue
+        try:
+            v = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        new = _before(v, at)
+        if new is v:
+            continue
+        if new is None:
+            conn.execute("DELETE FROM kv WHERE k=?", (k,))
+        else:
+            conn.execute("UPDATE kv SET v=? WHERE k=?", (json.dumps(new, ensure_ascii=False), k))
+        changed.append(str(k))
+    return changed

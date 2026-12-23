@@ -1,6 +1,7 @@
 """38.6：内部格式不漏进群、弱信号不进安静期、额度用完时有人问大家、不支持展示的分享、群里的词由复核定、打分对轮次。"""
 import json
 import time
+from datetime import datetime
 
 from aigroup.chat.checks import FAILURE_MODES, PHRASE_FAMILIES
 from aigroup.chat.plan import lenient_json, strip_label
@@ -9,7 +10,7 @@ from aigroup.chat.room import MEDIA_UNCLEAR, ROOM_PROMPT
 from aigroup.memory import review as R
 from aigroup.net.where import said_where
 
-from conftest import FRIEND, FRIEND2, GROUP, SELF, _gc
+from conftest import FRIEND, FRIEND2, GROUP, SELF, _gc, noon
 
 
 def _rec(gc, uid, name, text, ts, role="user"):
@@ -50,14 +51,16 @@ def test_failure_modes_keep_their_numbers():
     assert "看图说明" in FAILURE_MODES[19] and "原样搬回去" in FAILURE_MODES[20]
 
 
-def test_dont_know_family_once_a_day(cfg, brain):
+def test_dont_know_family_once_a_day(cfg, brain, monkeypatch):
     rx = PHRASE_FAMILIES["不懂 / 超纲"]
     for t in ("石头哥是哪个 我有点跟不上", "nb是啥意思", "行吧这题超纲了", "小凯是谁 我记一下", "这梗又是啥 说给我听听"):
         assert rx.search(t), t
     for t in ("这课不讲这个讲啥 你当温习呗", "这总分榜看着真夸张", "这是啥汤啊", "就照实说是谁跟你讲过"):
         assert not rx.search(t), t
     gc, _ = _gc(cfg, brain)
-    now = time.time()
+    now = noon()                                                          # 一天从早上五点算起：五点刚过跑的时候，“一分钟前”是昨天的事
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(brain, "now", lambda: datetime.fromtimestamp(now, cfg.tz))
     assert not gc._catchphrase(GROUP, "nb是啥意思 别又是拼音缩写啊")       # 问一次可以
     _rec(gc, SELF, "小满", "nb是啥意思 别又是拼音缩写啊", now - 60, role="assistant")
     assert "不懂" in gc._catchphrase(GROUP, "石头哥是哪个 我有点跟不上")       # 同一天换着说法再来就算

@@ -15,6 +15,13 @@ from pathlib import Path
 
 _REAL_TIME = time.time
 
+def batch_before(rows: list, i: int, gap: float = 30, most: int = 5) -> list:
+    """她在第 i 条开口之前，线上会当成“这一批”的那几条：连着的、挨着不超过 gap 秒的群友消息（回放、量回忆都照这个凑，别只拿最后一句）。"""
+    j = i - 1
+    while j > 0 and i - j < most and rows[j - 1]["role"] == "user" and float(rows[j]["ts"]) - float(rows[j - 1]["ts"]) <= gap:
+        j -= 1
+    return rows[j:i]
+
 
 def open_sandbox(home: Path, at_hour: int | None = None, **knobs):
     """→ (gc, gid, sent, close)。sent：她“发出去”的每一条（一条一个 segs 列表）；用完调 close() 删临时目录。
@@ -40,6 +47,9 @@ def open_sandbox(home: Path, at_hour: int | None = None, **knobs):
         src = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         with sqlite3.connect(tmp / "data" / "group.db") as dst:
             src.backup(dst)
+            if at_hour is not None and dst.execute("SELECT 1 FROM sqlite_master WHERE name='kv'").fetchone():
+                from aigroup.core.store import rewind_kv
+                rewind_kv(dst, time.time())                # 钟拨回去了：那以后才记下的状态当没发生过
         src.close()
     ids = home / "data" / "wechat" / "ids.db"
     if ids.is_file():                                     # “微信号 ↔ 编号”的对照表：不拷的话群号、人的编号是从头新编的，对不上聊天记录

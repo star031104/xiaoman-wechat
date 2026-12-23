@@ -58,10 +58,44 @@ def _cut(v, n: int = FIELD_CHARS) -> str:
     return (head[:k] if k > n // 2 else head).rstrip("；、，/ ") + "…"
 
 
+DATED = re.compile(r"\s*(\d{4}-)?\d{1,2}[-/月]\d{1,2}")
+
+
+def _cut_recent(v, n: int) -> str:
+    """“近况”“和你”是按日子一条条往后记的，“；”隔开：留开头那句总的，再从最近的往回留，放不下的用“…”带过。
+    （_cut 是从头留，最近的几件正好被截掉。）"""
+    v = str(v or "").strip()
+    parts = [x.strip() for x in re.split(r"[；;]", v) if x.strip()]
+    if len(v) <= n or len(parts) < 2:
+        return _cut(v, n)
+    head = "" if DATED.match(parts[0]) else _cut(parts[0], n // 2)
+    rest = parts[1:] if head else parts
+    keep: list[str] = []
+    room = n - len(head) - 2
+    for x in reversed(rest):
+        if len(x) + 1 > room:
+            break
+        keep.insert(0, x)
+        room -= len(x) + 1
+    if not keep:                                      # 最近那一条本身就放不下：截短它，不退回去给旧的
+        keep = [_cut(rest[-1], max(20, room))]
+    return "；".join([x for x in (head, "…" if len(keep) < len(rest) else "") if x] + keep)
+
+
+LEAN = {"印象": 45, "近况": 90, "和你": 80}             # 43.1 瘦身版每一项最多多少字（别碰照旧 240：少写一条就可能踩到）
+
+
 def profile_line(name: str, prof: dict, fam: str, when: str, owner_note: str = "",
-                 cap: int = PERSON_CHARS) -> str:
-    """一个人的画像拼成一行，给提示词用。28.0：每项、每个人都有上限；称呼、别碰、熟悉度一定留着。"""
-    p = prof or {}
+                 cap: int = PERSON_CHARS, lean: bool = False) -> str:
+    """一个人的画像拼成一行，给提示词用。28.0：每项、每个人都有上限；称呼、别碰、熟悉度一定留着。
+    lean（43.1，瘦身版）：近况、和你留最近的；称呼只写一个（别的叫法名字后面已经有了）；别碰不减。"""
+    p = dict(prof or {})
+    if lean:
+        for k, n in LEAN.items():
+            if p.get(k):
+                p[k] = (_cut_recent if k != "印象" else _cut)(p[k], n)
+        if call_names(p.get("称呼")):
+            p["称呼"] = call_names(p["称呼"])[0]
     bits: list[tuple[bool, str]] = []                 # (一定要留, 内容)
     if owner_note:
         bits.append((True, owner_note))

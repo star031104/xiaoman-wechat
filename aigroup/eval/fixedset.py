@@ -144,9 +144,15 @@ def auc_of(items: list[dict]) -> float | None:
     return round(sum((a > b) + 0.5 * (a == b) for a in pos for b in neg) / (len(pos) * len(neg)), 3)
 
 
+def live_mode(cfg) -> str:
+    """43.1 裁判现在用哪把尺子（排期 joke_topic 开没开）：发版闸门、每周对数、思考档对比都照这个量，别拿旧尺子量新的。"""
+    from aigroup.core import rollout
+    return "topic" if rollout.on(cfg, "joke_topic") else "json"
+
+
 async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: int = 4, mode: str = "json") -> dict:
     """裁判在该认出 / 不该命中的用例上各判一遍。effort：这一遍用哪个思考档（None = 照配置）。
-    mode（42.0）：json = 线上的问法；topic（43.0）= 排期 joke_topic 开了以后的尺度（玩笑也得接住眼前这句）；vote3 = 同一问带一点随机问 3 次、按多数；yesno = 只问一个字，拿“有”的概率当把握（每条多一个 p）。"""
+    mode（42.0）：json = 原来的尺度；topic（43.0）= 排期 joke_topic 开了以后的尺度（玩笑也得接住眼前这句）；线上现在用哪个看 live_mode；vote3 = 同一问带一点随机问 3 次、按多数；yesno = 只问一个字，拿“有”的概率当把握（每条多一个 p）。"""
     from aigroup.chat.checks import STYLE_IDX
     from aigroup.chat.choose import judge_prompt, parse_judge
     from aigroup.llm import schemas
@@ -175,7 +181,7 @@ async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: 
         return {"bad": is_bad(jc), "which": jc.get("bad") or 0, "score": jc.get("score")}
     before = float(llm.stats().get("usd", 0) or 0)
     items = await _each(cases, one, conc)
-    return _summ(items, float(llm.stats().get("usd", 0) or 0) - before)
+    return {**_summ(items, float(llm.stats().get("usd", 0) or 0) - before), "mode": mode}
 
 
 def real_lines(conn, n: int = 100) -> list[dict]:

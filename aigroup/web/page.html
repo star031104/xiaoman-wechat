@@ -2030,7 +2030,7 @@ async function loadLLMHealth(){let h;try{h=await api("/api/llm/health")}catch(e)
   $("llmDrift").innerHTML=(dr.msg?`<span style="color:var(--bad)">换版报警：${esc(dr.msg)}</span>`:`换版报警：${dr.checked?esc(dr.checked)+" 比过，没发现各用途的耗时和输出有大变化":"还没比过（要攒够同一版 3 天的数）"}`)
     +(fa.ts?`　·　版本指纹最近一次变化：${fmtDay(fa.ts)}（${esc(String(fa.old||"").slice(0,8))} → ${esc(String(fa.new||"").slice(0,8))}）`:"")
     +((h.paid_ok||[]).length?`<br>只有这几家可以花钱：<b>${h.paid_ok.map(esc).join("、")}</b>`+((h.paid_off||[]).length?`；这些接口不是这几家的、又没写明免费，没用：${h.paid_off.map(esc).join("、")}`:"；别家的接口都写明了免费"):"");
-  $("llmTierRuns").innerHTML=(h.tiers||[]).length?"最近的思考档对比（scripts/tier_compare.py）：<br>"+h.tiers.map(t=>`${fmtDay(t.ts)} ${esc(t.use)}${t.tag?"（"+esc(t.tag)+"）":""}：`+Object.entries(t.efforts||{}).map(([e,rs])=>`${EN[e]||esc(e)} ${rs.map(esc).join("、")}`).join("；")
+  $("llmTierRuns").innerHTML=(h.tiers||[]).length?"最近的思考档对比（scripts/tier_compare.py）：<br>"+h.tiers.map(t=>`${fmtDay(t.ts)} ${esc(t.use)}${t.tag?"（"+esc(t.tag)+"）":""}${t.scale==="topic"?"（新尺子：玩笑也得接住，别和以前的比）":""}：`+Object.entries(t.efforts||{}).map(([e,rs])=>`${EN[e]||esc(e)} ${rs.map(esc).join("、")}`).join("；")
       +Object.entries(t.verdicts||{}).map(([e,v])=>`　→ ${esc(e)}：${v.on?"建议开":"先别开"}（${esc(v.why||"")}）`).join("")).join("<br>")
     :"还没做过思考档对比。在服务器上跑：python scripts/tier_compare.py --use judge（同一批用例，不开和开各档各跑两遍）";
   const s=h.shadow||{},v=s.verdicts||{};

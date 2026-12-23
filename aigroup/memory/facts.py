@@ -189,6 +189,10 @@ WIDE_DOCS = 20000           # 42.0 回忆放开以后索引最多装多少条（
 WIN_SIDE = 2                # 想起来的那句，前后各带几句
 WIN_GAP = 600               # 前后那几句得是同一阵聊的：和挨着的那句隔不超过这么多秒
 WIN_CHARS = 60              # 带上的前后句，每句最多多少字
+# 43.1 “对得很准”才翻出来给她看（dig）：语义有多像、盖住了问句里多少（按词的稀有程度算）、这一批消息至少几个字。
+# 量过（scripts/recall_eval.py）：60 道“过了很久会怎么问起这件事”里原话进得了前四的 48 道，留下 44 道；平常聊天的 348 个时刻里 27 个（8%）会翻出来，多半正聊着同一件事
+SURE_SIM, SURE_COV, SURE_ASK = 0.72, 0.10, 8
+SURE_COV_ALONE = 0.30       # 没配向量接口、或者这一次没问成，只能看词的时候：得盖住三成（留下 27 道，平常会翻出来的一成）
 
 
 class BM25:
@@ -617,23 +621,8 @@ class Memory:
         if not q:
             return out
         wts = own_weights(q, own_texts or [])
-        rows, bm = self._index(gid, WIDE_DOCS if wide else max_docs)
-        if skip_after_id:                                     # 聊天记录窗口里已经有的不重复给
-            keep = [i for i, r in enumerate(rows) if r["id"] < skip_after_id]
-        else:
-            keep = list(range(len(rows)))
-        if keep:
-            allsc = bm.scores(q, wts)
-            rows = [rows[i] for i in keep]
-            sc = [allsc[i] for i in keep]
-            ranked = sorted(range(len(rows)), key=lambda i: -sc[i])
-            ranked = [i for i in ranked if conf(sc[i]) >= MSG_MIN_CONF][:30]
-            rec = sorted(ranked, key=lambda i: -rows[i]["ts"])           # 第二路：越近越好
-            dense = self._dense(rows, query)                              # 第三路（可选）：语义相近
-            fused = rrf([("m", i) for i in ranked], [("m", i) for i in rec], [("m", i) for i in dense])
-            sc = [s + (0.5 if i in set(dense[:10]) else 0.0) for i, s in enumerate(sc)]
-            best = sorted(fused, key=lambda k: -fused[k] * (1 + sc[k[1]] / (1 + max(sc))))[:k_msgs]
-            out["messages"] = sorted((dict(rows[i]) for _, i in best), key=lambda r: r["ts"])
+        hits = self._find(gid, query, q, wts, WIDE_DOCS if wide else max_docs, skip_after_id, k_msgs)
+        out["messages"] = sorted((r for r, _, _ in hits), key=lambda r: r["ts"])
         frows = self.db.conn.execute("SELECT * FROM qq_facts WHERE group_id=? AND (t_invalid IS NULL OR t_invalid>?) "
                                      "AND NOT (source='guess' AND evidence<2) "      # 16.0 只猜过一次的先不拿来用
                                      "ORDER BY id DESC LIMIT 2000", (gid, time.time())).fetchall()
@@ -663,6 +652,49 @@ class Memory:
             self.db.conn.commit()
         return out
 
+    def _find(self, gid: int, query: str, q: list[str], wts: dict, max_docs: int, skip_after_id: int | None,
+              k: int) -> list[tuple[dict, float, float | None]]:
+        """老消息三路找（关键词、越近越好、语义相近），合起来最好的 k 条，最相关的在前。
+        每条带两个数：盖住了问句里多少（0～1，按词的稀有程度算）、语义有多像（没有向量是 None）。"""
+        rows, bm = self._index(gid, max_docs)
+        keep = [i for i, r in enumerate(rows) if not skip_after_id or r["id"] < skip_after_id]      # 聊天记录窗口里已经有的不重复给
+        if not keep:
+            return []
+        allsc = bm.scores(q, wts)
+        rows = [rows[i] for i in keep]
+        sc = [allsc[i] for i in keep]
+        ranked = sorted(range(len(rows)), key=lambda i: -sc[i])
+        ranked = [i for i in ranked if conf(sc[i]) >= MSG_MIN_CONF][:30]
+        rec = sorted(ranked, key=lambda i: -rows[i]["ts"])               # 第二路：越近越好
+        dense, sims = self._dense(rows, query)                            # 第三路（可选）：语义相近
+        fused = rrf([("m", i) for i in ranked], [("m", i) for i in rec], [("m", i) for i in dense])
+        sc = [s + (0.5 if i in set(dense[:10]) else 0.0) for i, s in enumerate(sc)]
+        best = sorted(fused, key=lambda x: -fused[x] * (1 + sc[x[1]] / (1 + max(sc))))[:k]
+        rare = math.log(1 + (max(bm.n, 50) + 0.5) / 0.5)                  # 库里没有的词按最稀有的算
+        w = {t: bm.idf.get(t, rare) for t in set(q)}
+        total = sum(w.values()) or 1.0
+        return [(dict(rows[i]), sum(v for t, v in w.items() if t in bm.tf[keep[i]]) / total, sims.get(i)) for _, i in best]
+
+    def dig(self, gid: int, query: str, *, skip_after_id: int | None = None, own_texts: list[str] | None = None,
+            k: int = 2) -> list[list[dict]]:
+        """43.1 这一批消息说的事，全部聊天记录里有没有哪句老话对得很准？有就带上前后各两句，一阵一段（最多 k 句）；没有返回空。
+        和 recall 分开：recall 每次都给几条沾边的，平常聊天用；这里宁可没有——真在问那件事、或者正聊着同一件事才翻得出来。"""
+        q = tokens(query)
+        if len(own_words(query)) < SURE_ASK or len(set(q)) < 3:
+            return []
+        got = []
+        for r, cov, sim in self._find(gid, query, q, own_weights(q, own_texts or []), WIDE_DOCS, skip_after_id, 4):
+            if len(own_words(r["content"])) >= 6 and (cov >= SURE_COV_ALONE if sim is None else sim >= SURE_SIM and cov >= SURE_COV):
+                got.append(r)
+        return self.windows(gid, got[:k], skip_after_id)
+
+    def dug_text(self, segs: list[list[dict]]) -> str:
+        """dig 翻出来的那几阵，写成提示词里的一段。"""
+        if not segs:
+            return ""
+        return ("# 你翻到的原话（以前群里说过、和刚才这句对得上的；→ 是对上的那句，前后是当时的上下文。他真在问这件事，就照这个答；没在问就当知道了，别主动翻旧账）\n"
+                + "\n".join(ln for seg in segs for ln in self._window_lines(seg)))
+
     def _subject_names(self, gid: int) -> dict:
         """38.1 关于谁 → 名字和外号（一行字），给事实检索用；-1 是她自己（self_aliases），0 是群。"""
         out: dict = {-1: " ".join(self.self_aliases), 0: "群里 大家"}
@@ -674,9 +706,10 @@ class Memory:
             pass
         return out
 
-    def _dense(self, rows: list[dict], query: str, k: int = 20) -> list[int]:
+    def _dense(self, rows: list[dict], query: str, k: int = 20) -> tuple[list[int], dict[int, float]]:
+        """语义相近的前 k 条（第几条），和每一条有多像（没有向量的不在里面）。"""
         if self.embedder is None or not rows:
-            return []
+            return [], {}
         try:
             import numpy as np  # type: ignore
             ids = [r["id"] for r in rows]
@@ -688,13 +721,13 @@ class Memory:
                     got[r["msg_id"]] = np.frombuffer(r["vec"], dtype="float32")
             have = [i for i, mid in enumerate(ids) if mid in got]
             if not have:
-                return []
+                return [], {}
             qv = self.embedder.encode([query[-300:]])[0]
             have = [i for i in have if len(got[ids[i]]) == len(qv)]     # 换过向量模型：老向量（长度不一样）不用
             sims = [(float(got[ids[i]] @ qv), i) for i in have]
-            return [i for s, i in sorted(sims, reverse=True)[:k] if s > 0.35]
+            return [i for s, i in sorted(sims, reverse=True)[:k] if s > 0.35], {i: s for s, i in sims}
         except Exception:  # noqa: BLE001
-            return []
+            return [], {}
 
     def embed_pending(self, limit: int = 256) -> int:
         """给还没有向量的消息补向量（后台慢慢做）。"""
@@ -781,8 +814,25 @@ class Memory:
             return ""
         return str(r["text"]) if r else ""
 
-    def prompt_block(self, found: dict, names: dict | None = None, focus: list | None = None) -> str:
+    def _window_lines(self, seg: list[dict], how: str = "") -> list[str]:
+        """想起来的一阵聊天写成几行：只有那一句就一行；带了前后的，先写哪天，再一句一行（→ 是想起来的那句）。how：标题后面的说明。"""
         from aigroup.core.safety import clean_member_text, quote_member
+        m = next((r for r in seg if r.get("hit")), seg[0])
+        day = datetime.fromtimestamp(m["ts"], self.tz).strftime("%m-%d %H:%M")
+        old = "（很久以前的，印象有点模糊）" if time.time() - float(m["ts"]) > 30 * 86400 else ""
+        if len(seg) == 1:
+            who = "你" if m["role"] == "assistant" else m["name"]
+            txt = clean_member_text(m["content"], 80)                 # 老数据可能没洗过：和聊天记录一样消毒、加引号
+            return [f"- [{day}] {who} 说过：{txt if m['role'] == 'assistant' else quote_member(txt)}{old}"]
+        out = [f"- [{day}] 那一阵聊的{how}{old}"]                       # 42.0 带前后
+        for r in seg:
+            who = "你" if r["role"] == "assistant" else r["name"]
+            txt = clean_member_text(r["content"], 80 if r.get("hit") else WIN_CHARS)
+            out.append(f"  {'→' if r.get('hit') else '·'} {who}：{txt if r['role'] == 'assistant' else quote_member(txt)}")
+        return out
+
+    def prompt_block(self, found: dict, names: dict | None = None, focus: list | None = None) -> str:
+        from aigroup.core.safety import clean_member_text
         lines = []
         for f in found.get("facts") or []:
             who = ""
@@ -806,19 +856,7 @@ class Memory:
         win = found.get("_win") or {}
         segs = self.windows(win["gid"], found.get("messages") or [], win.get("skip")) if win else [[m] for m in found.get("messages") or []]
         for seg in segs:
-            m = next((r for r in seg if r.get("hit")), seg[0])
-            day = datetime.fromtimestamp(m["ts"], self.tz).strftime("%m-%d %H:%M")
-            old = "（很久以前的，印象有点模糊）" if time.time() - float(m["ts"]) > 30 * 86400 else ""
-            if len(seg) == 1:
-                who = "你" if m["role"] == "assistant" else m["name"]
-                txt = clean_member_text(m["content"], 80)             # 老数据可能没洗过：和聊天记录一样消毒、加引号
-                lines.append(f"- [{day}] {who} 说过：{txt if m['role'] == 'assistant' else quote_member(txt)}{old}")
-                continue
-            lines.append(f"- [{day}] 那一阵聊的（→ 是你想起来的那句，前后几句是当时的上下文）{old}")   # 42.0 带前后
-            for r in seg:
-                who = "你" if r["role"] == "assistant" else r["name"]
-                txt = clean_member_text(r["content"], 80 if r.get("hit") else WIN_CHARS)
-                lines.append(f"  {'→' if r.get('hit') else '·'} {who}：{txt if r['role'] == 'assistant' else quote_member(txt)}")
+            lines += self._window_lines(seg, "（→ 是你想起来的那句，前后几句是当时的上下文）")
         if not lines:
             return ""
         return "# 你隐约想起来的（以前群里的事，聊到了可以自然提一下，没聊到就别硬提；可能已经过时）\n" + "\n".join(lines)

@@ -316,9 +316,10 @@ class Learner:
     def prompt_block(self, gid: int, recent_text: str) -> str:
         return "\n\n".join(x for x in (self.expressions_block(gid), self.jargon_block(gid, recent_text)) if x)
 
-    def expressions_block(self, gid: int) -> str:
-        """这个群的说话习惯（一小时才换一次：放 system，缓存能命中）。"""
+    def expressions_block(self, gid: int, k: int = 0) -> str:
+        """这个群的说话习惯（一小时才换一次：放 system，缓存能命中）。k：最多几条（0 = 照旧全给；瘦身版只给 3 条）。"""
         ex = self.expressions_for(gid)
+        ex = ex[:k] if k else ex
         if not ex:
             return ""
         return ("# 这个群的说话习惯（视情况自然地用，不用硬套，一次最多用一个）\n"

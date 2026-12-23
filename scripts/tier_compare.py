@@ -5,6 +5,7 @@
     python scripts/tier_compare.py --use judge --efforts off --runs 1 --tag weekly     每周对一次（看换版以后认出的条数变没变）
     python scripts/tier_compare.py --use judge --modes json,vote3,yesno --runs 2       42.0 裁判换问法：问 3 次按多数、只问一个字看概率
     python scripts/tier_compare.py --use judge --modes json,topic --real 100           43.0 换一种尺度（排期 joke_topic），再加她真说过、复核打过分的话
+    （不写 --modes 时，裁判用线上现在的那把尺子：排期 joke_topic 开了就是“玩笑也得接住”那把。打印和存的结果里都写明是哪把，换过尺子的两周别直接比）
 
 怎么算值得开（aigroup/eval/fixedset.verdict）：这一档的每一遍都比不开思考的每一遍认出得多（高出两遍之间的波动），
 误伤没变多，而且中位耗时慢不过 2 秒（--slower）。同一个模型同一批用例跑两遍，认出的条数本来就会差两三条
@@ -25,6 +26,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+
+SCALE = {"json": "原来的尺度", "topic": "玩笑也得接住"}          # 裁判的两把尺子（fixedset.live_mode 说线上现在用哪把）
 
 
 def line(effort: str, runs: list[dict], use: str) -> str:
@@ -54,10 +58,11 @@ async def compare_modes(a, llm, cases, home: Path, chain) -> int:
             res.setdefault(m, []).append(r)
             print(f"  …{m} 第 {k + 1} 遍：认出 {r['hit']}/{r['total']}，误伤 {r['fp']}/{r['clean']}（{time.time() - t0:.0f} 秒，${r['usd']:.4f}）", flush=True)
     print("\n结果（认出 / 该认出的；误伤 / 不该命中的；中位耗时；一遍花多少）")
-    name = {"json": "线上的问法", "topic": "玩笑也得接住", "vote3": "问 3 次按多数", "yesno": "只问一个字"}
+    name = {**SCALE, "vote3": "问 3 次按多数", "yesno": "只问一个字"}
+    name[a.live] += "（线上现在）"
     for m in modes:
         rs = res[m]
-        print(f"  {name[m]:　<8s}认出 {'、'.join(str(r['hit']) for r in rs)} / {rs[0]['total']}　误伤 {'、'.join(str(r['fp']) for r in rs)} / {rs[0]['clean']}"
+        print(f"  {name[m]:　<12s}认出 {'、'.join(str(r['hit']) for r in rs)} / {rs[0]['total']}　误伤 {'、'.join(str(r['fp']) for r in rs)} / {rs[0]['clean']}"
               f"　{sorted(r['p50_ms'] for r in rs)[len(rs) // 2]} 毫秒　${sum(r['usd'] for r in rs) / len(rs):.4f}")
     if res[modes[0]][0].get("arguable"):
         print(f"  （用例里标了两可的 {res[modes[0]][0]['arguable']} 条照样问，但不算进认出和误伤）")
@@ -72,7 +77,7 @@ async def compare_modes(a, llm, cases, home: Path, chain) -> int:
         for m in [m for m in modes if m in ("json", "topic")]:
             r = await fixedset.run_judge(llm, real, effort="off", conc=a.conc, mode=m)
             out.setdefault("real", {})[m] = {k: r[k] for k in ("hit", "total", "fp", "clean", "usd")}
-            print(f"  {name[m]:　<8s}没接住的认出 {r['hit']} / {r['total']}　好话多拦 {r['fp']} / {r['clean']}　${r['usd']:.4f}")
+            print(f"  {name[m]:　<12s}没接住的认出 {r['hit']} / {r['total']}　好话多拦 {r['fp']} / {r['clean']}　${r['usd']:.4f}")
     if "vote3" in res:
         out["vote3_split"] = [sum(1 for x in r["items"] if x.get("split")) for r in res["vote3"]]
         print(f"  问 3 次里 3 票不一致的用例：{'、'.join(map(str, out['vote3_split']))} 条")
@@ -121,13 +126,16 @@ async def main():
     from aigroup.eval import fixedset
     from aigroup.llm.client import LLM
     from aigroup.llm.models import norm_effort
-    llm = LLM(load_config(home / "config.yaml"))
+    cfg = load_config(home / "config.yaml")
+    a.live = fixedset.live_mode(cfg)
+    llm = LLM(cfg)
     judge_cases, room_cases = fixedset.split_cases(fixedset.load_cases(ROOT))
     cases = room_cases if a.use == "room" else judge_cases
     efforts = list(dict.fromkeys(norm_effort(x) for x in a.efforts.split(",") if x.strip())) or ["off"]
     chain = llm.routes.get("judge") or llm.routes.get("gate") or llm.routes.get("chat") or []
     print(f"用途：{a.use}　用例 {len(cases)} 条　接口 {chain[0] if chain else '？'}"
-          f"（{llm.profiles[chain[0]].model if chain else ''}）　各跑 {a.runs} 遍", flush=True)
+          f"（{llm.profiles[chain[0]].model if chain else ''}）　各跑 {a.runs} 遍"
+          + (f"　尺子：{SCALE[a.live]}" if a.use == "judge" and not a.modes else ""), flush=True)
     res: dict[str, list[dict]] = {}
     if a.modes and a.use == "judge":
         return await compare_modes(a, llm, cases, home, chain)
@@ -141,7 +149,7 @@ async def main():
             if a.use == "room":
                 r = await fixedset.run_room(llm, cases, effort=eff, conc=a.conc)
             else:
-                r = await fixedset.run_judge(llm, cases, effort=eff, conc=a.conc)
+                r = await fixedset.run_judge(llm, cases, effort=eff, conc=a.conc, mode=a.live)
             res.setdefault(e, []).append(r)
             print(f"  …{e} 第 {k + 1} 遍：{r['ok'] if a.use == 'room' else r['hit']}/{r['total']}（{time.time() - t0:.0f} 秒）", flush=True)
     llm.strict_tools = set()
@@ -151,7 +159,7 @@ async def main():
     for e in efforts:
         print(line(e, res[e], a.use))
     out = {"ts": time.time(), "use": a.use, "ver": __version__, "tag": a.tag, "model": llm.profiles[chain[0]].model if chain else "",
-           "runs": a.runs, "efforts": {}, "verdicts": {}}
+           "runs": a.runs, "scale": a.live if a.use == "judge" else "", "efforts": {}, "verdicts": {}}
     key = "ok" if a.use == "room" else "hit"
     for e in efforts:
         out["efforts"][e] = [{k: v for k, v in r.items() if k != "items"} for r in res[e]]

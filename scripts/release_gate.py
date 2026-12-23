@@ -72,14 +72,13 @@ async def critic_recall() -> None:
     if home.exists():                       # 24.0 不设这两个，读不到 home/wechat 的 .env 和大模型接口（“还没配置大模型接口”）
         os.environ.setdefault("AIGROUP_HOME", str(home))
         os.environ.setdefault("AIGROUP_CHANNEL", "wechat")
-    from aigroup.core import rollout
     from aigroup.core.config import load_config
     from aigroup.eval import fixedset
     from aigroup.llm.client import LLM
     cfg = load_config((home if home.exists() else ROOT) / "config.yaml")          # 配置直接放在代码目录里的（没有 home/wechat）就用那份
     llm = LLM(cfg)
     judge_cases, room_cases = fixedset.split_cases(fixedset.load_cases(ROOT))
-    r = await fixedset.run_judge(llm, judge_cases, mode="topic" if rollout.on(cfg, "joke_topic") else "json")      # 线上现在用哪一种尺度就量哪一种
+    r = await fixedset.run_judge(llm, judge_cases, mode=fixedset.live_mode(cfg))      # 线上现在用哪一种尺度就量哪一种
     for x in r["items"]:
         if x.get("error"):
             print(f"  ? {x['id']} 没问成：{x['error']}")

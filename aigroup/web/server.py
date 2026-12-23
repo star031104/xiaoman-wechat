@@ -1851,7 +1851,7 @@ class GroupHome:
             for f in sorted(d.glob("*.json"), reverse=True)[:k]:
                 x = json.loads(f.read_text(encoding="utf-8"))
                 key = "ok" if x.get("use") == "room" else "hit"
-                out.append({"ts": x.get("ts"), "use": x.get("use"), "ver": x.get("ver"), "tag": x.get("tag") or "",
+                out.append({"ts": x.get("ts"), "use": x.get("use"), "ver": x.get("ver"), "tag": x.get("tag") or "", "scale": x.get("scale") or "",
                             "efforts": {e: [f"{r.get(key)}/{r.get('total')}" for r in rs] for e, rs in (x.get("efforts") or {}).items()},
                             "verdicts": x.get("verdicts") or {}})
         except Exception:  # noqa: BLE001

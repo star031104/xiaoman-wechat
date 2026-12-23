@@ -119,12 +119,14 @@ def test_main_path_recall_changes_only_after_the_date(cfg, brain, plan, wide):
     for i in range(150):                                 # 够多：老的那几句得掉出聊天记录窗口；每句用的字互不重复：想起来的只会是民宿那几句
         words = "".join(chr(0x5000 + i * 8 + k) for k in range(8))
         gc._record(GROUP, FRIEND2 if i % 2 else FRIEND, "小王" if i % 2 else "老张", words, 4100 + i, ts=t0 + 3600 + i * 60)
-    gc._record(GROUP, FRIEND2, "小王", "@你 上次说的青柠民宿后来订了吗", 4900, to_her=True)
+    ask = "@你 那家青柠民宿后来订了吗"
+    gc._record(GROUP, FRIEND2, "小王", ask, 4900, to_her=True)
     brain.llm.reply = json.dumps({"act": "say", "kind": "I1", "len": "short", "move": "回答", "say": ["订了吧好像"]}, ensure_ascii=False)
-    asyncio.run(gc.speak(GROUP, mentioned=True, owner_spoke=False, trigger=4900, who="小王"))
+    asyncio.run(gc.speak(GROUP, mentioned=True, owner_spoke=False, trigger=4900, who="小王", query=ask))        # 线上：这一批的文字连起来当 query
     prompt = "\n".join(str(m["content"]) for m in brain.llm.group_calls[-1])
     assert "小王 说过：‹湖边那家青柠民宿吧›" in prompt or "  → 小王：‹湖边那家青柠民宿吧›" in prompt        # 开没开都想得起来
     assert ("那一阵聊的" in prompt) is wide                                                             # 带不带前后，看排期
+    assert ("# 你翻到的原话" in prompt) is wide
     if wide:
         assert "  · 老张：‹订哪家呢›" in prompt and "  → 小王：‹湖边那家青柠民宿吧›" in prompt and "  · 老张：‹行就它了›" in prompt
 
@@ -141,7 +143,83 @@ def test_recall_eval_picks_both_halves_and_scores():
     got = m.pick(rows, cut_id=101, n=20)
     assert len(got) == 20 and sum(1 for r in got if r["old"]) == 10 and all(r["role"] == "user" and not r["content"].startswith("[") for r in got)
     assert all((r["id"] < 101) == r["old"] for r in got)
-    s = m.score([{"old": True, "narrow": False, "wide": True, "wide_ctx": True}, {"old": True, "narrow": False, "wide": False, "wide_ctx": True},
-                 {"old": False, "narrow": True, "wide": False, "wide_ctx": False}, {"old": False, "narrow": True, "wide": True, "wide_ctx": True}])
-    assert s == {"n_old": 2, "n_new": 2, "old_narrow": 0.0, "old_wide": 0.5, "old_wide_ctx": 1.0, "new_narrow": 1.0, "new_wide": 0.5,
-                 "new_wide_ctx": 0.5, "lost": 1}
+    row = lambda old, *v: dict(zip(("old", "narrow", "wide", "prompt_off", "prompt_on"), (old, *v)))   # noqa: E731
+    s = m.score([row(True, False, True, False, True), row(True, False, True, False, False), row(False, True, True, True, False), row(False, True, True, False, True)])
+    assert s == {"n_old": 2, "old_narrow": 0.0, "old_wide": 1.0, "old_prompt_off": 0.0, "old_prompt_on": 0.5,
+                 "n_new": 2, "new_narrow": 1.0, "new_wide": 1.0, "new_prompt_off": 0.5, "new_prompt_on": 0.5, "lost": 1}
+    assert m.in_prompt("湖边那家青柠民宿吧", "……‹湖边那家 青柠民宿吧›……") and not m.in_prompt("湖边那家青柠民宿吧", "……湖边那家……") and not m.in_prompt("", "x")
+    from aigroup.eval.sandbox import batch_before
+    r = lambda role, ts: {"role": role, "ts": ts}                                                        # noqa: E731
+    seq = [r("user", 0), r("user", 100), r("user", 110), r("user", 120), r("assistant", 125)]
+    assert batch_before(seq, 4) == seq[1:4]                                                              # 隔了一百秒的那句不算这一批
+    assert batch_before([r("user", x) for x in range(9)] + [r("assistant", 9)], 9) == [r("user", x) for x in range(4, 9)]
+
+
+# ---------------- 43.1 找得到不算数，进了提示词才算 ----------------
+def _town(gc, days=60, n=60):
+    """两个月前聊过一次民宿，后面全是互不相干的闲话。"""
+    t0 = time.time() - 86400 * days
+    gc._record(GROUP, FRIEND, "老张", "订哪家呢", 5001, ts=t0)
+    gc._record(GROUP, FRIEND2, "小王", "湖边那家青柠民宿吧，老板养了只橘猫", 5002, ts=t0 + 30)
+    gc._record(GROUP, FRIEND, "老张", "行就它了", 5003, ts=t0 + 60)
+    for i in range(n):
+        gc._record(GROUP, FRIEND2 if i % 2 else FRIEND, "小王" if i % 2 else "老张", "".join(chr(0x5000 + i * 8 + k) for k in range(8)), 5100 + i,
+                   ts=time.time() - 86400 * 3 + i * 60)
+
+
+def _user(gc, q, on):
+    gc.cfg["rollout"] = {"recall_wide": on}
+    gc.db.conn.execute("UPDATE qq_facts SET last_hit=NULL")
+    return asyncio.run(gc.build_messages(GROUP, True, False, "小王", query=q, focus=[FRIEND2]))
+
+
+def test_dig_only_when_it_really_matches(cfg, brain):
+    gc, _ = _gc(cfg, brain)
+    _town(gc)
+    segs = gc.memory.dig(GROUP, "那家青柠民宿怎么样")
+    assert [[r["hit"] for r in s] for s in segs] == [[False, True, False]] and "青柠民宿" in segs[0][1]["content"]
+    for q in ("订哪家", "哈哈哈哈哈哈哈哈哈哈", "今天晚上吃什么好呢各位", "", "行就它了"):          # 太短、没内容、对不上的：不翻
+        assert gc.memory.dig(GROUP, q) == [], q
+    text = gc.memory.dug_text(segs)
+    assert text.startswith("# 你翻到的原话") and "  → 小王：‹湖边那家青柠民宿吧，老板养了只橘猫›" in text and "（很久以前的，印象有点模糊）" in text
+    assert gc.memory.dug_text([]) == ""
+
+
+def test_dig_goes_by_meaning_when_vectors_are_there(cfg, brain):
+    """有向量接口时看语义：一个词都不一样、说的是同一件事也翻得出来；词撞上了、说的不是一回事就不翻。"""
+    import numpy as np
+    gc, _ = _gc(cfg, brain)
+    _town(gc)
+    mean = {"住": np.array([1.0, 0.0], dtype="float32"), "别的": np.array([0.0, 1.0], dtype="float32")}
+
+    class Emb:
+        def encode(self, texts):
+            return np.stack([mean["住" if any(w in t for w in ("民宿", "住哪")) else "别的"] for t in texts])
+    gc.memory.embedder = Emb()
+    gc.memory.embed_pending(500)
+    assert gc.memory.dig(GROUP, "上次湖边那趟你们是住哪来着")                                     # 只有“湖边”两个字撞上，但问的就是它
+    assert gc.memory.dig(GROUP, "老板养了只橘猫这种店多吗") == []                                # 词撞上一大片，语义不是一回事
+
+
+def test_the_dug_line_survives_a_crowded_memory_block(cfg, brain):
+    """43.0 的毛病：几样记忆平分字数，带上前后的那一段被从中间截断，“想起来的那句”自己反而没了。"""
+    gc, _ = _gc(cfg, brain, mem_recall_chars=600)
+    _town(gc)
+    for i in range(12):
+        gc.memory.add_fact(GROUP, f"青柠民宿那边的第{i}件不相干的小事，写得长一点好把那一段挤满", speaker=FRIEND2, subject=FRIEND2, msg_id=5002, source="self")
+    gc.episodes_block = lambda *a, **k: "# 以前群里聊过的\n- 十月底说过青柠民宿的事"
+    off, on = _user(gc, "那家青柠民宿怎么样", False), _user(gc, "那家青柠民宿怎么样", True)
+    assert "  → 小王：‹湖边那家青柠民宿吧，老板养了只橘猫›" in on[-1]["content"] and "  · 老张：‹行就它了›" in on[-1]["content"]
+    i = on[-1]["content"].index("# 你翻到的原话")
+    j = on[-1]["content"].index("\n\n", i)
+    assert on[-1]["content"][:i] + on[-1]["content"][j + 2:] == off[-1]["content"] and on[0] == off[0]       # 除了多出来的这一段，别的一个字不差
+
+
+def test_ordinary_chat_is_untouched_when_it_is_on(cfg, brain):
+    gc, _ = _gc(cfg, brain)
+    _town(gc)
+    q = "今天晚上吃什么好呢各位"
+    assert _user(gc, q, False) == _user(gc, q, True)
+    gc.cfg["rollout"] = {"recall_wide": True}
+    gc._prompt_drop = {"recall"}                                                                        # 离线对比去掉“回忆”那段：翻出来的原话也算回忆
+    assert "# 你翻到的原话" not in asyncio.run(gc.build_messages(GROUP, True, False, "小王", query="那家青柠民宿怎么样", focus=[FRIEND2]))[-1]["content"]
