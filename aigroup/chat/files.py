@@ -106,7 +106,7 @@ class FilesMixin:
             try:
                 last[kind] = float(self.db.conn.execute(f"SELECT MAX(ts) FROM {table} WHERE group_id=? AND ts>? AND ts<=?",
                                                         (gid, now - hours * 3600, now + 60)).fetchone()[0] or 0)
-            except sqlite3.OperationalError:                     # 用到才建的表
+            except sqlite3.DatabaseError:                     # 用到才建的表
                 last[kind] = 0.0
         last["video"] = max((float(v.get("ts") or 0) for v in self.db.get(f"qq_videos_{gid}") or [] if now - 6 * 3600 < float(v.get("ts") or 0) <= now + 60), default=0.0)
         return max(last, key=last.get) if any(last.values()) else ""

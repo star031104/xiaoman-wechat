@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,20 @@ class Store:
             self.conn.execute("INSERT INTO kv(k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
                               (key, json.dumps(value, ensure_ascii=False)))
         self.conn.commit()
+
+    @contextmanager
+    def reader(self):
+        """43.0 在别的线程里读库：另开一个只读连接，用完就关；用法和 Store 一样（.conn、.get）。
+        和主线程共用一个连接时，出错的种类会串：“表还没建”读错误码之前，别的线程正好读到一行，就报成了别的错，接不住（小屋的数据页因此偶尔空一块）。
+        看得到的是已经提交的内容（没提交的写入最多 2 秒就会提交一次，见 app.db_pulse）。"""
+        r = Store.__new__(Store)
+        r.path = self.path
+        r.conn = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10, check_same_thread=False)
+        r.conn.row_factory = sqlite3.Row
+        try:
+            yield r
+        finally:
+            r.conn.close()
 
     def backup(self, dest: Path):
         dest.parent.mkdir(parents=True, exist_ok=True)

@@ -53,11 +53,11 @@ def test_yearly_image_and_send_only_once(cfg, brain):
     _fill(gc, gc.cfg.tz)
     ws = WebServer.__new__(WebServer)
     ws.gc, ws.db, ws.cfg, ws.brain = gc, gc.db, gc.cfg, brain
-    d = ws._yearly(GROUP, 2026)
+    d = ws._yearly(GROUP, 2026, ws._yearly_names(GROUP))
     assert d["stats"]["total"] == 8 and d["report"]["summary"]
     if not _fonts(""):
         return                                                           # 这台机器没有中文字体：画不出图，下面的不测
-    png = ws._yearly_png(GROUP, 2026)
+    png = ws._yearly_png(GROUP, 2026, ws._yearly_names(GROUP))
     assert png and png[:4] == b"\x89PNG"
 
     class Req:

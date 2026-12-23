@@ -381,7 +381,7 @@ def _compact(db):
             db.conn.execute("VACUUM")
             db.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
             return
-        except sqlite3.OperationalError:
+        except sqlite3.DatabaseError:
             time.sleep(0.3)
 
 

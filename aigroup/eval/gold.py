@@ -35,7 +35,7 @@ LABELED = ("human IN (0, 1) AND NOT (human=0 AND IFNULL(human_why,'')='说的不
 def gold_ids(db) -> set[int]:
     try:
         return {int(r["gate_id"]) for r in db.conn.execute("SELECT gate_id FROM qq_gold")}
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError:
         return set()
 
 
@@ -95,7 +95,7 @@ def evaluate(db, weights: dict | None = None, gid: int | None = None) -> dict:
         rows = db.conn.execute(
             "SELECT k.label, k.stratum, g.spoke, g.mentioned, g.p, g.threshold, g.feats FROM qq_gold k "
             "JOIN qq_gate_log g ON g.id=k.gate_id" + (" WHERE k.group_id=?" if gid else ""), (gid,) if gid else ()).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError:
         rows = []
     if not rows:
         return {"n": 0}

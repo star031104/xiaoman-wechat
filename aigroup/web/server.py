@@ -238,11 +238,16 @@ class GroupHome:
                 "aliases": self.gc.split_aliases(r["aliases"] if "aliases" in r.keys() else "")}
 
     # ---------------- 页面 ----------------
+    def _usage(self, gid: int) -> list[dict]:
+        from aigroup.eval import usage
+        with self.db.reader() as db:
+            return usage.view(db, gid, self.cfg.tz)
+
     async def usage(self, req):
         """42.1 功能台账：每项功能在这个群里近两周用过几次、一共几次、最近是哪天。"""
         from aigroup.eval import usage
         from aigroup.core import looplag
-        rows = await asyncio.to_thread(usage.view, self.db, self._gid(req), self.cfg.tz)
+        rows = await asyncio.to_thread(self._usage, self._gid(req))
         return web.json_response({"rows": rows, "say": usage.summary(rows), "quiet_days": usage.QUIET_DAYS,
                                   "lag": looplag.view(self.db)})
 
@@ -550,16 +555,20 @@ class GroupHome:
 
     # ---------------- 40.1 调研报告 ----------------
     # ---------------- 41.0 年度回顾 ----------------
-    def _yearly(self, gid: int, year: int) -> dict:
-        from aigroup.eval.yearly import yearly, yearly_report
-        gc = self.gc
-
-        def name_of(uid, raw):
+    def _yearly_names(self, gid: int) -> dict[int, str]:
+        """画在图上的称呼：先在这边查好，数数的那个线程不碰程序手里的东西。"""
+        out: dict[int, str] = {}
+        for r in self._q("SELECT DISTINCT user_id FROM qq_group_messages WHERE group_id=? AND role='user'", (gid,)):
             try:
-                return (gc.names_of(gid, uid) or [raw])[0] if hasattr(gc, "names_of") else raw
+                out[int(r["user_id"] or 0)] = (self.gc.names_of(gid, int(r["user_id"] or 0)) or [""])[0]
             except Exception:  # noqa: BLE001
-                return raw
-        s = yearly(self.db, gid, year, self.cfg.tz, name_of, self.brain.persona.name)
+                pass                                             # 查不到就用聊天记录里的名字
+        return out
+
+    def _yearly(self, gid: int, year: int, names: dict[int, str]) -> dict:
+        from aigroup.eval.yearly import yearly, yearly_report
+        with self.db.reader() as db:
+            s = yearly(db, gid, year, self.cfg.tz, lambda uid, raw: names.get(uid) or raw, self.brain.persona.name)
         return {"stats": s, "report": yearly_report(s)}
 
     def _year(self, req, d: dict | None = None) -> int:
@@ -571,12 +580,12 @@ class GroupHome:
 
     async def yearly_view(self, req):
         gid, year = self._gid(req), self._year(req)
-        d = await asyncio.to_thread(self._yearly, gid, year)
+        d = await asyncio.to_thread(self._yearly, gid, year, self._yearly_names(gid))
         return web.json_response({**d, "sent": self.db.get(f"yearly_sent_{gid}_{year}")})
 
-    def _yearly_png(self, gid: int, year: int) -> bytes | None:
+    def _yearly_png(self, gid: int, year: int, names: dict[int, str]) -> bytes | None:
         from aigroup.agent.report_image import render_report
-        d = self._yearly(gid, year)
+        d = self._yearly(gid, year, names)
         if not d["stats"].get("total"):
             return None
         return render_report(d["report"], f"{year}-01-01 ～ {year}-12-31 · 照聊天记录数出来的", self.brain.persona.name,
@@ -584,7 +593,7 @@ class GroupHome:
 
     async def yearly_image(self, req):
         gid, year = self._gid(req), self._year(req)
-        png = await asyncio.to_thread(self._yearly_png, gid, year)
+        png = await asyncio.to_thread(self._yearly_png, gid, year, self._yearly_names(gid))
         if not png:
             raise web.HTTPNotFound(text="这一年没有聊天记录，或者没有中文字体画不出来")
         return web.Response(body=png, content_type="image/png")
@@ -596,7 +605,7 @@ class GroupHome:
         key = f"yearly_sent_{gid}_{year}"
         if self.db.get(key) and not d.get("again"):
             return web.json_response({"ok": False, "why": "这一年的已经发过了"})
-        png = await asyncio.to_thread(self._yearly_png, gid, year)
+        png = await asyncio.to_thread(self._yearly_png, gid, year, self._yearly_names(gid))
         if not png:
             return web.json_response({"ok": False, "why": "这一年没有聊天记录，或者没有中文字体画不出来"})
         from aigroup.onebot import image_seg, text_seg

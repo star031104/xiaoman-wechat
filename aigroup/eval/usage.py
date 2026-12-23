@@ -157,7 +157,7 @@ def note(db, gid: int, what: str, every: float = 0, now: float | None = None):
         try:
             if db.conn.execute("SELECT 1 FROM qq_events WHERE kind='use' AND note=? AND ts>? LIMIT 1", (what, now - every)).fetchone():
                 return
-        except sqlite3.OperationalError:
+        except sqlite3.DatabaseError:
             pass
     log_event(db, gid, "use", what, now)
 
@@ -167,7 +167,7 @@ def _traces(db, gid: int, f: Use) -> list[float]:
         return f.count(db, gid)
     try:
         return [float(r[0]) for r in db.conn.execute(f.count, {"g": gid}) if r[0]]
-    except sqlite3.OperationalError:                      # 用到才建的表还没有：就是没用过
+    except sqlite3.DatabaseError:                      # 用到才建的表还没有：就是没用过
         return []
 
 

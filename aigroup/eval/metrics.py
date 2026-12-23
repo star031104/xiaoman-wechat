@@ -35,7 +35,7 @@ def log_event(db, gid: int, kind: str, note: str = "", ts: float | None = None):
     row = (float(ts or time.time()), int(gid or 0), str(kind)[:20], str(note or "")[:120])
     try:
         db.conn.execute("INSERT INTO qq_events(ts, group_id, kind, note) VALUES (?,?,?,?)", row)
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError:
         db.conn.executescript(EVENTS_SCHEMA)
         db.conn.execute("INSERT INTO qq_events(ts, group_id, kind, note) VALUES (?,?,?,?)", row)
     db.conn.commit()
@@ -46,7 +46,7 @@ def _hushes(db, gid: int, a: float, z: float) -> list[float]:
         return [float(r["ts"]) for r in db.conn.execute(
             "SELECT ts FROM qq_events WHERE group_id=? AND kind='hush' AND ts>=? AND ts<? AND note!=?",
             (gid, a, z, SELF_HUSH))]
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError:
         return []
 
 
