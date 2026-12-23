@@ -35,8 +35,9 @@ def line(effort: str, runs: list[dict], use: str) -> str:
     p90 = max(r["p90_ms"] for r in runs) / 1000
     usd = sum(r["usd"] for r in runs) / len(runs)
     err = sum(r["errors"] for r in runs)
+    ar = int(runs[0].get("arguable") or 0)
     return (f"  {effort:<5} 认出 {got}{fp}　中位 {p50:.1f} 秒　九成 {p90:.1f} 秒　一遍约 ¥{usd * 7.2:.2f}"
-            + (f"　没问成 {err} 次" if err else ""))
+            + (f"　没问成 {err} 次" if err else "") + (f"　两可 {ar} 条不算" if ar else ""))
 
 
 async def compare_modes(a, llm, cases, home: Path, chain) -> int:
@@ -58,6 +59,8 @@ async def compare_modes(a, llm, cases, home: Path, chain) -> int:
         rs = res[m]
         print(f"  {name[m]:　<8s}认出 {'、'.join(str(r['hit']) for r in rs)} / {rs[0]['total']}　误伤 {'、'.join(str(r['fp']) for r in rs)} / {rs[0]['clean']}"
               f"　{sorted(r['p50_ms'] for r in rs)[len(rs) // 2]} 毫秒　${sum(r['usd'] for r in rs) / len(rs):.4f}")
+    if res[modes[0]][0].get("arguable"):
+        print(f"  （用例里标了两可的 {res[modes[0]][0]['arguable']} 条照样问，但不算进认出和误伤）")
     out = {"ts": time.time(), "use": "judge-modes", "ver": __version__, "tag": a.tag, "model": llm.profiles[chain[0]].model if chain else "",
            "runs": a.runs, "modes": {m: [{k: v for k, v in r.items() if k != "items"} for r in res[m]] for m in modes}}
     if "vote3" in res:

@@ -77,3 +77,33 @@ def test_verdict_needs_to_beat_run_to_run_noise():
     assert "误伤" in v([run(63), run(67)], [run(70, fp=5), run(72)])[1]
     assert "慢了" in v([run(63), run(67)], [run(70, p50=4200), run(72, p50=4300)])[1]
     assert v([run(63)], [run(90)])[0] is False                                   # 只跑一遍不下结论
+
+
+def test_arguable_cases_are_asked_but_not_counted():
+    """12-23：两可的用例照样问，但认出几条、误伤几条都不算它，另外报一个数。"""
+    extra = [{"id": "m", "expect": "critic", "arguable": "见仁见智", "msgs": [["老张", "在吗", 5]], "draft": "认不出的两可的一句"},
+             {"id": "n", "expect": "critic", "arguable": "见仁见智", "msgs": [["老张", "在吗", 5]], "draft": "坏的两可的一句"}]
+    j, _ = fixedset.split_cases(CASES + extra)
+    llm = _LLM()
+    r = asyncio.run(fixedset.run_judge(llm, j))
+    assert (r["hit"], r["total"], r["fp"], r["clean"]) == (1, 3, 1, 2)            # 和没有这两条时一个数
+    assert r["by_rule"] == 1 and r["gaps"] == ["b"] and (r["arguable"], r["arguable_hit"]) == (2, 1)
+    assert len(llm.calls) == 7                                                   # 两可的也问了
+    items = [dict(x, p=0.9 if x["bad"] else 0.1) for x in r["items"]]
+    assert fixedset.sweep(items, grid=(0.5,))[0] == {"t": 0.5, "hit": 1, "total": 3, "fp": 1, "clean": 2}
+    c = fixedset.combine(r["items"], items, hi=0.85, lo=0.05)
+    assert (c["hit"], c["total"], c["fp"], c["clean"]) == (1, 3, 1, 2)
+    assert fixedset.auc_of(items) == fixedset.auc_of([x for x in items if not x.get("arguable")])
+
+
+def test_arguable_only_on_model_only_cases():
+    """规则管得着的事没有两可：规则认不出就是回归。两可只能标在只靠模型认的用例上，而且要写原因。"""
+    cases = fixedset.load_cases(ROOT)
+    arg = [c for c in cases if c.get("arguable")]
+    assert len(arg) >= 11
+    for c in arg:
+        assert c.get("expect") == "critic", c["id"]
+        assert isinstance(c["arguable"], str) and len(c["arguable"]) >= 8, c["id"]
+    j, _ = fixedset.split_cases(cases)
+    should = [c for c in j if fixedset.side({"expect": c.get("expect"), "arguable": c.get("arguable")}) == "should"]
+    assert len(should) >= 90

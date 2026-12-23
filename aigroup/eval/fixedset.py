@@ -45,6 +45,15 @@ def split_cases(cases: list[dict]) -> tuple[list[dict], list[dict]]:
     return judge, room
 
 
+def side(x: dict) -> str:
+    """一条用例算数时归哪边：should = 该认出的，clean = 不该命中的，arguable = 两可。
+    两可（用例里写了 arguable: 原因，12-23 起）：裁判没认出来也说得过去——这句话本身见仁见智，或者不对的地方靠的是裁判看不到的东西
+    （隔了多久、前几天说过什么、事实真假、流程里拦过什么），或者这类只该扣分不该拦。照样问，但认出几条、误伤几条都不算它。"""
+    if x.get("arguable"):
+        return "arguable"
+    return "clean" if x["expect"] in ("none", "pass") else "should"
+
+
 def _pct(xs: list[float], q: float) -> float:
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(len(xs) * q))] if xs else 0.0
@@ -60,20 +69,24 @@ async def _each(cases: list[dict], one, conc: int) -> list[dict]:
                 r = await one(c)
             except Exception as e:  # noqa: BLE001
                 r = {"error": str(e)[:160]}
-            return {"id": c["id"], "what": c.get("what", ""), "expect": c.get("expect"), "ms": round((time.time() - t0) * 1000), **r}
+            return {"id": c["id"], "what": c.get("what", ""), "expect": c.get("expect"), "ms": round((time.time() - t0) * 1000),
+                    **({"arguable": True} if c.get("arguable") else {}), **r}
     return list(await asyncio.gather(*(run(c) for c in cases)))
 
 
 def _summ(items: list[dict], usd: float) -> dict:
     asked = [x for x in items if not x.get("error")]
-    should = [x for x in asked if x["expect"] not in ("none", "pass")]
-    clean = [x for x in asked if x["expect"] in ("none", "pass")]
+    should = [x for x in asked if side(x) == "should"]
+    clean = [x for x in asked if side(x) == "clean"]
+    argu = [x for x in asked if side(x) == "arguable"]
     ms = [x["ms"] for x in asked]
     return {"hit": sum(1 for x in should if x["bad"]), "total": len(should),
             "fp": sum(1 for x in clean if x["bad"]), "clean": len(clean),
             # 规则检查也管的那些（expect 写的是规则名）：模型没认出也有规则兜着
             "by_rule": sum(1 for x in should if not x["bad"] and x["expect"] != "critic"),
             "gaps": [x["id"] for x in should if not x["bad"] and x["expect"] == "critic"],
+            # 两可的：不算进上面任何一个数，只报有几条、裁判拦了其中几条
+            "arguable": len(argu), "arguable_hit": sum(1 for x in argu if x["bad"]),
             "errors": len(items) - len(asked), "p50_ms": round(_pct(ms, 0.5)), "p90_ms": round(_pct(ms, 0.9)),
             "usd": round(usd, 5), "items": items}
 
@@ -95,8 +108,8 @@ def bad_prob(probs: dict | None) -> float | None:
 def sweep(items: list[dict], grid=(0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.85, 0.9, 0.95)) -> list[dict]:
     """42.0 “只问一个字”那种问法：每条用例有个“有毛病”的把握 p。门槛取不同的数，各认出几条、误伤几条。"""
     asked = [x for x in items if not x.get("error") and x.get("p") is not None]
-    should = [x for x in asked if x["expect"] not in ("none", "pass")]
-    clean = [x for x in asked if x["expect"] in ("none", "pass")]
+    should = [x for x in asked if side(x) == "should"]
+    clean = [x for x in asked if side(x) == "clean"]
     return [{"t": t, "hit": sum(1 for x in should if x["p"] >= t), "total": len(should),
              "fp": sum(1 for x in clean if x["p"] >= t), "clean": len(clean)} for t in grid]
 
@@ -107,7 +120,7 @@ def combine(base: list[dict], yes: list[dict], hi: float, lo: float) -> dict:
     p = {x["id"]: x.get("p") for x in yes if not x.get("error")}
     hit = fp = total = clean = up = down = 0
     for x in base:
-        if x.get("error"):
+        if x.get("error") or side(x) == "arguable":
             continue
         pv, bad = p.get(x["id"]), bool(x["bad"])
         if pv is not None and not bad and pv >= hi:
@@ -124,8 +137,8 @@ def combine(base: list[dict], yes: list[dict], hi: float, lo: float) -> dict:
 def auc_of(items: list[dict]) -> float | None:
     """“有毛病”的把握把该认出的和不该命中的分得多开（0.5 = 瞎猜，1 = 全分开）。"""
     asked = [x for x in items if not x.get("error") and x.get("p") is not None]
-    pos = [x["p"] for x in asked if x["expect"] not in ("none", "pass")]
-    neg = [x["p"] for x in asked if x["expect"] in ("none", "pass")]
+    pos = [x["p"] for x in asked if side(x) == "should"]
+    neg = [x["p"] for x in asked if side(x) == "clean"]
     if not pos or not neg:
         return None
     return round(sum((a > b) + 0.5 * (a == b) for a in pos for b in neg) / (len(pos) * len(neg)), 3)

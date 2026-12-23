@@ -70,13 +70,16 @@ async def critic_recall() -> None:
     for x in r["items"]:
         if x.get("error"):
             print(f"  ? {x['id']} 没问成：{x['error']}")
+        elif x.get("arguable"):
+            print(f"  · 两可，不算{'（裁判拦了）' if x['bad'] else ''} {x['id']}")
         elif x["expect"] in ("none", "pass"):
             print(f"  {'✗ 误伤' if x['bad'] else '✓'} {x['id']}")
         else:
             rule = x["expect"] != "critic"      # 有规则检查管（test_incidents 已经保证规则认得出）
             tag = "✓" if x["bad"] else (f"· 挑句子没认出，规则 {x['expect']} 认出" if rule else "✗ 都没认出")
             print(f"  {tag} {x['id']}（{x['what']}）")
-    print(f"挑句子（模型）：认出 {r['hit']}/{r['total']}，误伤 {r['fp']}")
+    print(f"挑句子（模型）：认出 {r['hit']}/{r['total']}，误伤 {r['fp']}"
+          + (f"；两可 {r['arguable']} 条不算（裁判拦了其中 {r['arguable_hit']} 条）" if r.get("arguable") else ""))
     print(f"合起来（规则 + 挑句子）：认出 {r['hit'] + r['by_rule']}/{r['total']}，都没认出 {len(r['gaps'])}"
           + (f"：{'、'.join(r['gaps'])}" if r["gaps"] else ""))
     if room_cases:                          # 36.4 局面判断：模型自己判对几条（判错的还有规则兜底，test_incidents 管）
