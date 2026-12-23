@@ -25,7 +25,7 @@ def _wav(sec=0.2, rate=16000) -> bytes:
 def test_question_mark_right_after_her_is_weak_annoyed(cfg, brain):
     gc, _ = _gc(cfg, brain, room_rules=True, social_read="on")
     now = time.time()
-    gc._record(GROUP, SELF, "小满", "怪我嘴快，扎完给揉揉", 1, role="assistant", ts=now - 6)
+    gc._record(GROUP, SELF, "小满", "怪我嘴快，给你赔个不是", 1, role="assistant", ts=now - 6)
     gc._record(GROUP, FRIEND, "小王", "？", 2, ts=now - 1)
     d = gc.room_rules(GROUP, {}, now)
     assert d["about_her"] == "annoyed" and d.get("src") == "rule"

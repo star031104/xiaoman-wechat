@@ -56,7 +56,6 @@ def plan_brief(raw: str) -> tuple[bool, str, str]:
 
 class ShadowMixin:
     """GroupChat 里的影子对比（Tools 层）。"""
-
     def _shadow_init(self):
         from aigroup.eval.gold import GOLD_SCHEMA
         self.db.conn.executescript(SCHEMA + EVENTS_SCHEMA + GOLD_SCHEMA)

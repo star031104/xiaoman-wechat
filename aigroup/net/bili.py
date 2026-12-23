@@ -163,8 +163,12 @@ def line_time(line: str) -> int | None:
     return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
 
 
-def ask_time(q: str, lines: str = "") -> int | None:
-    """15.0 群友问的是视频里哪个时间：“3:12”“第三分钟”“5 分多钟”“开头”“最后 / 结尾”。认不出返回 None。"""
+MIDDLE_RX = re.compile(r"中间(那|这|的|有)?(一)?(段|会|部分|时候|位置)|视频(的)?中间|中段|(放|看|播)到一半|一半(的时候|那里|左右|的地方)")
+
+
+def ask_time(q: str, lines: str = "", dur: float = 0) -> int | None:
+    """15.0 群友问的是视频里哪个时间：“3:12”“第三分钟”“5 分多钟”“2 分 10 秒”“开头”“中间那段”“最后 / 结尾”。认不出返回 None。
+    “中间那个人”说的是位置，不是时间，不算。"""
     q = q or ""
     m = re.search(r"(\d{1,2})\s*[:：]\s*(\d{2})", q)
     if m:
@@ -179,12 +183,16 @@ def ask_time(q: str, lines: str = "") -> int | None:
             n = (CN_NUM.get(a, 1) if a else 1) * 10 + (CN_NUM.get(b, 0) if b else 0)
         else:
             n = CN_NUM.get(g, 0)
-        return n * 60 + (30 if re.search(r"多|半", m.group(0)) else 0)
+        s = re.match(r"\s*(\d{1,2})(?!\d|\s*[号个块元岁%])\s*秒?", q[m.end():]) if not re.search(r"多|半|钟", m.group(0)) else None      # 43.0 “2 分 10 秒”“2 分 10”
+        return n * 60 + (int(s.group(1)) if s and int(s.group(1)) < 60 else 30 if re.search(r"多|半", m.group(0)) else 0)
     if re.search(r"开头|一开始|刚开始", q):
         return 0
+    ts = [t for t in (line_time(x) for x in (lines or "").splitlines()) if t is not None]
     if re.search(r"最后|结尾|末尾", q):
-        ts = [t for t in (line_time(x) for x in (lines or "").splitlines()) if t is not None]
         return max(ts) if ts else None
+    if MIDDLE_RX.search(q):                                      # 43.0
+        end = float(dur or 0) or (max(ts) if ts else 0)
+        return int(end / 2) if end else None
     return None
 
 
@@ -518,7 +526,6 @@ class ASR:
 
 class Bili:
     """fetch(url, headers) -> bytes（用 LinkReader 的：只访问公网、带上 net.cookies 里 B 站的 cookie）。"""
-
     def __init__(self, fetch, llm=None, asr: ASR | None = None, grid: bool = True):
         self.fetch, self.llm, self.asr, self.grid = fetch, llm, asr, grid
         self._wbi: tuple[float, str, str] = (0.0, "", "")
@@ -681,7 +688,7 @@ class Bili:
             for _, b in imgs]
         try:
             raw = await self.llm.chat([{"role": "user", "content": content}], role="vision", temperature=0.2,
-                                      max_tokens=900, background=True)
+                                      max_tokens=900, background=True, asked=True)
             from aigroup.llm.client import parse_json
             d = parse_json(raw, {}) or {}
             fr = [{"t": str(x.get("t") or ""), "see": str(x.get("see") or "")[:80]} for x in (d.get("frames") or [])
@@ -823,7 +830,7 @@ class Bili:
                     raw = await self.llm.chat([{"role": "user", "content": [
                         {"type": "text", "text": prompt},
                         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(img).decode()}}]}],
-                        role="vision", temperature=0.2, max_tokens=1000, background=True)
+                        role="vision", temperature=0.2, max_tokens=1000, background=True, asked=True)
                 except Exception as e:  # noqa: BLE001
                     log.info("第 %d 张拼图没看成：%s", k + 1, e)
                     return []
@@ -872,7 +879,7 @@ class Bili:
             raw = await self.llm.chat([{"role": "user", "content": [
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(pages[0][0]).decode()}}]}],
-                role="vision", temperature=0.2, max_tokens=700, background=True)
+                role="vision", temperature=0.2, max_tokens=700, background=True, asked=True)
             from aigroup.llm.client import parse_json
             d = parse_json(raw, {}) or {}
         except Exception as e:  # noqa: BLE001
@@ -1034,7 +1041,7 @@ class Bili:
         if w.get("comments"):
             mat.append("热评：\n" + "\n".join(f"- {c}" for c in w["comments"]))
         d = await self.llm.json([{"role": "user", "content": SUMMARY_PROMPT + "\n".join(mat)[:12000]}], default={},
-                                role="helper")
+                                role="helper", asked=True)
         return d if isinstance(d, dict) else {}
 
     @staticmethod

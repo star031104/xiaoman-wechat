@@ -50,7 +50,6 @@ class OneBotError(RuntimeError):
 
 class IdMap:
     """wxid ↔ 固定的整数编号（从 10001 开始）。"""
-
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(path, check_same_thread=False)

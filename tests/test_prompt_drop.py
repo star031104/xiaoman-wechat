@@ -76,7 +76,7 @@ def test_ablate_table_counts():
     noop = [{"A": {"said": "甲", "chars": 9000 + d}, "V": {"spec": {"said": "甲", "chars": 9000, "judge": "平"}}} for d in (40, -40, 0, 25, -25)]
     row = m.ablate_table(noop, ["spec"])["spec"]
     assert (row["shorter"], row["longer"], row["saved_chars"]) == (2, 2, 0)
-    assert m.parse_kv(["_rollout=recall_wide,correct_wait", "pace=0"]) == {"_rollout": "recall_wide,correct_wait", "pace": 0}
+    assert m.parse_kv(["_rollout=recall_wide,side_persona", "pace=0"]) == {"_rollout": "recall_wide,side_persona", "pace": 0}
 
 
 def test_replay_script_does_not_import_the_package_before_the_home_is_set():

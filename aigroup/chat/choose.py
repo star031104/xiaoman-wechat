@@ -30,7 +30,8 @@ import time
 import zlib
 
 from aigroup.chat import policy
-from aigroup.chat.checks import CRITIC_GUIDE, DROP, FAILURE_MODES, JOKE_OK, STYLE_IDX, critic_index
+from aigroup.core import rollout
+from aigroup.chat.checks import CRITIC_GUIDE, CRITIC_GUIDE_TOPIC, DROP, FAILURE_MODES, JOKE_OK, JOKE_OK_TOPIC, STYLE_IDX, critic_index
 from aigroup.chat.quality import HARD, check_bubbles
 from aigroup.chat.rulebook import hard_checks
 from aigroup.llm import schemas
@@ -52,14 +53,14 @@ def principles_text(group_len: int = 10, style: str = "40") -> str:
 
 
 def judge_prompt(ctx: str, cands: list[str], *, brief: str = "", read: str = "", mine: str = "", sore: str = "",
-                 mentioned: bool = False, group_len: int = 10, style: str = "40", answer: bool = False) -> str:
-    """挑选：每句标毛病（清单）+ 按 4 条原则打 1~5 分 + 选一句（或者不说）。"""
+                 mentioned: bool = False, group_len: int = 10, style: str = "40", answer: bool = False, topic: bool = False) -> str:
+    """挑选：每句标毛病（清单）+ 按 4 条原则打 1~5 分 + 选一句（或者不说）。topic：排期 joke_topic（玩笑也得接住眼前这句）开了没有。"""
     lines = "\n".join(f"{k + 1}. {c}" for k, c in enumerate(cands))
     return (
         "一个人在朋友群里聊天，下面是她想发的几种说法。帮她挑一句最好的。\n\n"
         "# 先看每句有没有犯这些毛病（只看这些；没犯就是没犯，别挑剔说法，别嫌不够稳妥）\n"
         + "\n".join(f"{i + 1}. {m}" for i, m in enumerate(FAILURE_MODES))
-        + "\n\n" + CRITIC_GUIDE + "\n"
+        + "\n\n" + (CRITIC_GUIDE_TOPIC if topic else CRITIC_GUIDE) + "\n"
         "（上面是给一句话找毛病的尺度；下面每句都照这个尺度单独看一遍。）\n\n"
         "# 再按这 4 条给每句打 1~5 分（5 = 像个会聊天的群友，1 = 一看就不对）\n"
         + principles_text(group_len, style) + "\n\n"
@@ -118,7 +119,7 @@ def judge_prompt_rank(ctx: str, cands: list[str], *, brief: str = "", read: str 
     )
 
 
-def parse_judge(raw: str, n: int) -> dict:
+def parse_judge(raw: str, n: int, topic: bool = False) -> dict:
     """挑选的结果 → {"cands": {k: {"bad", "why", "score", "kind"}}, "best": k 或 0 或 None}。认不出就返回空。
     40.0 排序那一问的回答也用它读：每句多出 pos（排第几，0 = 最想接）和 adds（带了什么新东西，“无” = 空话）。"""
     try:
@@ -141,7 +142,7 @@ def parse_judge(raw: str, n: int) -> dict:
             sc = 3.0
         bad = critic_index(c.get("bad")) if c.get("bad") not in (None, False, 0, "0", "") else 0
         kind = str(c.get("kind") or "")
-        if bad and "玩笑" in kind and bad not in JOKE_OK:      # 玩笑只认那几条
+        if bad and "玩笑" in kind and bad not in (JOKE_OK_TOPIC if topic else JOKE_OK):      # 玩笑只认那几条
             bad = 0
         if bad and "看法" in kind and bad in (3, 8):
             bad = 0
@@ -314,6 +315,7 @@ class ChooseMixin:
         if style != "39" and hasattr(self, "burst_len"):
             L = int((self.burst_len(gid) or {}).get("p75") or 0) or max(20, 2 * int(L or 10))   # 40.0 一口气的四分之三位
         g = self.gk(gid)
+        topic = rollout.on(self.cfg, "joke_topic")          # 43.0 排期：玩笑也得接住眼前这句（到日子才开）
         rank = str(g.get("judge_style", "rank")) == "rank"
         perm = list(range(len(texts)))
         if rank and g.get("judge_shuffle", True) and len(texts) > 1:
@@ -328,7 +330,7 @@ class ChooseMixin:
         n = len(texts)
         # 找毛病 + 底分：39.x 那一问（事故清单、四条原则），打分版和排序版都问它
         jobs = [ask(judge_prompt(ctx, shown, brief=brief, read=read, mine=mine, sore=sore, mentioned=mentioned, group_len=L,
-                                 style=style, answer=answer), schemas.JUDGE, 120 + 90 * n)]
+                                 style=style, answer=answer, topic=topic), schemas.JUDGE, 120 + 90 * n)]
         if rank:                                   # 40.0 排序版：同时再问一句“群友最想接哪句”
             jobs.append(ask(judge_prompt_rank(ctx, shown, brief=brief, read=read, mine=mine, answer=answer,
                                               taste=self.taste_block(gid) if g.get("judge_taste", True) else ""),
@@ -337,7 +339,7 @@ class ChooseMixin:
         for what, o in zip(("挑选（找毛病）", "挑选（排序）"), outs):
             if isinstance(o, BaseException):
                 log.info("群 %s：%s没成：%s", gid, what, o)
-        j = parse_judge(outs[0], n) if isinstance(outs[0], str) else {}
+        j = parse_judge(outs[0], n, topic) if isinstance(outs[0], str) else {}
         if rank and isinstance(outs[1], str):
             j = merge_rank(j, parse_judge(outs[1], n), n)
         if not j or perm == list(range(len(texts))):

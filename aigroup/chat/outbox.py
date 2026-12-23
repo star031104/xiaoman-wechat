@@ -157,14 +157,6 @@ class OutboxMixin:
         return mid
 
     # ================= 32.0 叫停 =================
-    def is_admin(self, gid: int, uid: int) -> bool:
-        admins = set()
-        for x in self.gk(gid).get("admins") or []:
-            try:
-                admins.add(int(x))
-            except (TypeError, ValueError):
-                pass
-        return bool(uid) and (uid == self.owner_id or uid in admins)
 
     def stopped(self, gid: int, now: float | None = None) -> dict:
         d = self.db.get(f"qq_stop_{gid}") or {}
@@ -244,6 +236,26 @@ class OutboxMixin:
                 key = str(r["why"]).split("：")[0]
                 out["why"][key] = out["why"].get(key, 0) + r["n"]
         return json.loads(json.dumps(out))
+
+    # ================= 连着发不出去（掉线、微信没开） =================
+    def send_failed(self, gid: int):
+        if hasattr(self, "dry_run") and self.dry_run(gid):
+            return                                   # 24.0 演练模式里本来就不发
+        k = f"qq_sendfail_{gid}"
+        d = self.db.get(k) or {"streak": 0, "since": 0}
+        d["streak"] = int(d.get("streak") or 0) + 1
+        d["since"] = d.get("since") or time.time()
+        self.db.set(k, d)
+
+    def send_ok(self, gid: int):
+        k = f"qq_sendfail_{gid}"
+        d = self.db.get(k) or {}
+        if d.get("streak"):
+            down = time.time() - float(d.get("since") or time.time())
+            self.db.set(k, {"streak": 0, "since": 0, "last_down": down, "last_ts": time.time()})
+
+    def send_health(self, gid: int) -> dict:
+        return dict(self.db.get(f"qq_sendfail_{gid}") or {})
 
 
 def _current_task():

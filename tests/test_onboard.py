@@ -24,7 +24,7 @@ class LLM:
     def __init__(self):
         self.calls = []
 
-    async def json(self, messages, default=None, role="helper"):
+    async def json(self, messages, default=None, role="helper", **_):
         c = messages[-1]["content"]
         self.calls.append(c)
         if "提前了解这个群" in c:

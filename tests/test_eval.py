@@ -64,7 +64,7 @@ def test_pairs_calibrate_and_judge(cfg, brain):
     assert c["n"] >= 1 and c["hard"] == 0
 
     class JudgeLLM(FakeLLM):
-        async def json(self, messages, default=None, role="helper"):
+        async def json(self, messages, default=None, role="helper", **_):
             return {"defects": [{"type": "太长", "severity": 2, "why": "x"}]}
     res = asyncio.run(judge(brain.db, JudgeLLM(), brain.persona, 5))
     assert res["n"] == 1 and res["avg"] == 90 and res["kinds"] == {"太长": 1}

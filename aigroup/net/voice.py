@@ -54,7 +54,8 @@ def voice_text(text: str, tags: list[str], seconds: float | None = None) -> str:
 def wav_seconds(data: bytes) -> float | None:
     try:
         with wave.open(io.BytesIO(data)) as w:
-            return w.getnframes() / float(w.getframerate())
+            n = min(w.getnframes(), len(data) // max(1, w.getnchannels() * w.getsampwidth()))      # 43.0 边转边写的 WAV，头里没有真长度（写的是最大值）：按实际多少字节算
+            return n / float(w.getframerate())
     except Exception:  # noqa: BLE001
         return None
 
@@ -164,7 +165,6 @@ class Hearing:
 
 class Voice:
     """本地语音合成（sherpa-onnx + Kokoro）。"""
-
     def __init__(self, cfg):
         c = dict(((cfg.get("net") or {}).get("tts")) or {})
         self.dir = Path(str(c.get("model_dir") or "")).expanduser() if c.get("model_dir") else None

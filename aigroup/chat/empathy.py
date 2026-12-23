@@ -2,15 +2,15 @@
 
 36.3 按《11-10 聊天复盘：怎么让小满更高情商》做的（都能在小屋里单独关）：
 
-1. 痛点账：群友这几天为某件事难过、受挫过（发了哭 / 委屈的表情，或者说“被门禁除名”“没过”“烦死”），
+1. 痛点账：群友这几天为某件事难过、受挫过（发了哭 / 委屈的表情，或者说“被拉黑了”“没过”“烦死”），
    那件事 3 天里不拿来开玩笑：提示词里列出来；发前规则检查（check_sore_tease）拦“拿这事损他”；自检第 24 条强制拦
-   （11-10 上午老张草稿纸用完、进不了学校还发了大哭，傍晚她说“自己被门禁除名，倒挺会安慰人”）
-2. 想念的阴阳收着：他冒头是来问事的，先认真答，不阴阳、不说“失踪”（11-10“失踪一天，回来就问这个”）；
+   （上午老张刷不开闸机、发了大哭的表情，傍晚她说“自己被闸机拉黑，倒挺会劝人”）
+2. 想念的阴阳收着：他冒头是来问事的，先认真答，不阴阳、不说“失踪”（11-10“消失一整天，一冒头就问这个”）；
    冒头算“隔了很久”的门槛提到醒着 12 小时（longing_back_hours）
-3. 先读情绪：局面判断多看一项“最后说话的人此刻什么情绪”，他在笑就跟着乐，别说成“气人”（11-10“哈哈被迫下班了”→“最气人”）
+3. 先读情绪：局面判断多看一项“最后说话的人此刻什么情绪”，他在笑就跟着乐，别说成“气人”（11-10“哈哈直接放假了”→“最气人”）
 4. 别人有好消息说他、不说自己（“这回听劝，我记一笔”）：提示词底线 + 自检第 25 条（风格类，只记录）
 5. 被要建议时先接他自己刚说的：问她推荐 / 看法时，把这个人两小时里自己提过的事列给她
-   （11-10 老板 11:22 说“那个主播队打进季后赛了”，12:01 问“最近有什么比赛看”，她推荐了 U19 足球）
+   （他上午刚说“老周带的那支校队打进季后赛了”，中午问“有什么比赛看”，她推荐了一场不相干的）
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ class EmpathyMixin:
         rows = [dict(r) for r in self.db.conn.execute(
             "SELECT ts, user_id, name, content FROM qq_group_messages WHERE group_id=? AND role='user' AND ts>? ORDER BY id",
             (gid, now - days * 86400)).fetchall()]
-        from aigroup.chat.checks import content_terms
+        from aigroup.chat.address import content_terms
         names = self._name_terms(gid) if hasattr(self, "_name_terms") else set()
         out: list[dict] = []
         for i, r in enumerate(rows):
@@ -120,7 +120,7 @@ class EmpathyMixin:
         spots = self.sore_spots(gid, now)
         if not spots or CARE_RX.search(text or ""):
             return ""
-        from aigroup.chat.checks import content_terms
+        from aigroup.chat.address import content_terms
         names = self._name_terms(gid) if hasattr(self, "_name_terms") else set()
         mine = content_terms(_plain(text)) - names
         if not mine or not TEASE_RX.search(text or ""):

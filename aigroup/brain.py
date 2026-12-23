@@ -59,7 +59,7 @@ class GroupBrain:
     @staticmethod
     def life_repeats(text: str, prev_lines: list[str]) -> list[str]:
         """30.3 今天这几行里和前几天哪一行几乎一样（去掉时间段后，两两字组重合一半以上，或者共有 3 个以上的词）。"""
-        from aigroup.chat.checks import content_terms
+        from aigroup.chat.address import content_terms
         from aigroup.chat.plan import bigram_overlap
         out = []
         prev = [RANGE_RE.sub("", p).strip() for p in prev_lines if p]
@@ -93,7 +93,7 @@ class GroupBrain:
 
     @staticmethod
     def hits_banned(line: str, banned: list[str]) -> bool:
-        from aigroup.chat.checks import content_terms
+        from aigroup.chat.address import content_terms
         t = content_terms(RANGE_RE.sub("", line))
         for w in banned:
             core = [x for x in content_terms(w) if not x.isdigit()]

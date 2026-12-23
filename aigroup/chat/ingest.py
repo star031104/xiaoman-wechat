@@ -25,7 +25,6 @@ log = logging.getLogger("aigroup.group")
 tlog = logging.getLogger("aigroup.text.group")
 
 
-
 def trim_desc(desc: str, limit: int = 180) -> str:
     """看图结果压成一行、不超过 limit 字；截的话截在句号 / 分号 / 逗号 / 引号后面，别留半个「。"""
     d = re.sub(r"\s*\n+\s*", " ", str(desc or "")).strip()
@@ -90,7 +89,6 @@ class IngestMixin:
             if uid == self.ob.self_id:
                 return
             name = self.names(gid).get(str(uid)) or str(uid)
-            self._spawn(self.poke_back(gid, uid))
             await self.on_event({"post_type": "message", "message_type": "group", "group_id": gid, "user_id": uid,
                                  "sender": {"card": name}, "_poke": True,
                                  "message": [{"type": "text", "data": {"text": "[戳了戳你]"}}]})
@@ -168,7 +166,7 @@ class IngestMixin:
             if tn:
                 st.talk_note = tn
         if hasattr(self, "huh_signal"):
-            self.huh_signal(gid, uid, clean_member_text(f.text), raw=text)       # 23.1 “？”“你为什么要回答两次”：先安静会儿
+            self.huh_signal(gid, uid, clean_member_text(f.text), raw=text)       # 23.1 “？”“你为什么说两遍啊”：先安静会儿
         if hasattr(getattr(self, "links", None), "take_videos") and hasattr(self, "watch_video"):
             for v in self.links.take_videos():                       # 4.4 B 站视频：点开看（字幕、弹幕、热评）
                 task = self._spawn(self.watch_video(gid, v, mentioned, name, mid=ev.get("message_id")))
@@ -195,7 +193,6 @@ class IngestMixin:
         if self.mood is not None:
             self.mood.on_message(gid, name, clean_member_text(f.text), mentioned)     # 用他自己打的字（不含引用的她的话）
         if mentioned:
-            self.note_mention(uid)
             st.batch_mentioned = True
             st.batch_trigger = ev.get("message_id")
             st.batch_who = name
@@ -205,11 +202,7 @@ class IngestMixin:
             st.batch_owner = True
         if f.stickers and self.gk(gid).get("stickers", True):
             self._spawn(self._collect_sticker(gid, uid, f.stickers[0], (f.sticker_files or [""])[0], mid_row))
-        self._count_for_digest(gid)
-        if hasattr(self, "maybe_where"):
-            self.maybe_where(gid, uid, clean_member_text(f.text))     # 4.4 “我在珠海出差”：记下他在哪
-        if hasattr(self, "maybe_fix"):
-            self.maybe_fix(gid, uid, clean_member_text(f.text))       # 被纠正了：对一下她记的知识
+        self.heard(gid, uid, clean_member_text(f.text), bool(mentioned))      # 43.0 记忆、查资料那几块要听的（layers.HEARD）
         if st.speaking:
             return                                  # 她正在说：不打断，说完会接着看这批新消息
         if st.pending and not st.pending.done():
@@ -398,8 +391,8 @@ class IngestMixin:
             if now - ts < 20 * 60:
                 live.append((m.get("message_id"), uid, text, {"at_other": False, "reply_other": False,
                                                                 "sticker": text.startswith("[表情")}))
+            self.heard(gid, uid, clean_member_text(f.text), bool(mentioned), live=False)
             if mentioned:
-                self.note_mention(uid)
                 if now - ts < 12 * 3600 and self._backlog_worth(gid, text, ts, now):
                     called.append({"who": name, "mid": m.get("message_id"), "ts": ts, "kind": "offline",
                                    "text": text[:60], "challenge": bool(QUOTED_CHALLENGE.match(text))})

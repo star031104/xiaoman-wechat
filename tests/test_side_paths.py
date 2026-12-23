@@ -16,12 +16,12 @@ SIDE_PATHS = {
     "aigroup/chat/speak.py::_send_sticker": "主流程：跟在短反应后面的表情包；发不出时的一句现成的字",
     "aigroup/chat/speak.py::maybe_repeat": "跟着复读：照抄群友刚说的短句，不过模型",
     "aigroup/chat/speak.py::_fail_reply": "接口全挂、被叫到：一句现成的话（10 分钟最多一次）",
-    "aigroup/agent/mixin.py::_agent_filler": "被叫到先回一句“我去查查”：便宜模型写，只有名字和一句身份；42.0 起过底线规则（带链接、自称 AI 的不发）；排期 side_persona 开了以后带人设锚点",
+    "aigroup/chat/speak.py::_agent_filler": "被叫到先回一句“我去查查”：便宜模型写，只有名字和一句身份；42.0 起过底线规则（带链接、自称 AI 的不发）；排期 side_persona 开了以后带人设锚点",
     "aigroup/agent/deep.py::_deep_deliver": "认真查的结果：先走主流程说结论；主流程没说出来才发一句现成的 + 长图",
     "aigroup/chat/grow.py::_fire_tool_reminder": "到点提醒：先走主流程说；试了两次没说出来才发固定的一句“到点了：……”",
     "aigroup/chat/grow.py::_share_photo": "随手拍：模型写画面和一句配文（提示词里有人设；配文过“像不像命令”那一道）",
     "aigroup/chat/grow.py::birthday_card": "生日卡：一张图，祝福的字由程序叠在图上，不另外说话",
-    "aigroup/chat/character.py::notebook_cmd": "/小本本 命令的回执：程序拼的，不是聊天",
+    "aigroup/chat/pacing.py::notebook_cmd": "/小本本 命令的回执：程序拼的，不是聊天",
     "aigroup/chat/pacing.py::records_cmd": "/我的记录 命令的回执：程序拼的，不是聊天",
     "aigroup/chat/outbox.py::control_cmd": "/stop /go /状态 的回执：程序拼的，不是聊天",
     "aigroup/web/server.py::group_say": "管理的人在小屋里替她发的话（人自己写的）",
@@ -76,12 +76,12 @@ def test_filler_carries_the_persona_after_the_date(cfg, brain):
 
 
 def test_filler_that_breaks_a_rule_falls_back_to_a_stock_line(cfg, brain):
-    from aigroup.agent import prompts as P
+    from aigroup.chat.speak import FILLERS
     seen, sent = _filler(cfg, brain, {"side_persona": True}, "看这个 http://a.b")       # 带链接：发前检查的底线
-    assert len(sent) == 1 and "http" not in sent[0] and sent[0] in P.FILLERS
+    assert len(sent) == 1 and "http" not in sent[0] and sent[0] in FILLERS
 
 
 def test_bottom_line_rules_do_not_wait_for_the_date(cfg, brain):
-    from aigroup.agent import prompts as P
+    from aigroup.chat.speak import FILLERS
     seen, sent = _filler(cfg, brain, {}, "看这个 http://a.b")
-    assert len(sent) == 1 and "http" not in sent[0] and sent[0] in P.FILLERS        # 41.0 这句会原样发出去；底线不等排期
+    assert len(sent) == 1 and "http" not in sent[0] and sent[0] in FILLERS        # 41.0 这句会原样发出去；底线不等排期

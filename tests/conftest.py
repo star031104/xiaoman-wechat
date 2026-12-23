@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "aigroup" / "__init__.py").exists())      # 两个仓库的测试放得深浅不一样
+sys.path.insert(0, str(ROOT))
 os.environ["AIGROUP_CHANNEL"] = "wechat"           # 这套测试测的是微信群
 os.environ["TZ"] = "Asia/Shanghai"                 # 39.0 和线上一样按北京时间算（以前在 UTC 的机器上 test_plan_fires_once 会挂）
 if hasattr(__import__("time"), "tzset"):
@@ -16,6 +17,13 @@ if hasattr(__import__("time"), "tzset"):
 from aigroup.chat.group import GroupChat  # noqa: E402
 
 SELF, OWNER, FRIEND, FRIEND2, GROUP = 10001, 55555, 88888, 66666, 777777
+
+
+def noon() -> float:
+    """今天中午 12 点。要数“当天”“几小时内”的测试从这儿算：刚过零点跑的时候，“10 分钟前”是昨天的事。"""
+    import time
+    t = time.localtime()
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 12, 0, 0, 0, 0, -1))
 
 
 def as_plan(reply: str) -> str:
@@ -63,9 +71,8 @@ class FakeLLM:
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
     from aigroup.core import config as C
-    root = Path(C.ROOT)
     (tmp_path / "persona").mkdir()
-    shutil.copy(root / "persona" / "template.md", tmp_path / "persona" / "xiaoman.md")
+    shutil.copy(Path(__file__).with_name("persona_test.md"), tmp_path / "persona" / "xiaoman.md")
     c = C.load_config(tmp_path / "nope.yaml")
     c["root"] = tmp_path
     c["persona_file"] = "persona/xiaoman.md"
@@ -73,7 +80,7 @@ def cfg(tmp_path, monkeypatch):
     c["wechat"] = {**c["wechat"], "groups": [GROUP], "owner_id": OWNER,
                "group": {**c["wechat"]["group"], "pace": 0, "merge_wait_seconds": 0, "merge_bubbles": False, "active_hours": "00:00-23:59",
                                      "talk_curve": {}, "typo_rate": 0, "explore_rate": 0, "ablate_rate": 0, "feed": False, "listener_mode": "off", "share_target": 0, "length_match": False, "appraise_enforce": True,
-                                     "poke_back_chance": 0, "social_read": "off", "media_first_comment": False,
+                                     "social_read": "off", "media_first_comment": False,
                                      "cold_streak_n": 0, "avoid_weekly": False, "long_chat_hours": 0, "sports_live": False, "judge_shuffle": False,
                                      # 40.0 测试不跟着墙上的钟走：默认不睡觉（要测睡觉的用例自己设 sleep_hours 和时间）
                                      "sleep_hours": "",
@@ -90,7 +97,7 @@ def brain(cfg):
 
 
 class ProfileLLM(FakeLLM):
-    async def json(self, messages, default=None, role="helper"):
+    async def json(self, messages, default=None, role="helper", **_):
         self.calls.append(messages)
         return {str(FRIEND): {"印象": "嘴硬心软的论文战士", "称呼": "王哥", "性格": "爱吐槽、靠谱",
                               "说话风格": "句尾爱加“捏”，爱发表情包", "兴趣": "原神、猫", "近况": "在赶毕业论文",
@@ -102,7 +109,7 @@ class LearnLLM(FakeLLM):
         super().__init__()
         self.jcalls = []
 
-    async def json(self, messages, default=None, role="helper"):
+    async def json(self, messages, default=None, role="helper", **_):
         c = messages[-1]["content"]
         self.jcalls.append(c)
         if "styles" in c:
@@ -164,3 +171,8 @@ def _run(gc, *evs):
                 break
         await asyncio.gather(*list(gc._bg), return_exceptions=True)
     asyncio.run(go())
+
+
+def _why(gc, text, **kw) -> list[str]:
+    """一句话过一遍发前规则：拦下来的理由（没毛病就是空的）。"""
+    return [w for _, mode, w in gc.rule_findings(GROUP, [text], **kw) if mode == "on"]

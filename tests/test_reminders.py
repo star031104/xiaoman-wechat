@@ -5,7 +5,7 @@ import time
 import pytest
 
 from conftest import FRIEND, FRIEND2, GROUP, OWNER, _gc, _msg, _run
-from test_v190 import ToolLLM, call, msg
+from test_tools_and_reminders import ToolLLM, call, msg
 
 THIRD = 77777
 

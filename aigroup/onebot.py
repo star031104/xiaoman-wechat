@@ -80,7 +80,6 @@ def record_seg(data: bytes) -> dict:
     return {"type": "record", "data": {"file": "base64://" + base64.b64encode(data).decode()}}
 
 
-
 @dataclass
 class Flat:
     """把一条 QQ 消息拆成大脑看得懂的样子。"""
@@ -212,7 +211,6 @@ def card_info(raw) -> tuple[str, str, str]:
 # ---------------- 客户端 ----------------
 class OneBot:
     """OneBot v11 正向 WebSocket 客户端。"""
-
     def __init__(self, url: str, token: str = "", timeout: float = 20.0):
         self.url, self.token, self.timeout = url, token or "", timeout
         self.self_id: int | None = None
@@ -346,11 +344,6 @@ class OneBot:
             raise OneBotError(f"{action} 失败：retcode={data.get('retcode')} {data.get('message') or data.get('wording') or ''}")
         return data.get("data") or {}
 
-    # 常用动作
-    async def send_private(self, user_id: int, segs: list[dict]) -> int | None:
-        d = await self.call("send_private_msg", user_id=int(user_id), message=segs)
-        return _mid(d)
-
     async def send_group(self, group_id: int, segs: list[dict]) -> int | None:
         d = await self.call("send_group_msg", group_id=int(group_id), message=segs)
         return _mid(d)
@@ -361,42 +354,6 @@ def _mid(d: dict) -> int | None:
         return int(d.get("message_id"))
     except (TypeError, ValueError):
         return None
-
-
-async def send_once(url: str, token: str, action: str, params: dict, timeout: float = 4.0) -> dict:
-    """单独开一条连接发一个请求就关（程序退出时道别用：主连接可能已经跟着事件循环停了）。"""
-    import aiohttp
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
-        async with s.ws_connect(url, headers=headers) as ws:
-            await ws.send_str(json.dumps({"action": action, "params": params, "echo": "once"}, ensure_ascii=False))
-            async for msg in ws:
-                if msg.type != aiohttp.WSMsgType.TEXT:
-                    break
-                d = json.loads(msg.data)
-                if d.get("echo") == "once":
-                    if d.get("status") != "ok":
-                        raise OneBotError(f"{action} 失败：{d.get('message') or d.get('retcode')}")
-                    return d.get("data") or {}
-    raise OneBotError("连接断了")
-
-
-def send_once_sync(url: str, token: str, action: str, params: dict, timeout: float = 4.0) -> dict:
-    """同步版：在新线程里跑（调用方可能正处在一个事件循环里，也可能循环已经停了）。"""
-    import threading
-    box: dict = {}
-
-    def run():
-        try:
-            box["ok"] = asyncio.run(send_once(url, token, action, params, timeout))
-        except Exception as e:  # noqa: BLE001
-            box["err"] = e
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    t.join(timeout + 1)
-    if "ok" in box:
-        return box["ok"]
-    raise box.get("err") or OneBotError("超时")
 
 
 async def fetch_bytes(url: str, limit: int = 8 * 1024 * 1024, timeout: float = 20) -> bytes | None:

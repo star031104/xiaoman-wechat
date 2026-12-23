@@ -4,7 +4,7 @@ import json
 import time
 
 from aigroup.chat.settings import DEFAULTS
-from aigroup.chat.social import SocialMixin
+from aigroup.chat.restraint import RestraintMixin
 from aigroup.chat.room import is_media_only, joined_short, lead_words
 
 from conftest import FRIEND, FRIEND2, GROUP, _gc
@@ -19,26 +19,25 @@ def _rec(gc, uid, name, text, ts, role="user"):
 
 def test_defaults():
     assert DEFAULTS["social_read"] == "on" and DEFAULTS["social_read_speak"] == "shadow"
-    assert DEFAULTS["critic_enforce"] == [4, 5, 19, 21, 24]        # 36.2 加 19（吐槽时说风凉话）
     # 38.3 重新打开：只在被叫到、要查、8 秒还没查完时先回一句（10 分钟最多一次、3 分钟里已说 2 条就不发）
     assert DEFAULTS["agent_filler"] is True and DEFAULTS["agent_filler_after"] == 8
 
 
 def test_huh_new_words():
-    for t in ("别太荒谬", "这不是肆吗", "你说我知不知道好不好玩", "太皮了", "等我有空好好管管你", "这ai到底学了些啥", "验证码是什么"):
-        assert SocialMixin.HUH.search(t), t
+    for t in ("别太荒谬", "这不是荼吗", "你说我知不知道那边啥样", "太皮了", "哪天我来管管你", "你平时都学了些啥", "口令是什么"):
+        assert RestraintMixin.HUH.search(t), t
     for t in ("吃啥好呢今天", "这不是挺好的一个方案嘛我觉得"):
-        assert not SocialMixin.HUH.search(t), t
+        assert not RestraintMixin.HUH.search(t), t
 
 
 def test_split_hush(cfg, brain):
     gc, _ = _gc(cfg, brain)
     now = time.time()
-    _rec(gc, 0, "她", "呼噜这东西真不归你管", now - 30, role="assistant")
+    _rec(gc, 0, "她", "失眠这事真怪不着你", now - 30, role="assistant")
     gc._st(GROUP).last_reply_ts = now - 30
-    for i, t in enumerate(("你", "小嘴女", "小嘴巴")):
+    for i, t in enumerate(("你", "那张嘴", "小嘴巴")):
         _rec(gc, FRIEND, "老张", t, now - 12 + i * 3)
-    assert joined_short(gc._rows(GROUP, 8), FRIEND, now) == "你小嘴女小嘴巴"
+    assert joined_short(gc._rows(GROUP, 8), FRIEND, now) == "你那张嘴小嘴巴"
     _rec(gc, FRIEND, "老张", "闭起来", now)
     assert gc.huh_signal(GROUP, FRIEND, "闭起来", now) is True
     assert gc.hushed(GROUP, now)
@@ -57,7 +56,7 @@ def test_hush_reply_guard(cfg, brain):
     gc, _ = _gc(cfg, brain)
     assert gc.hush_reply_guard(GROUP, [(1, FRIEND, "你闭嘴", {})])
     assert gc.hush_reply_guard(GROUP, [(1, FRIEND, "催命鬼又来了", {})])
-    assert not gc.hush_reply_guard(GROUP, [(1, FRIEND, "你觉得明天ig能赢geng吗", {})])
+    assert not gc.hush_reply_guard(GROUP, [(1, FRIEND, "你觉得周末OTR能赢PXL吗", {})])
     assert not gc.hush_reply_guard(GROUP, [(1, FRIEND, "小满 你在干嘛", {})])          # 她没刚说话：“你在干嘛”是正常问
     gc._st(GROUP).last_reply_ts = time.time() - 20
     assert gc.hush_reply_guard(GROUP, [(1, FRIEND, "？？", {})])
@@ -129,12 +128,12 @@ def test_cold_gate(cfg, brain):
 def test_answered_greeting(cfg, brain):
     gc, _ = _gc(cfg, brain)
     now = time.time()
-    rid = _rec(gc, FRIEND, "阿杰", "@你 今天小王生日，你没什么表示的吗", now - 240)
-    _rec(gc, 0, "她", "哎对，小王生日快乐", now - 230, role="assistant")
+    rid = _rec(gc, FRIEND, "阿杰", "@你 小王今天过生日，不说两句？", now - 240)
+    _rec(gc, 0, "她", "对哦，小王生日快乐", now - 230, role="assistant")
     gc._st(GROUP).__dict__["answered"] = {rid: now - 230}
-    row = {"id": rid, "role": "user", "content": "@你 今天小王生日，你没什么表示的吗", "ts": now - 240}
-    assert gc._answered(GROUP, row, now, "[@小王] 生日快乐，擂台打赢了晚上那顿算我的") == ""
-    assert gc._answered(GROUP, row, now, "哎对，小王，表示一下") != ""
+    row = {"id": rid, "role": "user", "content": "@你 小王今天过生日，不说两句？", "ts": now - 240}
+    assert gc._answered(GROUP, row, now, "[@小王] 生日快乐，蛋糕上那颗草莓给我留着") == ""
+    assert gc._answered(GROUP, row, now, "对哦，小王，说两句") != ""
 
 
 def test_opt_out(cfg, brain):
@@ -147,29 +146,21 @@ def test_opt_out(cfg, brain):
 
 def test_hush_mentioned_acks_only(cfg, brain):
     from conftest import _msg, _run
-    gc, ob = _gc(cfg, brain, reply="哟，这就受不了了", social_read="off")
-    _rec(gc, 0, "她", "自己发祝福自己问何意味", time.time() - 20, role="assistant")
+    gc, ob = _gc(cfg, brain, reply="哟，这就急眼了", social_read="off")
+    _rec(gc, 0, "她", "自己发问候自己问啥意思", time.time() - 20, role="assistant")
     gc._st(GROUP).last_reply_ts = time.time() - 20
     _run(gc, _msg(FRIEND, "小王", "你闭嘴", 5))                      # 没 @：不回嘴
     assert not ob.sent and gc.hushed(GROUP)
 
 
 def test_lead_words():
-    lines = ["哟，还真跑澳门去了", "哟，还知道冒头", "哟，这就受不了了", "行吧", "今天天气不错"]
+    lines = ["哟，还真跑海边去了", "哟，还知道冒头", "哟，这就急眼了", "行吧", "今天天气不错"]
     assert any("哟" in w for w in lead_words(lines))
-
-
-def test_critic_enforce_map(cfg, brain):
-    gc, _ = _gc(cfg, brain)
-    gc.g["check_critic"] = "shadow"
-    gc.__dict__["_critic_k"] = {GROUP: 5}
-    enf = {int(x) for x in gc.gk(GROUP).get("critic_enforce")}
-    assert gc.__dict__["_critic_k"][GROUP] in enf
 
 
 def test_inferred_remind_not_nagged(cfg, brain):
     from conftest import _msg, _run
-    gc, ob = _gc(cfg, brain, reply="十点擂台赛，别都还在被窝里", plans_infer_remind=False)
+    gc, ob = _gc(cfg, brain, reply="十点开赛，别都赖在床上", plans_infer_remind=False)
     soon = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 20 * 60))
     gc.add_plan(GROUP, 0, "大家", "擂台赛", soon, "remind")
     _run(gc, _msg(FRIEND, "小王", "随便聊聊", 1))
@@ -193,7 +184,7 @@ def test_agree_idiom_is_not_hush(cfg, brain):
         assert not AGREE_IDIOM.search(t), t
     gc, _ = _gc(cfg, brain, room_rules=True)
     now = time.time()
-    _rec(gc, 0, "她", "那他这波得去哈尔滨", now - 20, role="assistant")
+    _rec(gc, 0, "她", "那他这趟得去一回", now - 20, role="assistant")
     _rec(gc, FRIEND, "老张", "你别说", now - 2)
     d = gc.room_rules(GROUP, {"about_her": "hush", "why": "叫她别说"}, now)
     assert d["about_her"] == "none" and d["src"] == "rule"
@@ -205,6 +196,6 @@ def test_agree_idiom_is_not_hush(cfg, brain):
 def test_you_stop_talking_still_hush(cfg, brain):
     gc, _ = _gc(cfg, brain, room_rules=True)
     now = time.time()
-    _rec(gc, 0, "她", "那他这波得去哈尔滨", now - 20, role="assistant")
+    _rec(gc, 0, "她", "那他这趟得去一回", now - 20, role="assistant")
     _rec(gc, FRIEND, "老张", "你别说了", now - 2)
     assert gc.room_rules(GROUP, {"about_her": "hush"}, now)["about_her"] == "hush"

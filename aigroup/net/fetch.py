@@ -159,7 +159,6 @@ def find_passages(text: str, query: str, n: int = 4000, window: int = 500) -> st
 
 class Browser:
     """按需开的无头浏览器：一个进程里共用一个，一次只开一个页面，闲 120 秒自动关（服务器内存小）。"""
-
     def __init__(self, timeout: float = 20.0):
         self.timeout = timeout
         self._pw = None
@@ -268,7 +267,6 @@ class Browser:
 
 class WebReader:
     """read(url) → {ok, title, site, date, text, links, via, error}。text 是整页正文（Markdown），调用方自己翻页 / 过滤。"""
-
     def __init__(self, cfg, links, web=None):
         net = dict(cfg.get("net") or {})
         self.links = links                     # LinkReader：第 1 层（只访问公网、带 cookie）

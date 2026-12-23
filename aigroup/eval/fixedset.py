@@ -2,7 +2,6 @@
 
 回归集（tests/group/incidents.yaml）里每一条都是真出过的事。拿线上同一份提示词去问真模型：
   judge   挑句子的裁判（choose.judge_prompt）：该认出的认出几条、不该命中的误伤几条
-  critic  统一自检（checks.critic_prompt）：同上
   room    读局面（room.ROOM_PROMPT）：模型自己判对几条（判错的线上还有规则兜底）
 
 三个地方用同一份，数字才能互相比：
@@ -13,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from pathlib import Path
 
@@ -144,26 +144,19 @@ def auc_of(items: list[dict]) -> float | None:
     return round(sum((a > b) + 0.5 * (a == b) for a in pos for b in neg) / (len(pos) * len(neg)), 3)
 
 
-async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: int = 4, critic: bool = False,
-                    mode: str = "json") -> dict:
-    """裁判（critic=True 时是统一自检）在该认出 / 不该命中的用例上各判一遍。effort：这一遍用哪个思考档（None = 照配置）。
-    mode（42.0）：json = 线上的问法；vote3 = 同一问带一点随机问 3 次、按多数；yesno = 只问一个字，拿“有”的概率当把握（每条多一个 p）。"""
-    from aigroup.chat.checks import STYLE_IDX, critic_index, critic_prompt
+async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: int = 4, mode: str = "json") -> dict:
+    """裁判在该认出 / 不该命中的用例上各判一遍。effort：这一遍用哪个思考档（None = 照配置）。
+    mode（42.0）：json = 线上的问法；topic（43.0）= 排期 joke_topic 开了以后的尺度（玩笑也得接住眼前这句）；vote3 = 同一问带一点随机问 3 次、按多数；yesno = 只问一个字，拿“有”的概率当把握（每条多一个 p）。"""
+    from aigroup.chat.checks import STYLE_IDX
     from aigroup.chat.choose import judge_prompt, parse_judge
     from aigroup.llm import schemas
-    from aigroup.llm.client import parse_json
+    topic = mode == "topic"
 
     async def one(c: dict) -> dict:
         ctx = "\n".join(f"{w}：{t}" for w, t, _ in c.get("msgs") or [])
         mine = "\n".join(f"- {t}" for w, t, _ in c.get("msgs") or [] if w == "她")
         draft = c["draft"] if isinstance(c["draft"], str) else " / ".join(c["draft"])
-        if critic:
-            out = await llm.chat([{"role": "user", "content": critic_prompt(ctx, draft, str(c.get("web") or ""), mine=mine)}],
-                                 role="judge", use="critic", temperature=0.0, max_tokens=200, effort=effort, schema=schemas.CRITIC)
-            d = parse_json(out, {}) or {}
-            k = critic_index(d.get("which"))
-            return {"bad": bool(d.get("bad") is True and k not in STYLE_IDX), "which": k}
-        prompt = judge_prompt(ctx, [draft], brief=str(c.get("web") or ""), mine=mine, mentioned=True)
+        prompt = judge_prompt(ctx, [draft], brief=str(c.get("web") or ""), mine=mine, mentioned=True, topic=topic)
 
         def is_bad(jc: dict) -> bool:
             return bool((jc.get("bad") and jc["bad"] not in STYLE_IDX) or float(jc.get("score", 5)) <= 2)
@@ -178,11 +171,24 @@ async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: 
             return {"bad": sum(votes) >= 2, "votes": sum(votes), "split": 0 < sum(votes) < 3}
         out = await llm.chat([{"role": "user", "content": prompt}],
                              role="judge", use="judge", temperature=0.0, max_tokens=220, effort=effort, schema=schemas.JUDGE)
-        jc = (parse_judge(out, 1).get("cands") or {}).get(1) or {}
+        jc = (parse_judge(out, 1, topic).get("cands") or {}).get(1) or {}
         return {"bad": is_bad(jc), "which": jc.get("bad") or 0, "score": jc.get("score")}
     before = float(llm.stats().get("usd", 0) or 0)
     items = await _each(cases, one, conc)
     return _summ(items, float(llm.stats().get("usd", 0) or 0) - before)
+
+
+def real_lines(conn, n: int = 100) -> list[dict]:
+    """43.0 她真说过、每日复核打过分的话，当成用例给裁判看：最近 n 句 4～5 分的（不该拦），和最近 n 句 2 分以下、标了“没接住”那几类的（该认出）。
+    固定用例是一条条攒的事故，这一批是平常的话：两样都看，才知道换一种尺度是认得准了，还是只会多拦。"""
+    miss, out = re.compile(r"评人不接话|答非所问|读错人"), {"good": [], "miss": []}
+    for r in conn.execute("SELECT msg_id, said, context, score, tags FROM qq_human_score WHERE src='claude-review' AND context!='' "
+                             "AND said NOT LIKE '[%' ORDER BY msg_id DESC LIMIT 1500"):
+        k = "good" if int(r["score"]) >= 4 else "miss" if int(r["score"]) <= 2 and miss.search(str(r["tags"] or "")) else ""
+        if k and len(out[k]) < n:
+            msgs = [[*ln.split("：", 1), 0] for ln in str(r["context"]).splitlines() if "：" in ln]
+            out[k].append({"id": f"real-{r['msg_id']}", "expect": "none" if k == "good" else "critic", "msgs": msgs, "draft": str(r["said"])})
+    return out["good"] + out["miss"]
 
 
 def room_good(c: dict, d: dict) -> tuple[bool, str]:

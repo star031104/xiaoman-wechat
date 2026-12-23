@@ -65,12 +65,12 @@ _T = (
           note="删人时留着：没有它，他再说一句话就成了新的人，“别理我”和“删过记录”都认不出来了"),
     Table("qq_actions", "M1", "她往外发的每一条的账", words=("text", "why")),
     # ---- M2 看到 ----
-    Table("qq_images", "M2", "图的描述和认出来的字", "跟着那条聊天", via="msg_row", asked=("who",), other=("gist", "line", "ocr", "info", "deep"), also=("M6",),
+    Table("qq_images", "M2", "图的描述和认出来的字", "跟着那条聊天", via="msg_row", asked=("who",), other=("gist", "line", "ocr", "info", "deep"),
           note="每天复核会改认错的描述（能整次退回）"),
     Table("qq_files", "M2", "被叫到看过的文件正文", "跟着那条聊天", own=("user_id",), via="msg_row", other=("who", "name", "text")),
     Table("qq_articles", "M2", "被问到读过的文章全文", "跟着那条聊天", own=("user_id",), via="msg_row", other=("who", "title", "text")),
     # ---- M3 时机 ----
-    Table("qq_gate_log", "M3", "每次要不要说的判断", "90 天", words=("why", "appraise", "human_why", "listener"), also=("M10",), note="标注（该接 / 不该插）写在这张表上"),
+    Table("qq_gate_log", "M3", "每次要不要说的判断", "90 天", words=("why", "appraise", "human_why", "listener"), note="标注（该接 / 不该插）写在这张表上"),
     # ---- M4 说话 ----
     Table("qq_trace", "M4", "每一轮的完整记录：给模型看的、模型写的、发出去的", "14 天", words=("why", "messages", "raw", "plan", "sent", "quality")),
     Table("qq_prompt", "M4", "系统提示的底稿（同一份只存一次）", "跟着上一张", words=("text",), group="last hash NOT IN (SELECT prompt_hash FROM qq_trace)"),
@@ -102,14 +102,14 @@ _T = (
     Table("qq_deep_reports", "M7", "认真查的报告", "30 天", asked=("asker",), words=("goal", "title", "verdict", "session")),
     Table("qq_where", "M7", "谁在哪个城市", own=("user_id",), words=("why",), group="last user_id NOT IN (SELECT user_id FROM qq_people)"),
     # ---- M8 主动 ----
-    Table("qq_plans", "M8", "约好的事和提醒", own=("user_id",), asked=("who",), blank=("asker", "asker_uid"), cut=("what",), theirs="source='tool'", also=("M6",),
+    Table("qq_plans", "M6", "约好的事和提醒", own=("user_id",), asked=("who",), blank=("asker", "asker_uid"), cut=("what",), theirs="source='tool'",
           note="每天复核会取消、改日子（能整次退回）。别人设的提醒里提到他的不动"),
-    Table("qq_promises", "M8", "她答应要做的事", own=("target_uid",), asked=("target_name",), cut=("text", "question"), words=("note",)),
+    Table("qq_promises", "M6", "她答应要做的事", own=("target_uid",), asked=("target_name",), cut=("text", "question"), words=("note",)),
     Table("qq_feed", "M8", "刷到的新闻", "20 天", other=("topic", "title", "snippet")),
     # ---- M10 评测 ----
     Table("qq_reply_effect", "M10", "她说完有没有人接", "180 天", blank=("target_uid",), other=("her_ids",), words=("text",)),
     Table("qq_events", "M10", "进安静期、用过哪个功能这类小事", words=("note",)),
-    Table("qq_human_score", "M10", "打分和当时的前几句", trim=(), other=("msg_id",), words=("said", "context", "better", "pick"), also=("M6",), note="每天复核往里打分（能整次退回）"),
+    Table("qq_human_score", "M10", "打分和当时的前几句", trim=(), other=("msg_id",), words=("said", "context", "better", "pick"), note="每天复核往里打分（能整次退回）"),
     Table("qq_audit", "M10", "你的改判", other=("msg_id",), words=("said", "verdict")),
     Table("qq_gold", "M10", "冻结的考题", other=("label",)),
     Table("qq_pairs", "M10", "二选一", words=("a", "b"), group="first substr(trace, 1, 4) = printf('%04d', :g % 10000)"),

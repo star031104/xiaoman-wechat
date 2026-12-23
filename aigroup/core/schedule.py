@@ -28,8 +28,6 @@ def in_quiet(now: datetime, quiet: str | None) -> bool:
     return False
 
 
-
-
 GENERIC_REASONS = ["你突然想到他了", "你在忙自己的事，看到个东西想分享给他",
                    "想问问他今天过得怎么样", "你有点无聊，想找他说说话"]
 

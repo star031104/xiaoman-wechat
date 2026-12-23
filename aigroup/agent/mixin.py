@@ -11,15 +11,13 @@ import asyncio
 import json
 import re
 import logging
-import random
 import time
 from datetime import datetime
 from urllib.parse import urlparse
 
 from aigroup.agent import prompts as P
 from aigroup.agent.loop import tool_loop
-from aigroup.core import rollout
-from aigroup.core.safety import clean_external, material
+from aigroup.core.safety import clean_external, material, outside_list
 
 log = logging.getLogger("aigroup.agent")
 tlog = logging.getLogger("aigroup.trace")
@@ -67,7 +65,6 @@ def format_results(results: list[dict], engine: str) -> str:
     tail = "" if engine in ("Tavily", "DeepSeek", "缓存") else (
         f"\n（这次用的是{engine}，结果没有发布日期：别把它们当成“最近”的事，需要日期就 read_url 打开看）")
     return "\n".join(out) + tail
-
 
 
 def research_budget(g: dict, depth: str, qtype: str) -> tuple[int, float, str]:
@@ -176,13 +173,14 @@ def close_json(text: str) -> str:
     return body + "".join(reversed(stack))
 
 
-def parse_brief(text: str) -> dict:
-    """研究员交的 JSON → 简报。21.0 第 3 版：一句结论 + 一条条说法（各带来源和置信度）+ 冲突 / 辟谣 / 没查到 / 假设 / 可补充；
-    20.1 第 2 版（answer_points + conflict + answerable）和更老的也认。返回里总有 answer_points（字符串列表）给老代码和小屋用。"""
+BRIEF_KEYS = ("answer_points", "answer_short", "claims", "premise", "answerable", "verdict")
+
+
+def _brief_json(text: str):
+    """研究员交上来的字 → 一个对象：照常读；读不出来把没收尾的括号补上再读；还不行就只把那句结论捞出来。"""
     from aigroup.chat.plan import lenient_json
     d = lenient_json(text or "")
-    keys = ("answer_points", "answer_short", "claims", "premise", "answerable", "verdict")
-    if not isinstance(d, dict) or not any(k in d for k in keys):
+    if not isinstance(d, dict) or not any(k in d for k in BRIEF_KEYS):
         try:
             d2 = json.loads(close_json(re.sub(r"```(?:json)?", "", text or "")))
             if isinstance(d2, dict):
@@ -191,11 +189,11 @@ def parse_brief(text: str) -> dict:
             m = re.search(r'"answer_short"\s*:\s*"((?:[^"\\]|\\.)*)"', text or "")
             if m:
                 d = {"answer_short": json.loads(f'"{m.group(1)}"'), "confidence": "low"}
-    if not isinstance(d, dict) or not any(k in d for k in keys):
-        t = (text or "").strip()
-        return {"answer_points": [t[:400]] if t else [], "premise": "", "as_of": "", "sources": [],
-                "confidence": "low", "unknown": "" if t else "没查到", "conflict": [], "counter": [], "facts": [],
-                "answerable": bool(t), "points": [], "claims": [], "answer_short": "", "followups": [], "assumptions": []}
+    return d
+
+
+def _brief_claims(d: dict) -> None:
+    """一条条说法（各带来源和置信度）收干净；没有说法的（老版本）用 answer_points。就地改 d。"""
     claims = []
     for c in (d.get("claims") or []) if isinstance(d.get("claims"), list) else []:
         if isinstance(c, dict) and str(c.get("text") or "").strip():
@@ -203,30 +201,30 @@ def parse_brief(text: str) -> dict:
             claims.append({"text": str(c["text"]).strip()[:200], "sources": srcs,
                            "confidence": CONF.get(str(c.get("confidence") or "").strip(), "medium")})
     d["claims"] = claims[:6]
-    if claims:
-        d["points"] = [{"text": c["text"], "conf": c["confidence"], "n_src": len(c["sources"])} for c in claims]
-        d["answer_points"] = [c["text"] for c in claims]
-        if not d.get("sources"):
-            seen, srcs = set(), []
-            for c in claims:
-                for x in c["sources"]:
-                    k = (x.get("site") or "", x.get("date") or "")
-                    if k not in seen:
-                        seen.add(k)
-                        srcs.append({"site": x.get("site") or "", "date": x.get("date") or "", "title": ""})
-            d["sources"] = srcs[:6]
-        if not d.get("confidence"):
-            order = ["low", "medium", "high"]
-            d["confidence"] = order[max(order.index(c["confidence"]) for c in claims[:2])]
-    else:
+    if not claims:
         pts = d.get("answer_points") or []
         pts = pts if isinstance(pts, list) else [pts]
         d["points"] = [p if isinstance(p, dict) else {"text": str(p)} for p in pts if _point_text(p)][:6]
         d["answer_points"] = [_point_text(p) for p in d["points"]]
-    d["answer_short"] = str(d.get("answer_short") or "").strip()[:160]
-    if d["answer_short"] and not d["answer_points"]:
-        d["answer_points"] = [d["answer_short"]]
-    d["confidence"] = CONF.get(str(d.get("confidence") or "").strip(), d.get("confidence") or "medium")
+        return
+    d["points"] = [{"text": c["text"], "conf": c["confidence"], "n_src": len(c["sources"])} for c in claims]
+    d["answer_points"] = [c["text"] for c in claims]
+    if not d.get("sources"):
+        seen, srcs = set(), []
+        for c in claims:
+            for x in c["sources"]:
+                k = (x.get("site") or "", x.get("date") or "")
+                if k not in seen:
+                    seen.add(k)
+                    srcs.append({"site": x.get("site") or "", "date": x.get("date") or "", "title": ""})
+        d["sources"] = srcs[:6]
+    if not d.get("confidence"):
+        order = ["low", "medium", "high"]
+        d["confidence"] = order[max(order.index(c["confidence"]) for c in claims[:2])]
+
+
+def _brief_lists(d: dict) -> None:
+    """说法不一样的、辟谣的、没查到的、可以补充的、假设、事实：各自收成干净的列表。就地改 d。"""
     conf = d.get("conflicts") if isinstance(d.get("conflicts"), list) else d.get("conflict")
     d["conflict"] = [c for c in (conf or []) if isinstance(c, dict) and c.get("sides")][:3]
     d["counter"] = [str(x).strip() for x in (d.get("counter") or []) if str(x).strip()][:3] \
@@ -239,6 +237,23 @@ def parse_brief(text: str) -> dict:
         d[k] = [str(x).strip()[:80] for x in (d.get(k) or []) if str(x).strip()][:4] if isinstance(d.get(k), list) else []
     d["facts"] = [f for f in (d.get("facts") or []) if isinstance(f, dict) and f.get("entity") and f.get("value")][:5] \
         if isinstance(d.get("facts"), list) else []
+
+
+def parse_brief(text: str) -> dict:
+    """研究员交的 JSON → 简报。21.0 第 3 版：一句结论 + 一条条说法（各带来源和置信度）+ 冲突 / 辟谣 / 没查到 / 假设 / 可补充；
+    20.1 第 2 版（answer_points + conflict + answerable）和更老的也认。返回里总有 answer_points（字符串列表）给老代码和小屋用。"""
+    d = _brief_json(text)
+    if not isinstance(d, dict) or not any(k in d for k in BRIEF_KEYS):
+        t = (text or "").strip()
+        return {"answer_points": [t[:400]] if t else [], "premise": "", "as_of": "", "sources": [],
+                "confidence": "low", "unknown": "" if t else "没查到", "conflict": [], "counter": [], "facts": [],
+                "answerable": bool(t), "points": [], "claims": [], "answer_short": "", "followups": [], "assumptions": []}
+    _brief_claims(d)
+    d["answer_short"] = str(d.get("answer_short") or "").strip()[:160]
+    if d["answer_short"] and not d["answer_points"]:
+        d["answer_points"] = [d["answer_short"]]
+    d["confidence"] = CONF.get(str(d.get("confidence") or "").strip(), d.get("confidence") or "medium")
+    _brief_lists(d)
     d["verdict"] = parse_verdict(d.get("verdict"))
     if d["verdict"] and not d["answer_points"]:
         d["answer_points"] = [d["verdict"]["call"]]
@@ -329,6 +344,42 @@ def verify_citations(d: dict, tool_text: str) -> int:
     return n
 
 
+def _brief_say(d: dict) -> list[str]:
+    """这份简报该怎么说：前提错了先纠、有判断就把判断说出来、说法不一样时两边都提、没查到就照实说……"""
+    v = d.get("verdict") or {}
+    say = []
+    if d.get("premise"):
+        say.append(P.BRIEF_SAY["premise"])
+    if v:
+        say.append(P.BRIEF_SAY["verdict"])
+        if v.get("confidence") == "low":
+            say.append(P.BRIEF_SAY["verdict_low"])
+    if d.get("answerable") is False and not d.get("premise") and not v:
+        say.append(P.BRIEF_SAY["unanswerable"])
+    for c in d.get("conflict") or []:
+        t = str(c.get("type") or "口径不同")
+        if t in P.BRIEF_SAY and P.BRIEF_SAY[t] not in say:
+            say.append(P.BRIEF_SAY[t])
+    if d.get("counter"):
+        say.append(P.BRIEF_SAY["counter"])
+    if d.get("single_major"):
+        say.append(P.BRIEF_SAY["single"])
+    if (str(d.get("confidence") or "") == "low" or (d.get("unknown") and d.get("answerable") is not False)) and not v:
+        say.append(P.BRIEF_SAY["low"])
+    if d.get("answer_short") or d.get("followups"):
+        say.append(P.BRIEF_SAY["followups"])
+    return say
+
+
+def _verdict_lines(v: dict, word: dict) -> list[str]:
+    """她看了数据以后的判断：判断、依据、另一种看法、按什么挑的、看到什么会改判。"""
+    return [f"你看了数据以后的判断：{v['call']}{word.get(v.get('confidence'), '')}",
+            *(f"  依据：{w['point']}" + (f"（{w['data']}）" if w.get("data") else "") for w in v.get("why") or []),
+            *([f"  另一种看法：{v['against']}"] if v.get("against") else []),
+            *([f"  你是按这个挑的：{v['assume']}"] if v.get("assume") else []),
+            *([f"  看到这些会改判：{v['change_if']}"] if v.get("change_if") else [])]
+
+
 def brief_block(goal: str, d: dict, fresh: bool = True, asked: bool = False) -> str:
     """简报 → 放进她提示词里的一段。21.0：先给一句结论，再给一条条说法（标把握），再冲突 / 辟谣 / 没查到，最后告诉她这次怎么说。"""
     head = (f"# 你刚在手机上查了一下：{goal}" if fresh else f"# 你刚才查过的（还记得）：{goal}")
@@ -366,39 +417,12 @@ def brief_block(goal: str, d: dict, fresh: bool = True, asked: bool = False) -> 
         lines.append(f"把握：{conf}")
     v = d.get("verdict") or {}
     if v:
-        lines.append(f"你看了数据以后的判断：{v['call']}{word.get(v.get('confidence'), '')}")
-        lines += [f"  依据：{w['point']}" + (f"（{w['data']}）" if w.get("data") else "") for w in v.get("why") or []]
-        if v.get("against"):
-            lines.append(f"  另一种看法：{v['against']}")
-        if v.get("assume"):
-            lines.append(f"  你是按这个挑的：{v['assume']}")
-        if v.get("change_if"):
-            lines.append(f"  看到这些会改判：{v['change_if']}")
+        lines += _verdict_lines(v, word)
     srcs = [s for s in (d.get("sources") or []) if isinstance(s, dict)][:4]
     if srcs:
         lines.append("来源：" + "；".join(f"{s.get('site') or s.get('title', '')[:20]}"
                                          f"{'（' + str(s.get('date')) + '）' if s.get('date') else ''}" for s in srcs))
-    say = []
-    if d.get("premise"):
-        say.append(P.BRIEF_SAY["premise"])
-    if v:
-        say.append(P.BRIEF_SAY["verdict"])
-        if v.get("confidence") == "low":
-            say.append(P.BRIEF_SAY["verdict_low"])
-    if d.get("answerable") is False and not d.get("premise") and not v:
-        say.append(P.BRIEF_SAY["unanswerable"])
-    for c in d.get("conflict") or []:
-        t = str(c.get("type") or "口径不同")
-        if t in P.BRIEF_SAY and P.BRIEF_SAY[t] not in say:
-            say.append(P.BRIEF_SAY[t])
-    if d.get("counter"):
-        say.append(P.BRIEF_SAY["counter"])
-    if d.get("single_major"):
-        say.append(P.BRIEF_SAY["single"])
-    if (str(d.get("confidence") or "") == "low" or (d.get("unknown") and d.get("answerable") is not False)) and not v:
-        say.append(P.BRIEF_SAY["low"])
-    if d.get("answer_short") or d.get("followups"):
-        say.append(P.BRIEF_SAY["followups"])
+    say = _brief_say(d)
     if say:
         lines.append("这次怎么说：" + "；".join(say) + "。")
     lines.append(P.BRIEF_HOWTO)
@@ -420,6 +444,36 @@ def goal_head(goal: str) -> str:
     """30.4 研究目标冒号前那半句（“判断 xx 谁能赢”），后半句“要看哪些方面”每次都差不多，不拿来比。"""
     head = re.split(r"[：:]", goal or "", maxsplit=1)[0]
     return head if len(head.strip()) >= 4 else (goal or "")
+
+
+# 看起来是在问一件“可以查到”的事（先用它粗筛，真要不要查再让后台模型判断）
+ASK_RE = re.compile(r"(是什么|是啥|啥是|什么是|是谁|谁是|什么意思|啥意思|讲了什么|讲的什么|讲什么|讲啥|说的是什么|"
+                    r"好看吗|好玩吗|值得|怎么样|咋样|多少钱|几号|哪天|什么时候|啥时候|上线|发售|更新了|最新|新闻|比分|"
+                    r"赛程|结果|攻略|配置|推荐|介绍一下|科普|总结一下|查一下|查查|搜一下|搜搜|百度一下|知道.{1,12}吗|听说过)")
+DECIDE_PROMPT = """你帮一个在群里聊天的人判断：下面这几句里，有没有她需要先上网查一下才能接得住的事
+（作品、游戏、比赛、新闻、人物、地点、概念、书讲了什么、某样东西多少钱 / 什么时候出……）。
+闲聊、问她自己的事、问群里某个人的事、表情和玩笑都不用查。
+只输出 JSON：{"need": true 或 false, "query": "要搜的关键词（6~20 个字，像在搜索框里打的）"}
+
+群聊：
+"""
+LEARN_PROMPT = """把下面搜到的内容整理成一条“她记住的知识”，以后聊到时能用。只写确定的事实，别编，别写网址。
+只输出 JSON：{"topic": "话题（2~12 个字）", "keys": ["聊到时会出现的关键词", "…（2~5 个，越具体越好）"],
+"summary": "一两句话说清楚（不超过 90 个字）"}
+
+搜的是：%s
+搜到的：
+%s"""
+
+
+def clean_query(text: str, names: list[str]) -> str:
+    t = re.sub(r"\[[^\]]*\]", " ", text or "")
+    t = re.sub(r"@\S+", " ", t)
+    for n in sorted(names or [], key=len, reverse=True):
+        if n:
+            t = t.replace(n, " ")
+    t = re.sub(r"(你知道|你听说过|有人知道|谁知道|请问|问一下|话说|那个|就是|吗|呢|啊|呀|吧|哈+|？|\?|！|!|，|,|。)", " ", t)
+    return re.sub(r"\s+", " ", t).strip()[:30]
 
 
 class AgentMixin:
@@ -735,7 +789,7 @@ class AgentMixin:
         want_filler, filler = filler, None
         if want_filler and mentioned and g.get("agent_filler", True) and (deep or deadline > float(g.get("agent_filler_after", 8) or 0) + 3):
             # 38.3 快查也算：交卷时间比“先回一句”的秒数还长得多，就照样先回
-            # 21.1 先用她自己的口气短回一句，查完再补。23.3 查得快就不发这句（10-24“我去手机查一下哈”+ 答案连着 5 条）：
+            # 21.1 先用她自己的口气短回一句，查完再补。23.3 查得快就不发这句（10-24“我翻翻手机哈”+ 答案连着 5 条）：
             # 过 agent_filler_after 秒还没查完才发
             after = float(g.get("agent_filler_after", 10) or 0)
             if after <= 0:
@@ -874,59 +928,12 @@ class AgentMixin:
             d["confidence"] = "low"
         return d
 
-    async def _agent_filler(self, gid: int, goal: str = ""):
-        """要查一会儿：先短回一句（每个群 10 分钟最多一次）。21.1：用她自己的口气现写一句，不是固定那几句；写不出来再用固定的。"""
-        k = f"agent_filler_{gid}"
-        if time.time() - float(self.db.get(k, 0) or 0) < 600:
-            return
-        if hasattr(self, "open_promises") and self.open_promises(gid):
-            return                                   # 25.0 刚答应过还没给：别再来一句“我去看看”
-        h3 = int(self.db.conn.execute("SELECT COUNT(*) n FROM qq_group_messages WHERE group_id=? AND role='assistant' AND ts>?",
-                                      (gid, time.time() - 180)).fetchone()["n"])
-        if h3 >= 2:
-            return                                   # 35.2 P7 3 分钟里已经说了 2 条：占位这句不发（11-03 两次刷屏里都有它）
-        self.db.set(k, time.time())
-        text = ""
-        if self.gk(gid).get("agent_filler_gen", True) and goal:
-            used = list(self.db.get("agent_fillers_used") or [])[-6:]
-            p = self.brain.persona
-            side = rollout.on(self.cfg, "side_persona")          # 42.0 排期：旁路上说的话也带她的口气（到日子才带）
-            voice = ""
-            if side and hasattr(self, "anchor"):
-                voice = "\n" + (self.v2_anchor(gid) if hasattr(self, "v2") and self.v2(gid) else self.anchor())
-            prompt = (f"你是群聊里的{p.name}（{(p.identity or '')[:40]}）。有人问你一件事，你要去查一下：{goal[:60]}。\n"
-                      f"最近的聊天：\n{self.transcript(gid, 4)}\n\n"
-                      "先在群里回他一句很短的话（4~12 个字），用你平时的口气，表示你去查 / 去看看；不要说结论、不要问问题、不要引号。"
-                      + (f"别和这些一样：{'、'.join(used)}。" if used else "") + "只输出这一句。" + voice)
-            try:
-                out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="gate",
-                                                                 temperature=0.9, max_tokens=30), 6)
-                out = re.sub(r"^[“\"']|[”\"']$", "", (out or "").strip().splitlines()[0] if (out or "").strip() else "")
-                if 2 <= len(out) <= 20 and not re.search(r"[？?]|作为|AI|助手|手机|相册", out):     # 35.2 P7 别编“查查手机”
-                    text = out
-                if text and hasattr(self, "side_line_ok") and not self.side_line_ok(gid, text):   # 42.0 底线规则现在就过（链接、自称 AI……）
-                    log.info("群 %s：先回的那句没过发前检查，换成现成的（%s）", gid, text)
-                    text = ""
-            except Exception as e:  # noqa: BLE001
-                log.info("先回一句没写出来：%s", e)
-            if text:
-                self.db.set("agent_fillers_used", (used + [text])[-6:])
-        text = text or random.choice(P.FILLERS)
-        try:
-            from aigroup.onebot import text_seg
-            mid = await self.ob.send_group(gid, [text_seg(text)])
-            self._record(gid, self.ob.self_id or 0, self.brain.persona.name, text, mid, role="assistant")
-            if hasattr(self, "note_sent"):               # 25.0 先回的这句也是答应：记一笔，查完给了结果就销账
-                self.note_sent(gid, [text], question=goal)
-        except Exception as e:  # noqa: BLE001
-            log.info("群 %s：“等我看看”没发出去：%s", gid, e)
-
     def _said_note(self, gid: int, text: str) -> str:
         """31.2 她今天在群里说过的、和这次要查的有关的判断 / 比分 / 押注：查的时候对着看，别前后矛盾
         （10-29 17:14 说“UR 被 TEC 2-0 扫了”，18:25 又说“TEC 这届没查到比赛”）。"""
         if not self.gk(gid).get("research_said_today", True) or not hasattr(self, "claims_today"):
             return ""
-        from aigroup.chat.checks import content_terms
+        from aigroup.chat.address import content_terms
         want = content_terms(text)
         rel = [x for x in self.claims_today(gid, 20) if content_terms(x[6:]) & want][-6:]
         if not rel:
@@ -952,9 +959,8 @@ class AgentMixin:
         if tb is None:
             from aigroup.agent.tools import Toolbox
             tb = self._toolbox = Toolbox(self.cfg, self.links, self.web, where=getattr(self, "where", None),
-                                         tz=self.cfg.tz, video_cache=lambda bv: self.db.get(f"qq_video_{bv}"))
+                                         tz=self.cfg.tz, video_cache=lambda bv: self.db.get(f"qq_video_{bv}"), reader=getattr(self, "reader", None))
         return tb
-
 
     async def _agent_recall(self, gid: int, q: str) -> str:
         out = []
@@ -976,3 +982,55 @@ class AgentMixin:
                                                      f"（{datetime.fromtimestamp(e['ts'], self.cfg.tz):%Y-%m-%d}）"
                                                      for e in es))
         return "\n".join(out) or "（没想起来相关的）"
+
+    # ================= 顺手搜一下（没开研究员时）、搜到的记下来 =================
+    async def web_block(self, gid: int, texts: list[str], mentioned: bool) -> str:
+        """这一批消息里有她得先查一下的事：搜一搜，返回给她看的一段（不用查就是空）。"""
+        if not self.g.get("web_search", True) or getattr(self, "web", None) is None or not self.web.enabled:
+            return ""
+        recent = [t for t in texts if t][-4:]
+        joined = "\n".join(recent)
+        if not ASK_RE.search(joined):
+            return ""
+        if not self._allow("search", int(self.g.get("search_per_hour", 12))):
+            log.info("群 %s：这小时搜得够多了，先不搜", gid)
+            return ""
+        query = ""
+        try:
+            raw = await self.brain.llm.chat([{"role": "user", "content": DECIDE_PROMPT + joined[-600:]}],
+                                            role="helper", json_mode=True, max_tokens=80, temperature=0.2, asked=True)
+            from aigroup.chat.plan import lenient_json
+            d = lenient_json(raw) or {}
+            if not d.get("need"):
+                return ""
+            query = str(d.get("query") or "").strip()[:40]
+        except Exception as e:  # noqa: BLE001
+            log.info("判断要不要搜失败：%s", e)
+        if not query:
+            query = clean_query(recent[-1], list(self.aliases))
+        if len(query) < 2:
+            return ""
+        res = await self.web.search(query)
+        if not res:
+            return ""
+        if self.g.get("remember_web", True):
+            self._spawn(self.learn(gid, query, res))
+        return self.web.block(query, res)
+
+    async def learn(self, gid: int, query: str, results: list[dict]):
+        """把搜到的整理成一条“知道的事”存起来。"""
+        if getattr(self, "knowledge", None) is None:
+            return
+        body = outside_list(results, 5)
+        try:
+            raw = await self.brain.llm.chat([{"role": "user", "content": LEARN_PROMPT % (query, body)}],
+                                            role="helper", json_mode=True, max_tokens=200, temperature=0.2,
+                                            background=True)
+            from aigroup.chat.plan import lenient_json
+            d = lenient_json(raw) or {}
+            kid = self.knowledge.add(gid, str(d.get("topic") or query), list(d.get("keys") or []),
+                                     str(d.get("summary") or ""), "search", query)
+            if kid:
+                log.info("群 %s：记住了「%s」", gid, d.get("topic") or query)
+        except Exception as e:  # noqa: BLE001
+            log.info("整理搜到的东西失败：%s", e)

@@ -50,7 +50,6 @@ def pieces(text: str) -> set[str]:
 
 class Eraser:
     """mine / others：他的、别人的名字。said / heard：他说过的、别人说过的话（整条消息）；两边都说过的不算他的。"""
-
     def __init__(self, uid: int, mine: list[str], others: list[str], said=(), heard=()):
         self.uid = int(uid)
         self.typed = {w for w in (own_words(x).strip(EDGE) for x in said) if w}

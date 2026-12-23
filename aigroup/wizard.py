@@ -140,6 +140,7 @@ def new_persona_from_template(root: Path = ROOT) -> dict:
             text = text.replace("name: 小满 ", f"name: {name} ", 1).replace("小满：", f"{name}：")
         dst.write_text(text, encoding="utf-8")
     say(True, f"写好了 {dst}：里面是示例内容，记得把身份、性格、说话方式、对话示例都改成你自己的角色（改完重启她生效）")
+    print("  示例里 ai_open 是开着的：群友问起，她会大方承认自己是 AI。拉她进群前，也先在群里说一声。")
     try:
         if sys.platform == "win32":
             os.startfile(str(dst))                     # noqa: S606

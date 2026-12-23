@@ -2,12 +2,13 @@
 
 40.1 有 404 个设置、208 个能在小屋里改的。41.0 加了 9 个（回应分五种、刚才聊了啥、看文件两个、探索槽、先问一句、
 复核后备、长截图切块、视频一帧一张），同时并掉了 11 个从来没人关过的旧开关、把 7 个数写成了常量——合起来比 40.1 少。
+43.0 又少了 6 个：点表情、拍回去、按安排改签名（微信上都做不到），还有三个早就没有代码在读的。
 以后要加一个开关，先删一个（或者把一个没人调过的数改成常量），再改这里的数。
 """
 from aigroup.chat.settings import DEFAULTS, KNOBS
 
-MAX_DEFAULTS = 402
-MAX_KNOBS = 208
+MAX_DEFAULTS = 396
+MAX_KNOBS = 207
 
 GONE = ("v33_emotions", "lore_v2", "admit_one_bubble", "typo_fix_chance", "label_nb_min_acc", "tier_close_calls", "empty_pen",
         "example_k", "critic_v2", "rewrite_minimal", "hard_rules")

@@ -92,7 +92,6 @@ def file_users(paths: list[str | os.PathLike]) -> list[int] | None:
 
 class ProcMem:
     """只读打开一个进程的内存：和 keys.ProcMem（Windows）同样的 regions() / read() / close()。"""
-
     def __init__(self, pid: int):
         self.pid = pid
         try:
@@ -205,7 +204,6 @@ def windows(opts: dict) -> list[dict]:
 
 class XSender:
     """和 wxui.Sender 一样的接口：paste_send(群名, 文字 / 文件)。"""
-
     def __init__(self, opts: dict | None = None):
         o = dict(opts or {})
         self.opts = o

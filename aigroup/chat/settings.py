@@ -36,7 +36,6 @@ DEFAULTS = {
     "notice_delay": [5, 40],       # 没人叫她、她想插话：刷到群消息要多久
     "busy_delay_minutes": [1, 2],  # 她正忙（上课 / 上班……）时被叫到：过几分钟偷空回
     "repeat_chance": 0.5,          # 群里在复读时她跟着复读的概率
-    "react_chance": 0.0,           # 不说话时给那条消息点个表情的概率（微信没有这个功能，保持 0）
     "welcome_chance": 0.7,         # 新人进群欢迎一下
     "night_catch_up": True,        # 免打扰时段被叫到：第二天早上补一句
     "similar_threshold": 0.75,     # 和她最近说过的话这么像就不发
@@ -60,8 +59,6 @@ DEFAULTS = {
     "lore": True,                  # 群梗词条（聊到关键词才告诉她这个梗的意思，带冷却）
     "mood": True,                  # 持续的心情（被夸、被怼、没人理会影响一阵子）
     "human_latency": True,         # 按这个群群友自己的回复间隔来定她“看到消息”要多久
-    "poke_back_chance": 0.0,       # 被拍了，拍回去的概率（微信版做不到，保持 0）
-    "update_signature": False,     # 按今天的安排改签名（微信版做不到，保持关）
     # —— 3.0 ——
     "catch_up": True,              # 接上微信后补上她不在时群里说的话（重启、关机、微信没开期间；直接从本地库里读）
     "catch_up_count": 200,         # 每个群往回最多补多少条
@@ -244,7 +241,7 @@ DEFAULTS = {
     "burst_send_check": True,        # 31.2 发之前再数一遍最近 3 分钟她发了几条，合起来别超过 burst_3min_cap
     "burst_3min_cap": 3,             # 31.2 3 分钟最多几条（日报里 3 分钟 ≥4 条算刷屏）
     "backlog_reply_minutes": 30,     # 31.2 掉线 / 重启回来：比这更早的群消息只看不回（问她事情的除外）
-    "hush_minutes": 10,              # 群里有人嫌她（“你为什么要回答两次”“？”连着两次）或她自己说了“闭嘴”：这么多分钟只回叫到她的
+    "hush_minutes": 10,              # 群里有人嫌她（“你为什么说两遍啊”“？”连着两次）或她自己说了“闭嘴”：这么多分钟只回叫到她的
     "check_answered": "on",          # 23.1 这条群友消息她已经回过了，没被叫到又去回一次
     "check_catchphrase": "on",       # 23.1 她自己的一个说法今天已经用了两次
     # ---- 23.2 10-23 日报的问题 ----
@@ -252,7 +249,6 @@ DEFAULTS = {
     "check_seen_missing": "on",      # 30.2 群友说“原文在这”但她没收到东西，却说“我看了”
     # ---- 23.3 被纠正先认错、统一发前自检 ----
     "day_lookup": True,              # 24.0 聊天里提到某一天（昨天、周五那次、10-23），把那天群里的事给她
-    "human_examples": True,          # 24.0 给她看这个群以前碰到类似的话，群友是怎么接的（学口吻，不照抄）
     "dry_run": False,                # 24.0 演练：什么都不真发，只记进发送账本（测新版本用）
     "send_per_day": 300,             # 24.0 每个群每天最多发多少条（所有路一起算，防止哪里出循环刷屏）
     "agent_prefilter": True,         # 24.0 “想一想”之前先用规则筛（没有问句、时间、数字、比赛、链接这类信号就不调）
@@ -278,8 +274,8 @@ DEFAULTS = {
     "speaker_call": True,            # 聊天记录每一行写“称呼（群名片）”：别把 A 的话安到 B 头上
     "check_stale_ask": "on",         # 23.2 大家在聊 A，她突然追问之前的事 B（“老大那文档发了没”）
     "check_misattrib": "on",         # 25.0 点名“X 你……”，那句关键的话却是别人刚说的（接错人）
-    "check_critic": "on",            # 23.3 统一发前自检：便宜模型拿着 checks.FAILURE_MODES 看一遍（正则都没命中时才问）
-    "critic_per_hour": 30,           # 23.3 自检每小时最多问几次
+    "check_critic": "on",            # 38.3 起是“裁判”：写好的几句拿给便宜模型，对着毛病清单挑一句；off = 只靠规则挑
+    "critic_per_hour": 30,           # 裁判每小时最多问几次
     "topic_watch": True,             # 30.0 群里这几天一直在聊、还会有新进展的事：每天 10 点后各查一次最新进展，记进账本
     "topic_watch_max": 2,            # 30.0 每天最多跟进几件
     "serious_keep_full": True,      # 30.1 被叫到 / 查过资料时不按条数挑短的（短的常常是压缩成评语的版本）
@@ -323,7 +319,6 @@ DEFAULTS = {
     "admins": [],                    # 除了把她拉进群的人（owner_id），还有谁能发 /stop（填群友的 id）
     # ---- 35.2 11-03 日报 P1～P8 ----
     "hush_all_paths": True,          # P1 安静期里所有主动开口（提醒、跟进、想念、分享、等等再说）都不说，发出前再查一次；小屋手动点的除外
-    "blocked_topic_minutes": 15,     # P1 发前检查判过“不说”的话：这么多分钟里同一个意思（换个说法、加个称呼）也不说
     "fav_name_public": False,        # P2 群里别人也在聊时，把“偏心的那个称呼”换成群里大家的叫法（False = 换）；想念 @、半夜被叫醒照旧
     "sticker_in_bubbles": True,      # P2 表情包也算一条：文字已经 max_bubbles 条就不再配表情包；3 分钟数条数也算上
     "late_news_check": True,         # P3 写稿那几十秒里她在回的人又说了话：发出前重新看（被叫到重想一次，没被叫到就不说）
@@ -386,7 +381,7 @@ DEFAULTS = {
     "deep_searches": 60,             # 一次调研最多搜几次（几个研究员平分，各自不超过自己那份）
     "deep_pages": 24,                # 一次调研最多打开几个网页 / 帖子 / 视频（同上）
     "deep_write_seconds": 70,        # 留给写报告的秒数（子研究员到这个点之前得交卷）
-    "deep_write_thinking": True,     # 写报告那一步开思考模式
+    "deep_write_thinking": False,    # 写报告那一步开不开思考：12-24 五道题比过，开了多等 48 秒，评委五道全判平、该提到的都是 96% → 不开
     "deep_image": True,              # 完整报告画成一张长图发出来（她不发链接）；关掉 = 只在群里说几句
     "deep_bubbles": 4,               # 交结果时这一轮最多几条
     "deep_len_max": 220,             # 交结果时这一轮合起来超过这么多字才算太长
@@ -413,7 +408,6 @@ DEFAULTS = {
     "social_read_speak": "shadow",   # A1 被纠正 / 有她没答的追问时没过门槛也放行：shadow 只记录，on 放行
     "social_read_per_hour": 60,      # A1 局面判断每小时最多问几次
     "hush_no_retort": True,          # 冲她的那句就是“闭嘴 / 嫌她”：不回嘴（问了正经问题才认一句再答）
-    "critic_enforce": [4, 5, 19, 21, 24],  # A2 自检整体是影子时，这几条毛病照样拦（4 被纠正还顶嘴、5 没依据的数字当事实、19 说教 / 吐槽时说风凉话（36.2）、21 答非所问、24 拿别人难过的事开涮（36.3））
     "media_first_comment": True,     # A4 群友发图 / 位置 / 视频 / 链接没问她：看不清的不点评，一小时最多主动点评一次
     "media_comment_minutes": 60,
     "cold_streak_n": 2,              # A4 主动说的连着这么多次没人接：门槛 + cold_streak_bump，有人接住就清零（0 关）
@@ -450,8 +444,8 @@ DEFAULTS = {
     "own_mentions": True,            # 5 有人问她推荐 / 看法：把他两小时里自己提过的事列给她
 }
 
-# 渠道不一样、默认值不一样的几个（QQ 能点表情、能戳一戳，补消息少补一点；微信做不到点表情和戳）
-CHANNEL_DEFAULTS = {"qq": {"react_chance": 0.08, "poke_back_chance": 0.4, "catch_up_count": 80}, "wechat": {}}
+# 渠道不一样、默认值不一样的几个（QQ 补消息少补一点）
+CHANNEL_DEFAULTS = {"qq": {"catch_up_count": 80}, "wechat": {}}
 
 
 def defaults_for(channel: str | None) -> dict:
@@ -462,7 +456,9 @@ DEAD_KNOBS = ("interject_chance", "owner_chance", "interest_boost", "question_bo
               "ai_voice_chance", "ai_voice_character",
               "check_source_gate", "check_self_consistency", "check_template", "check_time_sense", "check_tease_risk", "check_responsive", "check_room_read", "check_other_claims", "check_disputed", "check_image_guess", "check_media_claim", "check_pushback", "check_self_repeat", "check_self_like",
               "self_score", "self_score_min", "appraise", "appraise_enforce", "ablate_rate", "self_like_threshold",
-              "prefer_short", "drop_bad_bubble", "check_parallel", "pick_clean")   # 4.3 语音去掉了；38.3 多写几句挑一句以后用不着后四个
+              "prefer_short", "drop_bad_bubble", "check_parallel", "pick_clean",   # 4.3 语音去掉了；38.3 多写几句挑一句以后用不着后四个
+              "react_chance", "poke_back_chance", "update_signature",       # 43.0 微信上做不到的三样：点表情、拍回去、改签名
+              "critic_enforce", "human_examples", "blocked_topic_minutes")   # 43.0 38.3 起没有代码在读的三个
 
 # 小屋里能调的“性格开关”：键 → (标签, 类型, 最小, 最大, 步长, 说明)
 KNOBS = {
@@ -509,7 +505,7 @@ KNOBS = {
     "read_turn": ("先读懂再接", "bool", None, None, None, "26.0 接话前先读一遍最新几句：实际意思、语气、里面的梗"),
     "meme_lookup": ("不懂的梗去查", "bool", None, None, None, "26.0 拿不准的梗搜“X 是什么梗”，查到的记进黑话表"),
     "meme_sure": ("读懂时梗的把握要求", "float", 0.5, 0.95, 0.05, "低于这个的梗提醒她别硬接；按抽查会自动调"),
-    "check_critic": ("统一自检", "str", None, None, None, "拦：不过关的不发；只记录：照发，只记一笔；按抽查会自动调"),
+    "check_critic": ("裁判挑句子", "str", None, None, None, "写好的几句拿给便宜模型，对着毛病清单挑一句；关了就只靠规则挑"),
     "topic_watch": ("每天跟进群里在聊的事", "bool", None, None, None, "30.0 每天 10 点后查一次最新进展"),
     "mood": ("持续的心情", "bool", None, None, None, "被夸、被怼、没人理会影响她一阵子（半衰期 2 小时）"),
     "human_latency": ("按群友的节奏回", "bool", None, None, None, "从这个群群友自己的回复间隔里抽“看到消息”要多久"),
@@ -557,7 +553,7 @@ KNOBS = {
     "burst_send_check": ("发之前再数一遍", "bool", None, None, None, "31.2 想的时候她可能已经发了别的：3 分钟合起来别超过上限"),
     "burst_3min_cap": ("3 分钟最多几条", "int", 1, 10, 1, "31.2 被叫到至少留 1 条"),
     "backlog_reply_minutes": ("掉线回来多久以前的只看不回", "int", 0, 600, 5, "31.2 问她事情的除外；0 = 都可能回"),
-    "hush_minutes": ("被嫌话多后安静几分钟", "int", 0, 120, 5, "23.1 有人说“你为什么要回答两次”、连着两个“？”、或她自己说了“闭嘴”"),
+    "hush_minutes": ("被嫌话多后安静几分钟", "int", 0, 120, 5, "23.1 有人说“你为什么说两遍啊”、连着两个“？”、或她自己说了“闭嘴”"),
     "open_question_minutes": ("问了大家多久内的回答算在回她（分钟）", "int", 1, 60, 1, "她问“中午吃啥”这种没点名的，有人回就接住"),
     "no_repeat_today": ("今天说过的不再说", "bool", None, None, None, "同样的意思、梗、安排里的事，一天只主动说一次"),
     "no_monologue": ("没人理不追发", "bool", None, None, None, "她上一句还没人接时，不主动冒泡、分享"),
@@ -571,7 +567,6 @@ KNOBS = {
     "borderline_band": ("离阈值多近算擦边", "float", 0, 0.3, 0.01, ""),
     "person_card": ("人卡", "bool", None, None, None, "在聊的人合成一张 ≤120 字的卡，代替分散的四段"),
     "day_lookup": ("提到哪天就回查那天", "bool", None, None, None, "有人说“昨天”“周五那次”“10-23”时，把那天的群日报和记下的事给她，免得记混日子"),
-    "human_examples": ("参考群友的接法", "bool", None, None, None, "以前群里有人说过类似的话，下一个群友是怎么接的，给她学口吻（不照抄）"),
     "dry_run": ("演练（不真发）", "bool", None, None, None, "打开后她照常想、照常“说”，但什么都不发进群，只记进发送账本；测新版本用"),
     "send_per_day": ("每天最多发几条", "int", 0, 2000, 10, "所有路一起算（接话、冒泡、分享、提醒、表情包）；0 = 不限"),
     "roster_chars": ("“群里的人”最多多少字", "int", 0, 20000, 100, "32.0 超了从后往前去掉不常说话的人（每个人的画像本来就有 1300 字上限）；0 = 不限"),
@@ -694,7 +689,7 @@ KNOB_CHOICES = {
     "policy_style": (("40", "40.0 的说法"), ("39", "39.x 的原文")),
     "cand_style": (("angles", "换角度写"), ("classic", "接内容 / 接梗 / 最短的（38.3）")),
     "len_unit": (("turn", "一轮合起来比"), ("bubble", "一条比一条（39.x）")),
-    "check_critic": (("on", "拦"), ("shadow", "只记录"), ("off", "关")),
+    "check_critic": (("on", "开"), ("off", "关")),
     "listener_mode": (("auto", "先记录，够准了自动接管"), ("on", "直接管"), ("shadow", "只记录"), ("off", "不用")),
 }
 

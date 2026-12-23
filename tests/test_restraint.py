@@ -4,10 +4,10 @@ import asyncio
 import time
 
 from aigroup.chat.settings import DEFAULTS
-from aigroup.chat.social import SocialMixin
+from aigroup.chat.restraint import RestraintMixin
 from aigroup.chat.restraint import cn_values, is_filler, price_mentions, unsourced_prices
 
-from conftest import FRIEND, FRIEND2, GROUP, OWNER, _gc
+from conftest import FRIEND, FRIEND2, GROUP, OWNER, _gc, noon
 
 
 def _rec(gc, uid, name, text, ts, role="user"):
@@ -30,18 +30,18 @@ def test_defaults():
 
 
 def test_hush_words():
-    for t in ("你 小嘴巴 闭起来", "嘴闭上"):
-        assert SocialMixin.QUIET.search(t)
+    for t in ("你的嘴 先闭上", "嘴闭上"):
+        assert RestraintMixin.QUIET.search(t)
     for t in ("闭起来眼睛", "把眼睛闭上"):
-        assert not SocialMixin.QUIET.search(t)
+        assert not RestraintMixin.QUIET.search(t)
     for t in ("神了……", "还发表情包", "部署啥"):
-        assert SocialMixin.HUH.search(t)
+        assert RestraintMixin.HUH.search(t)
     for t in ("神了这个", "吃啥好呢今天"):
-        assert not SocialMixin.HUH.search(t)
+        assert not RestraintMixin.HUH.search(t)
 
 
 def test_hush_blocks_must_paths(cfg, brain):
-    gc, ob = _gc(cfg, brain, reply="几点了，说好的部署呢", quality_check=False)
+    gc, ob = _gc(cfg, brain, reply="都几点了，说好的水龙头呢", quality_check=False)
     gc.hush(GROUP, "她自己说了先不说")
     assert _speak(gc, must=True) is False                   # 提醒、跟进、想念这些 must 的也不说
     assert not ob.sent
@@ -53,15 +53,6 @@ def test_hush_still_answers_mention(cfg, brain):
     gc, ob = _gc(cfg, brain, reply="在呢", quality_check=False)
     gc.hush(GROUP, "有人嫌话多")
     assert _speak(gc, mentioned=True, why=None, who="阿王") is True
-
-
-def test_blocked_topic_again(cfg, brain):
-    gc, ob = _gc(cfg, brain, reply="老张，几点了，说好的部署呢", quality_check=False)
-    gc.note_blocked(GROUP, "几点了，说好的部署呢")
-    assert gc.blocked_again(GROUP, ["老张，几点了，说好的部署呢"])
-    assert not gc.blocked_again(GROUP, ["今天中午吃啥"])
-    assert _speak(gc, must=True) is False
-    assert not ob.sent
 
 
 def test_public_names(cfg, brain):
@@ -89,7 +80,7 @@ def test_at_other(cfg, brain):
 
 def test_budget_window(cfg, brain):
     gc, _ = _gc(cfg, brain, unprompted_per_day=30, budget_mode="hard")
-    now = time.time()
+    now = noon()
     assert gc.budget_left(GROUP, now) == ""
     for i in range(11):
         gc.db.conn.execute("INSERT INTO qq_reply_effect(ts, group_id, mentioned, text) VALUES (?,?,0,?)", (now - 600 - i, GROUP, "x"))
@@ -104,8 +95,8 @@ def test_budget_window(cfg, brain):
 def test_prices():
     assert cn_values("八十") == {80} and cn_values("六七十") == {60, 70} and cn_values("两三百") == {200, 300}
     assert cn_values("二十五") == {25} and cn_values("120") == {120}
-    ctx = "[图片：5%咖啡因眼部精华液 双11 页面]"
-    assert unsourced_prices("选图二，三十毫升八十上下", ctx, ctx) == ["八十上下"]
+    ctx = "[图片：便携榨汁杯 满减15% 双11 页面]"
+    assert unsourced_prices("选图二，小杯的八十上下", ctx, ctx) == ["八十上下"]
     assert unsourced_prices("到手 79 块", "到手价 79元") == []
     assert unsourced_prices("大概八十块", "到手价 79元") == []
     assert price_mentions("我们有三百个人", "双11") == []
@@ -113,14 +104,14 @@ def test_prices():
 
 
 def test_filler():
-    for t in ("我查查手机哈", "我找找看，等我一下", "等我一下", "稍等"):
+    for t in ("我翻翻手机哈", "我翻翻看，等我一下", "等我一下", "稍等"):
         assert is_filler(t), t
     for t in ("我看是第二个", "我查了，是第二个", "看看这个价"):
         assert not is_filler(t), t
 
 
 def test_filler_dropped_next_to_content(cfg, brain):
-    gc, ob = _gc(cfg, brain, reply="我找找看，等我一下|||选第二个，咖啡因那款", quality_check=False, merge_bubbles=False,
+    gc, ob = _gc(cfg, brain, reply="我翻翻看，等我一下|||选第二个，杯口大的那款", quality_check=False, merge_bubbles=False,
                  max_bubbles=3)
     assert _speak(gc, mentioned=True, why=None, who="阿王") is True
     texts = [s["data"]["text"] for _, segs in ob.sent for s in segs if s["type"] == "text"]

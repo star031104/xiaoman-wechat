@@ -8,6 +8,7 @@
     python scripts/deep_eval.py --home home/wechat --bank            # 41.0 题库（tests/group/deep_questions.yaml 的 20 道题）一道一道跑，存基线
     python scripts/deep_eval.py --home home/wechat --bank 5 --tag 41.0   # 每类只跑第一道（抽 5 道）；结果名字里带 41.0
     python scripts/deep_eval.py --home home/wechat --bank --no-gap --tag 42.0-nogap    # 42.0 不补查的那一边（和带补查的比）
+    python scripts/deep_eval.py --home home/wechat --bank 5 --tag 定题开思考 --thinking deep_plan=high     # 43.0 换某一步的思考档再跑一遍
     python scripts/deep_eval.py --home home/wechat --compare 甲.json 乙.json           # 两次题库结果并排看；加 --judge 再让模型两两比报告（正反各比一次）
 42.0 题库每道题多记：好报告该提到的点提到了几个（题库里 must 写的，地板不是天花板）、补查派了几个人 / 补回几条发现、
 来源来自几个站、几条要点有两个以上的来源撑着、写报告时被核对删掉的要点占多少（学 DeepResearch Bench 的两把尺子：内容 + 引用）。
@@ -349,6 +350,8 @@ async def run_bank(a, gc, gid, home: Path) -> int:
     print(f"42.0 加的：该提到的点提到了 {summ['coverage']:.0%}；" if summ["coverage"] is not None else "42.0 加的：", end="")
     print(f"两个以上来源撑着的要点占 {summ['multi_rate']:.0%}；写报告时被核对删掉的要点占 {summ['dropped_points_rate']:.0%}；"
           f"{summ['gap_runs']} 道补查了一轮（补回 {summ['gap_findings']} 条发现）")
+    summ["usd"] = round(float(gc.brain.llm.stats().get("usd", 0) or 0), 3)
+    print(f"花了约 ${summ['usd']}")
     from aigroup import __version__
     d = home / "data" / "deep_eval"
     d.mkdir(parents=True, exist_ok=True)
@@ -372,6 +375,7 @@ async def main():
     ap.add_argument("--chat", default="", help="当成群友 @ 她说了这句，整条路走一遍（只记不发）")
     ap.add_argument("--bank", nargs="?", type=int, const=0, default=None, help="跑题库；后面跟数字 = 只抽这么多道（各类轮着取）")
     ap.add_argument("--tag", default="", help="题库结果的文件名里带上这个（比如版本号）")
+    ap.add_argument("--thinking", nargs="*", default=[], help="43.0 这一次把某个用途的思考档换成别的，用途=档（比如 deep_plan=high）；只影响这一次")
     ap.add_argument("--no-gap", action="store_true", help="42.0 不补查那一轮（拿来和带补查的比）")
     ap.add_argument("--compare", nargs=2, default=None, metavar=("甲.json", "乙.json"), help="两次题库结果并排看")
     ap.add_argument("--judge", action="store_true", help="--compare 时再让模型两两比报告（正反各一次）")
@@ -423,6 +427,9 @@ async def main():
         ob.send_group, ob.call = send_group, call
         gc = GroupChat(cfg, brain, ob, 0, [ob.gid(g) for g in ob.groups], [])
         gid = sorted(gc.groups)[0]
+        for x in a.thinking:
+            use, _, eff = x.partition("=")
+            brain.llm.set_thinking(use, eff, save=False)
         kv = {}
         for x in a.set:
             k, _, v = x.partition("=")

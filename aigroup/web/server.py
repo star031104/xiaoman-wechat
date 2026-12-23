@@ -241,8 +241,10 @@ class GroupHome:
     async def usage(self, req):
         """42.1 功能台账：每项功能在这个群里近两周用过几次、一共几次、最近是哪天。"""
         from aigroup.eval import usage
+        from aigroup.core import looplag
         rows = await asyncio.to_thread(usage.view, self.db, self._gid(req), self.cfg.tz)
-        return web.json_response({"rows": rows, "say": usage.summary(rows), "quiet_days": usage.QUIET_DAYS})
+        return web.json_response({"rows": rows, "say": usage.summary(rows), "quiet_days": usage.QUIET_DAYS,
+                                  "lag": looplag.view(self.db)})
 
     async def page(self, req):
         from aigroup.eval import usage
@@ -257,7 +259,7 @@ class GroupHome:
         """38.7 首页两块：今天 / 这 7 天没被叫到的时刻她为什么没说；这 7 天复核打的分（和前 7 天比）。
         39.0 加主指标：主动开口被接住、而且没让人嫌的比例（这 7 天 / 前 7 天）。"""
         from aigroup.eval.metrics import main_metric
-        from aigroup.eval.weekview import audit_agree, clean, quality, silence, talk
+        from aigroup.eval.weekview import audit_agree, clean, early, quality, silence, talk
         gid = self._gid(req)
         now = self.brain.now().timestamp()
         day0, wk0 = self._day_start(0), now - 7 * 86400
@@ -271,7 +273,8 @@ class GroupHome:
                                   "main_prev": main_metric(self.db, gid, wk0 - 7 * 86400, wk0),
                                   "talk": talk(self.db, gid, wk0, now), "talk_prev": talk(self.db, gid, wk0 - 7 * 86400, wk0),
                                   # 42.0 她和群友的“干净度”并排、复核和改判的一致率
-                                  "clean": clean(self.db, gid, wk0, now), "audit": audit_agree(self.db, gid)})
+                                  "clean": clean(self.db, gid, wk0, now), "audit": audit_agree(self.db, gid),
+                                  "early": early(self.db, gid, wk0, now), "early_prev": early(self.db, gid, wk0 - 7 * 86400, wk0)})
 
     async def audit_next(self, req):
         from aigroup.eval.audit import next_items
@@ -862,6 +865,24 @@ class GroupHome:
                         "changed": json.dumps(v, ensure_ascii=False) != json.dumps(d, ensure_ascii=False)})
         return out
 
+    def _trend(self, gid: int, now: float, shares_all: list[dict]) -> list[dict]:
+        """近 7 天每天：群里几条、她几条、几个人接她的话、花了多少、查了几次、分享了几条。"""
+        trend = []
+        for i in range(6, -1, -1):
+            a, z = self._day_start(i), self._day_start(i - 1) if i else now + 1
+            r = self._q("SELECT SUM(role='user') u, SUM(role='assistant') her FROM qq_group_messages "
+                        "WHERE group_id=? AND ts>=? AND ts<?", (gid, a, z))[0]
+            u, her = r["u"] or 0, r["her"] or 0
+            day = datetime.fromtimestamp(a, self.cfg.tz)
+            lb = self._llm_brief(self._llm_day(f"{day:%Y-%m-%d}"))
+            trend.append({"day": f"{day:%m-%d}", "msgs": u, "her": her,
+                          "her_share": round(her / (u + her), 3) if u + her else None,
+                          "engaged_rate": self._engaged(gid, a, z)["rate"], "usd": lb["usd"],
+                          "cache_hit": lb["cache_hit"], "searches": lb["searches"],
+                          "shares": sum(1 for x in shares_all if a <= float(x.get("ts") or 0) < z
+                                        and x.get("kind") != "skip")})
+        return trend
+
     async def today(self, req):
         gc = self.gc
         if req.query.get("gid"):
@@ -897,22 +918,8 @@ class GroupHome:
             "v33": gc.v33_metrics(gid) if hasattr(gc, "v33_metrics") else {},          # 33.0 高光指标          # 32.0 提示词多大、“群里的人”截了多少
             "stopped": (float((gc.stopped(gid) or {}).get("until") or 0) or None) if hasattr(gc, "stopped") else None,
         }
-        trend = []
-        for i in range(6, -1, -1):
-            a, z = self._day_start(i), self._day_start(i - 1) if i else now + 1
-            r = self._q("SELECT SUM(role='user') u, SUM(role='assistant') her FROM qq_group_messages "
-                        "WHERE group_id=? AND ts>=? AND ts<?", (gid, a, z))[0]
-            u, her = r["u"] or 0, r["her"] or 0
-            day = datetime.fromtimestamp(a, self.cfg.tz)
-            lb = self._llm_brief(self._llm_day(f"{day:%Y-%m-%d}"))
-            trend.append({"day": f"{day:%m-%d}", "msgs": u, "her": her,
-                          "her_share": round(her / (u + her), 3) if u + her else None,
-                          "engaged_rate": self._engaged(gid, a, z)["rate"], "usd": lb["usd"],
-                          "cache_hit": lb["cache_hit"], "searches": lb["searches"],
-                          "shares": sum(1 for x in shares_all if a <= float(x.get("ts") or 0) < z
-                                        and x.get("kind") != "skip")})
         return web.json_response({
-            "gid": gid, "today": today, "trend": trend,
+            "gid": gid, "today": today, "trend": self._trend(gid, now, shares_all),
             "health": gc.health_issues() if hasattr(gc, "health_issues") else {},
             "effective": self._effective(gid),
         })

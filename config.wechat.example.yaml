@@ -36,7 +36,6 @@ quiet_hours: ""
 rollout: {}
 #  recall_wide: "2027-01-05"    # 回忆放开：想得起最早的聊天，想起来的那句带上前后两句
 #  prompt_slim: "2027-01-12"    # 提示词瘦身：下面 prompt_slim_drop 里列的几段不再带
-#  correct_wait: "2027-01-19"   # 纠错先等：想纠正别人说错的事，先等一两分钟看有没有人纠正
 #  side_persona: "2027-01-26"   # 旁路补人设：被叫到先回的那一句也带上她的口气
 prompt_slim_drop: []            # 回放对比里“去掉也不变差”的段名（scripts/replay_pick.py --ablate 给出来的）；prompt_slim 开了才用
 
@@ -128,7 +127,6 @@ wechat:
     notice_delay: [5, 40]        # 想插话时，刷到群消息要多久
     busy_delay_minutes: [1, 2]   # 她正在上课 / 上班时被叫到：几分钟后偷空回
     repeat_chance: 0.5           # 群里在复读时她跟着复读的概率
-    react_chance: 0              # 微信没有给消息点表情（保持 0）
     welcome_chance: 0.7          # 新人进群欢迎一下
     night_catch_up: true         # 免打扰时段被叫到先不回，早上补一句“才看到”
     # 2.0：
@@ -144,8 +142,6 @@ wechat:
     lore: true                   # 群梗词条：聊到关键词才告诉她这个梗的意思（提过以后一阵子不再提）
     mood: true                   # 持续的心情：被夸、被怼、没人理会影响一阵子
     human_latency: true          # 她“看到消息”要多久，按这个群群友自己的回复间隔来
-    poke_back_chance: 0          # 被拍了拍回去（微信版做不到，保持 0）
-    update_signature: false      # 按今天的安排改签名（微信版做不到）
     explore_rate: 0.02           # 本该不说时偶尔随机说一次，让每晚的重新拟合不偏
     # 20.0 / 20.1 / 20.2（小屋“性格开关”里也能调）：
     typing_abort: true           # 她主动说的那句还在打字、群里又说了好几句：这句不发了

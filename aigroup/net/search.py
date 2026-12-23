@@ -121,7 +121,6 @@ def text_dates(text: str, today) -> list[str]:
 
 class Bucket:
     """20.1 每个搜索引擎一个令牌桶：一轮并行好几个查询时排队取令牌，拿不到就等一下；超限（429）时整个引擎歇一会儿。"""
-
     def __init__(self, rate: float, burst: int | None = None):
         self.rate = max(0.1, float(rate))
         self.cap = float(burst or max(1, int(rate)))

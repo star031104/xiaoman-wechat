@@ -6,17 +6,16 @@
 - Beyond Recall（2026）：“他怎么想问题”的行为说明比只检索事实更能预测他的反应
 - When2Speak（2026）：该说没说（MIR）和不该说却说（FIR）分开量
 
-真实群聊里测出来的问题（2026-10-21 微信群）：群友回她“你够了，哪壶不开提哪壶”她没接；“AG 纪录片看哭”一天说两遍；
+真实群聊里测出来的问题（2026-10-21 微信群）：群友回她“你行了，专挑痛处戳”她没接；“又看剪辑看哭”一天说两遍；
 凌晨 1:42、5:16、6:40 群里没人也连着说；“桑拿鸡”主动提了两次；“消毒”叮嘱了三遍。
 """
 from __future__ import annotations
 
 import logging
-import re
 import time
 from datetime import datetime, timedelta
 
-from aigroup.chat.address import echo_today, plan_terms, shared_terms
+from aigroup.chat.address import echo_today, plan_terms
 
 log = logging.getLogger("aigroup.group")
 
@@ -37,91 +36,8 @@ SPEC_PROMPT = """你是{me}，在一个群里和大家聊天。下面是群友�
   "care": "他什么时候想要被关心、什么时候只想被损两句（一句话，看不出来就空）"}}"""
 
 
-# 21.0 她问大家的一句（没点名）：某一小句以问号或“啥 / 什么 / 吗 / 没 / 呢 / 哪 / 咋 / 多少”结尾
-_Q_END = re.compile(r"([？?]|啥|什么|吗|嘛|没|呢|几点|哪|哪儿|哪里|怎么样|咋样|咋了|多少|几个)$")
-
-
-class _OpenQ:
-    @staticmethod
-    def search(text: str) -> bool:
-        t = re.sub(r"\[[^\]]*\]", "", str(text or ""))
-        return any(_Q_END.search(c.strip()) for c in re.split(r"[，,。！!～~\s]+", t) if c.strip())
-
-
-OPEN_Q = _OpenQ()
-
-
 class HumaneMixin:
-    # ================= 19.1 搭话：别人在接她的话 =================
-    def bid_from(self, gid: int, uid: int, text: str, *, at_other: bool = False, reply_other: bool = False,
-                 now: float | None = None) -> str:
-        """这句是不是在接她的话（“搭话”）：
-        1) 她这几个小时里点过他（叫了他的名字、@ 他、回的就是他），这是他之后说的第一句；
-        2) 或者这句接了她刚说过的词（≥ 4 个字的共同片段），而且是这几个小时里第一次接；
-        3) 21.0 她刚问了大家一句（“中午吃啥”“赢了没”），这是 open_question_minutes 分钟里他说的第一句——在回答她。
-        返回她那句话的原文（是搭话）或 ""。@ 了别人、回复别人的不算。"""
-        g = self.gk(gid)
-        if not g.get("bids", True) or at_other or reply_other or not text or not str(text).strip():
-            return ""
-        if not re.sub(r"\[[^\]]*\]", "", str(text)).strip():
-            return ""          # 22.2 只发了一张图 / 一个表情包：不算在接她的话（10-23 一张价目表被当成接她，逼得她硬猜）
-        now = now or time.time()
-        hours = float(g.get("bid_hours", 3) or 3)
-        hers = self.db.conn.execute(
-            "SELECT id, ts, content FROM qq_group_messages WHERE group_id=? AND role='assistant' AND ts>? "
-            "ORDER BY id DESC LIMIT 8", (gid, now - hours * 3600)).fetchall()
-        if not hers:
-            return ""
-        st = self._st(gid)
-        done = st.__dict__.setdefault("bid_done", set())
-        names = self.names_of(gid, uid)
-        targeted = {round(float(r["ts"])) for r in self.db.conn.execute(
-            "SELECT ts FROM qq_reply_effect WHERE group_id=? AND target_uid=? AND ts>?",
-            (gid, uid, now - hours * 3600)).fetchall()}
-        for h in hers:
-            if h["id"] in done:
-                continue
-            content = str(h["content"] or "")
-            if content.startswith("[") and "：" not in content[:6]:
-                continue
-            said_since = int(self.db.conn.execute(
-                "SELECT COUNT(*) n FROM qq_group_messages WHERE group_id=? AND user_id=? AND role='user' AND ts>?",
-                (gid, uid, h["ts"])).fetchone()["n"])
-            called = any(n in content for n in names) or any(abs(t - float(h["ts"])) <= 120 for t in targeted)
-            if called and said_since == 0:
-                done.add(h["id"])
-                return content
-            if (said_since == 0 and now - float(h["ts"]) <= float(g.get("open_question_minutes", 10)) * 60
-                    and OPEN_Q.search(content)):
-                done.add(h["id"])
-                return content
-            if said_since <= 2 and len(re.sub(r"\s", "", text)) >= 3:
-                common = [w for w in shared_terms(text, [content], n=4)]
-                if common:
-                    done.add(h["id"])
-                    return content
-        return ""
-
     # ================= 19.1 她今天说过的 =================
-    def her_today(self, gid: int | None = None, now=None) -> list[dict]:
-        """她今天说过的话（gid 为空：所有群一起，人是同一个）。"""
-        now = now or self.brain.now()
-        # 30.2 “今天”从早上 5 点算（夜里聊到一两点还是同一天；以前 0 点一过梗和叮嘱就清零，23:50 说过的 0:05 又来一遍）
-        h = int(self.gk(gid).get("day_start_hour", 5) if gid is not None else 5)
-        start = now.replace(hour=h, minute=0, second=0, microsecond=0)
-        if now < start:
-            from datetime import timedelta
-            start -= timedelta(days=1)
-        t0 = start.timestamp()
-        q = "SELECT id, ts, group_id, content FROM qq_group_messages WHERE role='assistant' AND ts>=?"
-        args: list = [t0]
-        if gid is not None:
-            q += " AND group_id=?"
-            args.append(gid)
-        return [dict(r) for r in self.db.conn.execute(q + " ORDER BY id", args).fetchall()]
-
-    def today_lines(self, gid: int | None = None) -> list[str]:
-        return [str(r["content"] or "") for r in self.her_today(gid) if r["content"] and not str(r["content"]).startswith("[表情包")]
 
     def today_block(self, gid: int) -> str:
         """提示词里的一段：她今天在这个群早些时候说过的（聊天记录里看不到的那些），和今天已经主动提过的安排里的事。"""
@@ -296,15 +212,6 @@ class HumaneMixin:
         return {"days": days, "labels": len(lab), "mir": mir, "fir": fir, "bids": len(bids), "bids_caught": caught,
                 "bid_rate": round(caught / len(bids), 3) if bids else None, "repeats": rep, "monologues": mono,
                 "her_msgs": len(rows)}
-
-    def note_bid(self, gid: int, who: str, her: str, answered: bool | None = None):
-        """记一次搭话（小屋“像人的指标”里算接住率）；answered=None 表示刚记下，说完以后补成 True / False。"""
-        log_ = list(self.db.get(f"qq_bids_{gid}") or [])
-        if answered is None:
-            log_.append({"ts": time.time(), "who": who, "her": str(her)[:40], "answered": False})
-        elif log_:
-            log_[-1]["answered"] = bool(answered)
-        self.db.set(f"qq_bids_{gid}", log_[-200:])
 
     # ================= 20.0 长对话评测（CharacterBench 的维度，从一整段聊天的后半段看） =================
     async def long_judge(self, days: float = 7, window: int = 50) -> dict:

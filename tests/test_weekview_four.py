@@ -51,6 +51,29 @@ def test_bursts_counts_runs(cfg, brain):
     assert b == {"runs": 4, "one": 2, "two": 1, "three_up": 1, "max": 3}
 
 
+def test_early_means_he_was_still_typing(cfg, brain):
+    from conftest import FRIEND2
+    gc, _ = _gc(cfg, brain)
+    t = time.time() - 9000
+    _say(gc, "我跟你们说", t, role="user")
+    a = _say(gc, "说啥", t + 5)                                          # 他还没说完：说早了
+    _say(gc, "昨天那家店关门了", t + 8, role="user")
+    _say(gc, "真的假的", t + 20)
+    _say(gc, "真的", t + 40, role="user")                                # 20 秒后才接：是看完她的再回的
+    _say(gc, "可惜了", t + 50)
+    _say(gc, "我也路过了", t + 52, role="user", uid=FRIEND2)              # 别人插的话，不是她在接的那个人
+    _say(gc, "下回换一家", t + 4000)                                     # 隔了一个多小时，不是在接谁的话
+    _say(gc, "在", t + 4002, role="user", uid=FRIEND2)
+    e = W.early(gc.db, GROUP, t - 1, t + 9000)
+    assert e == {"n": 3, "early": 1, "ids": [e["ids"][0]]} and gc.db.conn.execute(
+        "SELECT content FROM qq_group_messages WHERE id=?", (e["ids"][0],)).fetchone()[0] == "说啥" and a
+
+
+def test_early_tag_is_allowed_and_does_not_change_the_ruler():
+    from aigroup.memory.review import RUBRIC, SCORE_TAGS
+    assert "说早了" in SCORE_TAGS and RUBRIC == "40.0"                    # 只记数，分照旧打：均分前后还能比
+
+
 def test_four_numbers(cfg, brain):
     from aigroup.memory.review import ensure_schema
     gc, _ = _gc(cfg, brain)
@@ -70,4 +93,4 @@ def test_four_numbers(cfg, brain):
     assert (f["main_good"], f["main_done"], f["main_rate"]) == (1, 1, 1.0)
     assert f["called"] == 1 and (f["empty"], f["judged"], f["empty_rate"]) == (1, 2, 0.5)
     assert f["adds_avg"] == 2.0 and f["rubric"] == "40.0" and f["bursts"]["runs"] == 1
-    assert f["moments"] == {"open": 1, "chat": 1}
+    assert f["moments"] == {"open": 1, "chat": 1} and f["early"] == {"n": 1, "early": 0, "ids": []}

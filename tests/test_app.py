@@ -42,6 +42,7 @@ def test_check_and_lock(tmp_path, monkeypatch):
     from aigroup.core.config import load_config
     monkeypatch.setattr(app.sys, "platform", "win32")
     c = load_config(tmp_path / "none.yaml")
+    c["persona_file"] = "persona/还没写.md"
     assert any("人设" in p for p in check(c))                                          # 还没写人设
     c["persona_file"] = "persona/template.md"
     assert any("groups" in p for p in check(c))

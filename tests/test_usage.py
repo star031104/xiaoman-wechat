@@ -30,6 +30,11 @@ def _say(gc, text, ts=None):
     return gc._record(GROUP, FRIEND, "小王", text, int(time.time() * 1000) % 10**9, ts=ts)
 
 
+def _to_her(gc, text):
+    rid = _say(gc, text)
+    gc.db.conn.execute("UPDATE qq_group_messages SET to_her=1 WHERE id=?", (rid,))
+
+
 # 每一项：用它真会走的那段代码（能走的话）留一条痕迹
 def _file(gc):
     rid = _say(gc, "[文件:周报.pdf（你没打开看）]")
@@ -86,7 +91,7 @@ MAKE = {
     "join": lambda gc: gc.note_effect(GROUP, None, False, FRIEND, [1], "在", time.time()),
     "sticker": lambda gc: gc._action(GROUP, "sticker", "", True),
     "hush": lambda gc: gc.hush(GROUP, "有人嫌话多"),
-    "optout": lambda gc: _say(gc, "小满别理我"),
+    "optout": lambda gc: _to_her(gc, "小满别理我"),
     "image": _image,
     "tall": lambda gc: _image(gc, tall=True),
     "link": _link,
@@ -171,6 +176,22 @@ def test_quiet_for_two_weeks_is_flagged(gc):
     assert s.startswith("33 项功能，近两周用过") and "两周没动静的 1 项" in s
 
 
+def test_switched_off_is_not_the_same_as_nobody_uses_it(gc):
+    """43.0 小屋里关掉的写“关着”：语音条没人用，是因为开关关着，不是没人想用。"""
+    st = lambda: {r["id"]: r["state"] for r in usage.view(gc.db, GROUP, gc.cfg.tz, time.time() + 30 * DAY)}      # noqa: E731
+    assert st()["voice"] == "没人用过"
+    gc.db.set("web_overrides", {"hear_voice": False})
+    assert st()["voice"] == "关着" and "关着的 1 项" in usage.summary(usage.view(gc.db, GROUP, gc.cfg.tz, time.time() + 30 * DAY))
+    from aigroup.chat.settings import group_key
+    gc.db.set(group_key(GROUP), {"hear_voice": True})                     # 这个群单独打开了
+    assert st()["voice"] == "没人用过"
+
+
+def test_every_switch_named_in_the_ledger_exists():
+    from aigroup.chat.settings import DEFAULTS
+    assert {f.switch for f in usage.FEATURES if f.switch} <= set(DEFAULTS)
+
+
 def test_totals_survive_pruned_traces(gc):
     """调研报告只留 30 天、回放只留 14 天：每晚记下来，痕迹清掉以后“一共几次”不掉，也不重复算。"""
     now = time.time()
@@ -240,6 +261,15 @@ def test_text_table_for_the_weekly_report(gc):
     _say(gc, "/我的记录")
     t = usage.text(usage.view(gc.db, GROUP, gc.cfg.tz))
     assert len(t.splitlines()) == 2 + 33 and "| 记 | 看自己的记录 | 1 | 1 |" in t and "没人用过" in t
+
+
+def test_drilled_features_say_so_until_someone_uses_them(gc):
+    """43.0 演练走通过的，台账里写明；真群里用过了就只写用过几次。"""
+    usage.drilled(gc.db, ["tall", "called"], now=time.mktime((2026, 12, 24, 3, 0, 0, 0, 0, -1)))
+    usage.drilled(gc.db, ["file"], now=time.mktime((2026, 12, 25, 3, 0, 0, 0, 0, -1)))
+    d = {r["id"]: r for r in usage.view(gc.db, GROUP)}
+    assert (d["tall"]["drill"], d["file"]["drill"], d["voice"]["drill"]) == ("2026-12-24", "2026-12-25", "")
+    assert "演练过 12-24" in next(ln for ln in usage.text(list(d.values())).splitlines() if d["tall"]["name"] in ln)
 
 
 def test_forgetting_a_group_forgets_its_ledger(gc):

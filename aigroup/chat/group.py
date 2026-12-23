@@ -114,6 +114,8 @@ class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools, Common):
         self.web.kv = self.db                               # 19.0 记 Tavily 这个月用了几次、免费额度用完没
         if hasattr(brain.llm, "add_cost"):
             self.web.on_cost = brain.llm.add_cost           # 24.0 搜索花的钱也记账
+        from aigroup.net.fetch import WebReader
+        self.reader = WebReader(cfg, self.links, self.web)  # 读一个网页的全文：读文章、查资料用的是同一个
         self.knowledge = Knowledge(self.db)
         from aigroup.net.voice import Hearing, Voice
         self.hearing = Hearing(cfg)                         # 13.0 听懂群友的语音
@@ -121,7 +123,7 @@ class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools, Common):
         from aigroup.net.photo import PhotoMaker
         self.photos = PhotoMaker(cfg, self.db, brain.persona, int(self.g.get("photo_per_day", 1)))
         self.photos.llm = brain.llm   # 偶尔晒照片
-        self._grow_init()
+        self._plans_init()
         self._checks_init()
         self._promise_init()
         self._episodes_init()

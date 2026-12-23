@@ -144,7 +144,6 @@ async def deepseek_balance(llm, timeout: float = 10.0) -> float | None:
 
 class OpsMixin:
     """GroupChat 里的运维体检（Tools 层）。"""
-
     def _standby_tick(self, gid: int, llm, now: float) -> None:
         """41.0 记忆复核的后备：今天正式的复核（Claude）没跑，到 22 点用 DeepSeek 开思考提一遍，只存不写（memory/standby.py）。"""
         g = self.gk(gid)

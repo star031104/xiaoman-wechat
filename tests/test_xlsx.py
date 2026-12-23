@@ -112,3 +112,14 @@ def test_zip_bomb_part_is_refused(monkeypatch):
     monkeypatch.setattr(docread, "XLSX_PART_MAX", 200)
     data = make_xlsx({"表": [["x" * 50, "y"]] + [[f"很长的一行{i}", i] for i in range(50)]})
     assert docread.read_local("炸弹.xlsx", data) is None
+
+
+def test_the_tables_own_total_row_is_not_added_again():
+    """43.0 功能演练里看出来的：表最后一行自己写着合计，她数出来的合计翻了一倍。"""
+    rows = [["城市", "报名"], ["杭州", 128], ["成都", 86], ["西安", 101], ["合计", 315]]
+    text = docread.read_xlsx(make_xlsx({"报名": rows}))["text"]
+    assert "合计 315 / 平均 105 / 最小 86 / 最大 128" in text and "表里自带的合计行" in text and "| 合计 | 315 |" in text
+    plain = docread.read_xlsx(make_xlsx({"报名": rows[:-1]}))["text"]
+    assert "合计 315" in plain and "自带的合计行" not in plain
+    odd = docread.read_xlsx(make_xlsx({"店": [["店名", "单数"], ["合计来了火锅", 5], ["小计划咖啡", 7], ["总计划书店", 3]]}))["text"]      # 名字里带这两个字的不是合计行
+    assert "合计 15" in odd

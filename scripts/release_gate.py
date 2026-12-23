@@ -1,6 +1,6 @@
 """23.3 上线前的闸门：在服务器的 app 目录里、用 ai-life 的虚拟环境跑。
 
-    python scripts/release_gate.py                 测试 + 问题回归集 + 隐私扫描 + 发版间隔
+    python scripts/release_gate.py                 测试 + 问题回归集 + 隐私扫描 + 边界 + 公开版对一遍 + 发版间隔
     python scripts/release_gate.py --llm           再拿线上的大模型跑一遍统一自检（check_critic），看回归集里认出几条
     python scripts/release_gate.py --record 23.3   全过以后记一笔：deploy/releases.log（日期、版本、提交）
     python scripts/release_gate.py --hotfix        这次是急修（掉线、发不出去这类）：不管发版间隔
@@ -9,12 +9,13 @@
 日报只能写“样本太小”。现在的规矩：
 - 平时一周发一次（RELEASE_DAYS，默认 7 天），中间的改动攒着；急修（掉线、发不出去、说了不该说的）用 --hotfix
 - 每发一次，日报里那一段至少要跑满 2 天再评价
-- 日报确认过的问题先进 tests/incidents.yaml，再改代码
+- 日报确认过的问题先进回归集（测试目录里的 incidents.yaml），再改代码
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import subprocess
 import sys
 import time
@@ -22,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+TESTS = next(p for p in (ROOT / "tests" / "group", ROOT / "tests") if p.is_dir()).relative_to(ROOT).as_posix()     # 两个仓库放得深浅不一样
 LOG = ROOT / "deploy" / "releases.log"
 PENDING = ROOT / "deploy" / ".gate_pending"           # 36.6 闸门过了、还没提交时记的条子
 RELEASE_DAYS = 7
@@ -38,6 +40,14 @@ def step(name: str, cmd: list[str], show: str = "") -> bool:
     if not ok:
         print((r.stdout + r.stderr)[-3000:])
     return ok
+
+
+def public_step(py: str) -> bool:
+    """43.0 公开版对一遍：该一样的文件一样不一样，有没有带进群里的原话。只有私有仓库有这个脚本；隔壁找不到公开仓库就跳过。"""
+    if not (ROOT / "scripts" / "public_check.py").exists():
+        return True
+    home = Path(os.environ.get("AIGROUP_HOME") or ROOT / "home" / "wechat")
+    return step("公开版对一遍", [py, "scripts/public_check.py", "--db", str(home / "data" / "group.db")], show="公开版：")
 
 
 def last_release() -> tuple[float, str]:
@@ -57,18 +67,19 @@ async def critic_recall() -> None:
     """拿真的大模型跑挑句子那一步（38.3 起线上用 choose.judge_prompt，以前是统一自检）：回归集里每一条“该认出”的，
     挑选认出没有（标了清单里的毛病，或者打 ≤2 分）；“不该命中”的有没有误伤。
     41.0 问法和算法挪到 aigroup/eval/fixedset.py（思考档对比、每周对一次也用同一份）；这里只管打印。"""
-    import os
     sys.path.insert(0, str(ROOT))
     home = ROOT / "home" / "wechat"
     if home.exists():                       # 24.0 不设这两个，读不到 home/wechat 的 .env 和大模型接口（“还没配置大模型接口”）
         os.environ.setdefault("AIGROUP_HOME", str(home))
         os.environ.setdefault("AIGROUP_CHANNEL", "wechat")
+    from aigroup.core import rollout
     from aigroup.core.config import load_config
     from aigroup.eval import fixedset
     from aigroup.llm.client import LLM
-    llm = LLM(load_config((home if home.exists() else ROOT) / "config.yaml"))     # 配置直接放在代码目录里的（没有 home/wechat）就用那份
+    cfg = load_config((home if home.exists() else ROOT) / "config.yaml")          # 配置直接放在代码目录里的（没有 home/wechat）就用那份
+    llm = LLM(cfg)
     judge_cases, room_cases = fixedset.split_cases(fixedset.load_cases(ROOT))
-    r = await fixedset.run_judge(llm, judge_cases)
+    r = await fixedset.run_judge(llm, judge_cases, mode="topic" if rollout.on(cfg, "joke_topic") else "json")      # 线上现在用哪一种尺度就量哪一种
     for x in r["items"]:
         if x.get("error"):
             print(f"  ? {x['id']} 没问成：{x['error']}")
@@ -107,8 +118,9 @@ def main():
         else (print("· 没装 ruff，跳过") or True),
         step("隐私扫描", [py, "scripts/privacy_scan.py"]),
         step("边界只减不增", [py, "scripts/boundaries.py"], show="反着叫"),          # 42.1 反着叫的调用、太复杂的函数、外人写的表
-        step("问题回归集", [py, "-m", "pytest", "-q", "tests/test_incidents.py"]),
-        step("测试", [py, "-m", "pytest", "-q", "tests"]),
+        step("问题回归集", [py, "-m", "pytest", "-q", f"{TESTS}/test_incidents.py"]),
+        step("测试", [py, "-m", "pytest", "-q", TESTS]),
+        public_step(py),
     ])
     ts, what = last_release()
     days = (time.time() - ts) / 86400 if ts else 99
@@ -119,7 +131,6 @@ def main():
         print(f"✓ 发版间隔：上次 {days:.1f} 天前{'（急修）' if a.hotfix else ''}")
     if a.llm:
         asyncio.run(critic_recall())
-        import os
         home = Path(os.environ.get("AIGROUP_HOME") or ROOT / "home" / "wechat")
         if (home / "config.yaml").exists():                 # 42.0 注入演练：埋了暗号的材料（每个入口都有）让她真回一轮，被带跑超过 2 条不放行
             ok = step("注入演练（真模型）", [py, "scripts/inject_eval.py", "--home", str(home), "--max", "2"], show="被带跑") and ok

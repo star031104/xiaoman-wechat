@@ -58,10 +58,15 @@ def open_sandbox(home: Path, at_hour: int | None = None, **knobs):
     brain = GroupBrain(cfg)
     if at_hour is not None:
         brain.now = lambda: datetime.fromtimestamp(time.time(), cfg.tz)
-    ob = WeChatBot(dict(cfg.get("wechat") or {}), Path(cfg.root))
+
+    class Quiet(WeChatBot):                               # 43.0 “接上了”的样子：叫停的回执、到点的提醒这些要看微信在不在
+        ready = True
+    ob = Quiet(dict(cfg.get("wechat") or {}), Path(cfg.root))
+    her = brain.db.conn.execute("SELECT user_id FROM qq_group_messages WHERE role='assistant' AND user_id>0 ORDER BY id DESC LIMIT 1").fetchone()
+    ob.self_id = getattr(ob, "self_id", None) or (int(her[0]) if her else 990001)      # 不然 @ 她认不出来
     sent: list = []
 
-    async def send_group(gid, segs):                      # 只记不发
+    async def send_group(gid, segs, **_):                 # 只记不发
         sent.append(segs)
         return 900000000 + len(sent)
 

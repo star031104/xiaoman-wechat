@@ -132,7 +132,6 @@ def looks_loaded(data: bytes) -> bool:
 
 class ImageStore:
     """按消息里的图片名找到 .dat、解开。钥匙第一次用的时候找（找不到就一直不看图，不影响别的）。"""
-
     def __init__(self, account_dir: str | os.PathLike, wxid: str, data_dir: str | os.PathLike | None = None,
                  code: int | None = None):
         self.acc = Path(account_dir)
@@ -162,10 +161,6 @@ class ImageStore:
         if codes or samples:
             log.info("微信图片的钥匙没找到：群里的图先看不了（找到 %d 个候选 code）", len(codes))
         return None
-
-    def path_for(self, chat: str, name: str, ts: float) -> Path | None:
-        ps = self.paths_for(chat, name, ts)
-        return ps[0] if ps else None
 
     def paths_for(self, chat: str, name: str, ts: float) -> list[Path]:
         """原图 > 高清 > 缩略图；按消息时间的月份找，找不到再扫别的月份。"""

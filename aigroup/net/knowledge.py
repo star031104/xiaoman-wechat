@@ -17,31 +17,9 @@ import re
 import time
 
 from aigroup.core import chatlog
-from aigroup.core.safety import clean_external, clean_member_text, outside_list
+from aigroup.core.safety import clean_external, clean_member_text
 
 log = logging.getLogger("aigroup.net")
-
-# 看起来是在问一件“可以查到”的事（先用它粗筛，真要不要查再让后台模型判断）
-ASK_RE = re.compile(r"(是什么|是啥|啥是|什么是|是谁|谁是|什么意思|啥意思|讲了什么|讲的什么|讲什么|讲啥|说的是什么|"
-                    r"好看吗|好玩吗|值得|怎么样|咋样|多少钱|几号|哪天|什么时候|啥时候|上线|发售|更新了|最新|新闻|比分|"
-                    r"赛程|结果|攻略|配置|推荐|介绍一下|科普|总结一下|查一下|查查|搜一下|搜搜|百度一下|知道.{1,12}吗|听说过)")
-
-DECIDE_PROMPT = """你帮一个在群里聊天的人判断：下面这几句里，有没有她需要先上网查一下才能接得住的事
-（作品、游戏、比赛、新闻、人物、地点、概念、书讲了什么、某样东西多少钱 / 什么时候出……）。
-闲聊、问她自己的事、问群里某个人的事、表情和玩笑都不用查。
-只输出 JSON：{"need": true 或 false, "query": "要搜的关键词（6~20 个字，像在搜索框里打的）"}
-
-群聊：
-"""
-
-LEARN_PROMPT = """把下面搜到的内容整理成一条“她记住的知识”，以后聊到时能用。只写确定的事实，别编，别写网址。
-只输出 JSON：{"topic": "话题（2~12 个字）", "keys": ["聊到时会出现的关键词", "…（2~5 个，越具体越好）"],
-"summary": "一两句话说清楚（不超过 90 个字）"}
-
-搜的是：%s
-搜到的：
-%s"""
-
 
 MOOD_LINE = re.compile(r"心情|情绪|开心|难过|低落|郁闷|烦躁|心态|比翻书还快|变得太快")
 REFLECT_PROMPT = """你是%s。下面是你这一周在群里的经历。用第一人称写 3~5 句“这一周的我”：
@@ -96,19 +74,8 @@ VIDEO_SEEN_NOTE = ("（他发给你看的视频你刚点开看完，看到的内
 VIDEO_FAIL_NOTE = "（他发给你看的视频你没看成，那条消息后面写着原因：照实说没点开，可以就着标题聊一句，或者让他说说讲了啥。）"
 
 
-def clean_query(text: str, names: list[str]) -> str:
-    t = re.sub(r"\[[^\]]*\]", " ", text or "")
-    t = re.sub(r"@\S+", " ", t)
-    for n in sorted(names or [], key=len, reverse=True):
-        if n:
-            t = t.replace(n, " ")
-    t = re.sub(r"(你知道|你听说过|有人知道|谁知道|请问|问一下|话说|那个|就是|吗|呢|啊|呀|吧|哈+|？|\?|！|!|，|,|。)", " ", t)
-    return re.sub(r"\s+", " ", t).strip()[:30]
-
-
 class NetMixin:
     """挂在 GroupChat 上：读链接、搜一搜、记下来。用到 self.links / self.web / self.knowledge（在 __init__ 里建）。"""
-
     async def read_links(self, text: str, links: list[str] | None = None) -> str:
         if not self.g.get("read_links", True) or getattr(self, "links", None) is None:
             return ""
@@ -117,57 +84,6 @@ class NetMixin:
         except Exception as e:  # noqa: BLE001
             log.info("读链接出错：%s", e)
             return ""
-
-    async def web_block(self, gid: int, texts: list[str], mentioned: bool) -> str:
-        """这一批消息里有她得先查一下的事：搜一搜，返回给她看的一段（不用查就是空）。"""
-        if not self.g.get("web_search", True) or getattr(self, "web", None) is None or not self.web.enabled:
-            return ""
-        recent = [t for t in texts if t][-4:]
-        joined = "\n".join(recent)
-        if not ASK_RE.search(joined):
-            return ""
-        if not self._allow("search", int(self.g.get("search_per_hour", 12))):
-            log.info("群 %s：这小时搜得够多了，先不搜", gid)
-            return ""
-        query = ""
-        try:
-            raw = await self.brain.llm.chat([{"role": "user", "content": DECIDE_PROMPT + joined[-600:]}],
-                                            role="helper", json_mode=True, max_tokens=80, temperature=0.2)
-            from aigroup.chat.plan import lenient_json
-            d = lenient_json(raw) or {}
-            if not d.get("need"):
-                return ""
-            query = str(d.get("query") or "").strip()[:40]
-        except Exception as e:  # noqa: BLE001
-            log.info("判断要不要搜失败：%s", e)
-        if not query:
-            query = clean_query(recent[-1], list(self.aliases))
-        if len(query) < 2:
-            return ""
-        res = await self.web.search(query)
-        if not res:
-            return ""
-        if self.g.get("remember_web", True):
-            self._spawn(self.learn(gid, query, res))
-        return self.web.block(query, res)
-
-    async def learn(self, gid: int, query: str, results: list[dict]):
-        """把搜到的整理成一条“知道的事”存起来。"""
-        if getattr(self, "knowledge", None) is None:
-            return
-        body = outside_list(results, 5)
-        try:
-            raw = await self.brain.llm.chat([{"role": "user", "content": LEARN_PROMPT % (query, body)}],
-                                            role="helper", json_mode=True, max_tokens=200, temperature=0.2,
-                                            background=True)
-            from aigroup.chat.plan import lenient_json
-            d = lenient_json(raw) or {}
-            kid = self.knowledge.add(gid, str(d.get("topic") or query), list(d.get("keys") or []),
-                                     str(d.get("summary") or ""), "search", query)
-            if kid:
-                log.info("群 %s：记住了「%s」", gid, d.get("topic") or query)
-        except Exception as e:  # noqa: BLE001
-            log.info("整理搜到的东西失败：%s", e)
 
     def note_watching(self, gid: int, info: dict, task, mid, who: str = "", to_her: bool = True) -> None:
         """39.1 记下正在点开看的视频是哪条消息带来的：有人叫她看这个视频时，回话那边等看完再回（wait_videos）。
@@ -388,7 +304,7 @@ class NetMixin:
         bv, cid, dur = str(hit["bv"]), int(hit["cid"]), int(hit.get("dur") or 0)
         lines, heard_to = str(hit.get("lines") or ""), int(hit.get("heard_to") or 0)
         unheard = bool(heard_to and dur > heard_to + 30)
-        t = ask_time(query, lines)
+        t = ask_time(query, lines, dur)
         if unheard and re.search(r"最后|结尾|末尾|结局", query):
             t = max(heard_to, dur - LISTEN_WINDOW + 20)         # “最后说了啥”：台词只到前 20 分钟，真的结尾在片尾
         if t is None:
@@ -505,7 +421,7 @@ class NetMixin:
         lines_all = str(hit.get("lines") or "")
         dur, heard_to = int(hit.get("dur") or 0), int(hit.get("heard_to") or 0)
         unheard = bool(heard_to and dur > heard_to + 30)
-        t = ask_time(query, lines_all)
+        t = ask_time(query, lines_all, float(hit.get("dur") or 0))
         if unheard and re.search(r"最后|结尾|末尾|结局", query) and (hit.get("heard_more") or []):
             t = max(z for _, z in hit["heard_more"]) - 30
         if t is None:

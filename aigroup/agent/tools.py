@@ -219,11 +219,10 @@ def calc(expr: str) -> str:
 
 class Toolbox:
     """run(name, args) -> 给研究员看的一段文字。需要的东西都由调用方传进来，没有的工具就不开（schemas 里也不给）。"""
-
-    def __init__(self, cfg, links, web, *, recall=None, where=None, tz=None, video_cache=None):
+    def __init__(self, cfg, links, web, *, recall=None, where=None, tz=None, video_cache=None, reader=None):
         from aigroup.net.fetch import WebReader
         self.cfg, self.links, self.web = cfg, links, web
-        self.reader = WebReader(cfg, links, web)
+        self.reader = reader or WebReader(cfg, links, web)
         self.recall_fn = recall                    # async (query) -> str
         self.where = where
         self.tz = tz

@@ -52,7 +52,7 @@ def test_watch_video_flow(cfg, brain):
     gc.links.fetch_bytes = _fake_fetch()
     seen = {}
 
-    async def js(messages, default=None, role="helper"):
+    async def js(messages, default=None, role="helper", **_):
         seen["prompt"] = messages[-1]["content"]
         return {"gist": "博主试玩禁忌岛，造船出海", "points": ["03:10 船开不动"], "highlights": "03:10 船开不动，弹幕刷笑死",
                 "vibe": "都在笑那艘船", "keys": ["禁忌岛"], "seen": "full"}

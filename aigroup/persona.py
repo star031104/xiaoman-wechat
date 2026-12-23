@@ -94,12 +94,6 @@ class Persona:
     def default_pronouns(self) -> bool:
         return self.gender == "female" and self.user_gender == "male"
 
-    def update_from(self, other: "Persona"):
-        """热更新：原地改字段（各模块拿着的都是同一个对象，改完马上生效）。"""
-        for k in self.__dataclass_fields__:
-            setattr(self, k, getattr(other, k))
-
-
 def parse_examples(text: str) -> list[Example]:
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     out = []
@@ -143,18 +137,8 @@ def split_front(text: str) -> tuple[dict, str, list[str]]:
     return meta, body, warnings
 
 
-def parse_persona(text: str, path: str = "") -> Persona:
-    meta, body, warnings = split_front(text)
-    examples = []
-    m = EX_HEAD.search(body)
-    if m:                              # 对话示例单独存，不整段进提示词
-        nxt = re.search(r"^#\s+\S", body[m.end():], re.M)
-        end = m.end() + nxt.start() if nxt else len(body)
-        examples = parse_examples(body[m.end():end])
-        body = body[:m.start()] + body[end:]
-    unknown = [k for k in meta if k not in KNOWN_KEYS]
-    if unknown:
-        warnings.append("不认识的字段（会被忽略）：" + "、".join(map(str, unknown)))
+def _basics(meta: dict, body: str, warnings: list[str]) -> tuple:
+    """名字、性别、对方性别、在上学还是上班、年龄、生日：写错的记一条提醒，换成能用的。"""
     name = str(meta.get("name") or "").strip()
     if not name:
         warnings.append("没写 name（她叫什么）")
@@ -187,6 +171,22 @@ def parse_persona(text: str, path: str = "") -> Persona:
     bday = _norm_md(meta.get("birthday")) if meta.get("birthday") else ""
     if meta.get("birthday") and not bday:
         warnings.append("birthday 要写成 MM-DD，比如 03-15")
+    return name, gender, ugender, life, age, bday
+
+
+def parse_persona(text: str, path: str = "") -> Persona:
+    meta, body, warnings = split_front(text)
+    examples = []
+    m = EX_HEAD.search(body)
+    if m:                              # 对话示例单独存，不整段进提示词
+        nxt = re.search(r"^#\s+\S", body[m.end():], re.M)
+        end = m.end() + nxt.start() if nxt else len(body)
+        examples = parse_examples(body[m.end():end])
+        body = body[:m.start()] + body[end:]
+    unknown = [k for k in meta if k not in KNOWN_KEYS]
+    if unknown:
+        warnings.append("不认识的字段（会被忽略）：" + "、".join(map(str, unknown)))
+    name, gender, ugender, life, age, bday = _basics(meta, body, warnings)
     lst = lambda v: [str(x).strip() for x in (v or []) if str(x).strip()] if isinstance(v, list) else (  # noqa: E731
         [str(v).strip()] if v else [])
     voice = meta.get("voice") if isinstance(meta.get("voice"), dict) else {}

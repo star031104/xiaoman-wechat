@@ -4,10 +4,14 @@ import asyncio
 import pytest
 
 from aigroup.llm.client import LLM, transient
+from aigroup.llm.schemas import BOOL, INT, named, obj
 from aigroup.llm.models import caps_for, is_free, norm_effort
 from aigroup.llm.request import THINK_ROOM, build_kwargs
 
 DS = {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash", "api_key": "sk-1"}
+
+
+CRITIC = named("critic", obj({"bad": BOOL, "which": INT}))              # 随便一个结构：测的是严格模式怎么传
 
 
 def _cfg(cfg, **llm):
@@ -230,7 +234,6 @@ def test_paid_ok_also_covers_image_embed_and_asr(cfg):
 def test_strict_tools_request_shape():
     from aigroup.llm.models import caps_for
     from aigroup.llm.request import build_kwargs, strict_rejected
-    from aigroup.llm.schemas import CRITIC
     ds = caps_for({"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"})
     other = caps_for({"base_url": "https://api.siliconflow.cn/v1", "model": "x"})
     base = dict(model="m", extra_body=None, prof_temperature=None, prof_max_tokens=None, temperature=0.0, max_tokens=200)
@@ -252,7 +255,6 @@ def test_strict_tools_only_for_listed_use_and_falls_back(cfg):
     from types import SimpleNamespace as NS
 
     from aigroup.llm.client import LLM
-    from aigroup.llm.schemas import CRITIC
     cfg["llm"] = {"profiles": {"ds": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash", "api_key": "k"}},
                   "routes": {"judge": ["ds"], "chat": ["ds"]}, "strict_tools": ["critic"]}
     llm = LLM(cfg)

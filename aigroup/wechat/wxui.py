@@ -269,23 +269,6 @@ def _open_clip():
     raise UIError("剪贴板被别的程序占着")
 
 
-def clip_get_text() -> str | None:
-    _open_clip()
-    try:
-        if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
-            return None
-        h = user32.GetClipboardData(CF_UNICODETEXT)
-        if not h:
-            return None
-        p = kernel32.GlobalLock(h)
-        try:
-            return ctypes.wstring_at(p)
-        finally:
-            kernel32.GlobalUnlock(h)
-    finally:
-        user32.CloseClipboard()
-
-
 _GDI_FORMATS = {2, 3, 9, 14, 0x0080, 0x0082, 0x0083, 0x008E}   # 位图 / 元文件 / 调色板这类不是内存块的，Windows 会从别的格式自动合成
 
 

@@ -57,6 +57,15 @@ def next_items(db, gid: int | None, n: int = 5, days: float = 14) -> list[dict]:
     return out
 
 
+def put_score(db, **cols) -> None:
+    """记一条打分（同一轮的旧分盖掉）。你打的、每天复核打的、撤回一次复核时退回去的，都走这里。不提交。"""
+    db.conn.execute(f"INSERT OR REPLACE INTO qq_human_score({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", list(cols.values()))
+
+
+def drop_score(db, trace: str) -> None:
+    db.conn.execute("DELETE FROM qq_human_score WHERE trace=?", (trace,))
+
+
 def answer(db, trace: str, score: int) -> bool:
     ensure(db)
     r = db.conn.execute("SELECT * FROM qq_trace WHERE trace=?", (trace,)).fetchone()
@@ -64,8 +73,7 @@ def answer(db, trace: str, score: int) -> bool:
         return False
     s = max(1, min(5, int(score)))
     said = " / ".join(json.loads(r["sent"] or "[]"))
-    db.conn.execute("INSERT OR REPLACE INTO qq_human_score(trace, group_id, said, context, score, ts) VALUES (?,?,?,?,?,?)",
-                    (trace, r["group_id"], said, "\n".join(_context(db, r)), s, time.time()))
+    put_score(db, trace=trace, group_id=r["group_id"], said=said, context="\n".join(_context(db, r)), score=s, ts=time.time())
     db.conn.commit()
     return True
 

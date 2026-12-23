@@ -428,7 +428,6 @@ def _s(v) -> str:
 # ---------------- 库 ----------------
 class WeChatData:
     """account_dir 下的几个库；keys：rel → 密钥。所有方法都是阻塞的，上层放到线程里调。"""
-
     def __init__(self, account_dir: str | os.PathLike, keys: dict[str, bytes], work: str | os.PathLike,
                  self_wxid: str = ""):
         self.account_dir = Path(account_dir)
@@ -737,7 +736,6 @@ class WeChatData:
 
 class _RowView:
     """sqlite3.Row 缺列时补 None（不同版本的表列不完全一样）。"""
-
     def __init__(self, r, cols):
         self.r, self.cols = r, cols
 

@@ -59,7 +59,7 @@ def test_react_tag_and_similar(cfg, brain):
 
 def test_mention_survives_new_messages(cfg, brain):
     gc, ob = _gc(cfg, brain, pace=1.0, read_delay=[0.3, 0.3], notice_delay=[0, 0], talkativeness=0,
-                 react_chance=0, repeat_chance=0)
+                 repeat_chance=0)
     brain.llm.raw = True                # 模型没按 JSON 输出、但不像 JSON：被叫到时照样回（引用叫她的那条）
 
     async def go():
@@ -109,7 +109,7 @@ def test_plan_skip_backoff_and_react(cfg, brain):
 
 def test_new_message_does_not_cancel_speaking(cfg, brain):
     gc, ob = _gc(cfg, brain, pace=1.0, read_delay=[0, 0], notice_delay=[0, 0], typing_chars_per_sec=30,
-                 talkativeness=0, react_chance=0, repeat_chance=0)
+                 talkativeness=0, repeat_chance=0)
 
     class SlowLLM(FakeLLM):
         async def chat(self, messages, **kw):
@@ -244,7 +244,7 @@ def test_effects(cfg, brain):
 
 
 def test_fixed_bugs(cfg, brain, monkeypatch):
-    gc, ob = _gc(cfg, brain, talkativeness=0, react_chance=0, repeat_chance=0)
+    gc, ob = _gc(cfg, brain, talkativeness=0, repeat_chance=0)
     # 1. 主人只说过一句也是“很熟”
     _run(gc, _msg(OWNER, "老张", "hello", 1, at=True))
     assert gc.person(OWNER)["familiarity"] == "老朋友" and "熟悉度：老朋友" in gc.roster(GROUP)

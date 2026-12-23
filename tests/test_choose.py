@@ -3,6 +3,8 @@
 import asyncio
 import json
 
+import pytest
+
 from conftest import FRIEND, GROUP, J, _gc
 
 
@@ -107,7 +109,7 @@ def test_hard_line_unprompted_no_regen(cfg, brain):
     assert not _say(gc, brain, ["我刚部署好了"]) and not ob.sent and not calls
 
 
-def test_rule_findings_matches_checks22(cfg, brain):
+def test_rule_findings_catches_a_worn_out_phrase(cfg, brain):
     gc, _ = _gc(cfg, brain)
     gc._record(GROUP, FRIEND, "小王", "今天好冷", 1)
     for i, t in enumerate(["我小本本记岔了", "这条记进小本本"]):
@@ -119,12 +121,12 @@ def test_rule_findings_matches_checks22(cfg, brain):
 def test_review_scores_her_lines(cfg, brain):
     from aigroup.memory import review as R
     gc, ob = _gc(cfg, brain)
-    gc._record(GROUP, FRIEND, "小王", "讲讲湍流", 1)
+    gc._record(GROUP, FRIEND, "小王", "讲讲拼图", 1)
     m = gc._record(GROUP, 10001, "小满", "小王这套讲得还挺顺", 2, role="assistant")
     d = R.export(gc.db, GROUP, gc.cfg.tz)
     assert d["her_turns"][0]["msg"] == m and "她说的话" in R.render_text(d)
     ap = R.Applier(gc.db, gc.memory, GROUP, gc.cfg.tz)
-    res = ap.run({"gid": GROUP, "scores": [{"msg": m, "score": 2, "tags": ["评人不接话"], "better": "湍流要是也能枚举我就服"},
+    res = ap.run({"gid": GROUP, "scores": [{"msg": m, "score": 2, "tags": ["评人不接话"], "better": "两千片真能拼完我就服"},
                                            {"msg": m, "score": 9}, {"msg": 1, "score": 3}, {"msg": m, "score": 3, "tags": ["乱写"]}]})
     assert res["ok"] == 1 and len(res["rejected"]) == 3
     r = brain.db.conn.execute("SELECT * FROM qq_human_score").fetchone()
@@ -149,10 +151,10 @@ def test_rulebook_covers_every_rule():
 
 def test_merged_bagu_and_assistant_tone():
     from aigroup.chat.quality import check
-    s, h = check("看完了。最扎的是结尾")
+    s, h = check("看完了。最戳的是片尾")
     assert h.count("八股") == 1 and s >= 4                     # 一条规则，堆几种扣几次
-    assert "助手腔" in check("要不要我把要填的那几项给你列一下")[1]
-    assert "助手腔" in check("先纠个前提，人类从没证出来过")[1]
+    assert "助手腔" in check("要不要我把那几步给你列出来")[1]
+    assert "助手腔" in check("先纠个前提，永动机从没造出来过")[1]
     assert check("冷就多穿点")[0] == 0
 
 
@@ -168,3 +170,23 @@ def test_hard_quality_matches_rulebook():
     from aigroup.chat.choose import HARD_QUALITY
     from aigroup.chat.rulebook import QUALITY_EXTRA
     assert set(HARD_QUALITY) == {k for k, (_f, layer) in QUALITY_EXTRA.items() if layer == "底线"} - {"和刚说过的一样"}
+
+
+@pytest.mark.parametrize("plan,new", [({}, False), ({"joke_topic": "2999-01-01"}, False), ({"joke_topic": False}, False), ({"joke_topic": True}, True)],
+                         ids=["没排", "还没到日子", "写了不开", "开了"])
+def test_joke_topic_waits_for_its_date(cfg, brain, plan, new):
+    """43.0 排期 joke_topic：没到日子，裁判看的和以前一个字不差；开了才换那份尺度，“玩笑没接他说的事”才算毛病。"""
+    from aigroup.chat.checks import CRITIC_GUIDE, CRITIC_GUIDE_TOPIC
+    cfg["rollout"] = plan
+    gc, _ = _gc(cfg, brain)
+    gc._record(GROUP, FRIEND, "小王", "房租又涨了三百", 1)
+    seen = []
+
+    async def chat(messages, **kw):
+        seen.append(messages[-1]["content"])
+        return json.dumps({"cands": [{"k": 1, "kind": "玩笑", "bad": 21, "why": "没接", "score": 4}], "best": 1}, ensure_ascii=False)
+    brain.llm.chat = chat
+    j = asyncio.run(gc.judge_cands(GROUP, [["哟，终于舍得冒泡了"]], mentioned=False))
+    asked = next(p for p in seen if "先看每句有没有犯这些毛病" in p)
+    assert (CRITIC_GUIDE_TOPIC in asked) is new and (CRITIC_GUIDE in asked) is not new
+    assert (j["cands"][1]["bad"] == 21) is new

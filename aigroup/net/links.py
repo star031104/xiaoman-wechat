@@ -174,6 +174,7 @@ class _Text(HTMLParser):
 def visible_text(html: str) -> str:
     """页面上看得见的字（去掉脚本、样式、导航、页脚），一块一行。"""
     t = re.sub(r"(?is)<(script|style|noscript|svg|template|iframe)[^>]*>.*?</\1>", " ", html or "")
+    t = re.sub(r"(?is)<(script|style|template)\b.*\Z", " ", t)            # 43.0 只收前 2MB：公众号的页面断在最后一段脚本中间，没有结尾，后面全是它
     t = re.sub(r"(?is)<(nav|footer)[^>]*>.*?</\1>", " ", t)
     t = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h\d|table|section|article)>", "\n", t)
     t = re.sub(r"(?i)</t[dh]>", " | ", t)

@@ -97,10 +97,10 @@ def test_prompt_block_shows_context_only_when_wide(cfg, brain):
 def test_rollout_switch_reads_dates_and_flags():
     cn = rollout.CN
     day = datetime(2027, 1, 5, tzinfo=cn)
-    cfg = {"rollout": {"recall_wide": "2027-01-05", "side_persona": True, "prompt_slim": False, "correct_wait": "下周", "typo_name": "2027-01-01"}}
+    cfg = {"rollout": {"recall_wide": "2027-01-05", "side_persona": True, "prompt_slim": False, "joke_topic": "下周", "typo_name": "2027-01-01"}}
     assert not rollout.on(cfg, "recall_wide", day - timedelta(seconds=1)) and rollout.on(cfg, "recall_wide", day)
     assert rollout.on(cfg, "side_persona", day) and not rollout.on(cfg, "prompt_slim", day)
-    assert not rollout.on(cfg, "correct_wait", day) and not rollout.on(cfg, "没这一项", day) and not rollout.on({}, "recall_wide", day)
+    assert not rollout.on(cfg, "joke_topic", day) and not rollout.on(cfg, "没这一项", day) and not rollout.on({}, "recall_wide", day)
     st = {x["name"]: x for x in rollout.status(cfg, day)}
     assert st["recall_wide"]["on"] and st["recall_wide"]["when"] == "2027-01-05" and st["side_persona"]["on"] and st["prompt_slim"]["set"]
     assert not {x["name"]: x for x in rollout.status({}, day)}["recall_wide"]["set"]

@@ -86,7 +86,7 @@ def test_tiers_owner_fav_and_new(cfg, brain, tmp_path):
     t = gc.tiers(GROUP)
     assert t[OWNER] == "fav" and t[FRIEND] == "new"
     blk = gc.tier_block(GROUP, [OWNER, FRIEND])
-    assert "你叫他老大" in blk and "偏心对象" in blk and "新人" in blk
+    assert f"你叫他{gc.fav_name(GROUP)}" in blk and "偏心对象" in blk and "新人" in blk
 
 
 def test_emotion_shown_once_then_fades(cfg, brain, tmp_path):
@@ -118,23 +118,6 @@ def test_fun_not_recorded_as_plan(cfg, brain):
     assert gc.add_plan(GROUP, FRIEND, "阿王", "凌晨看球", f"{tm} 21:00", "ask") == 0
     assert gc.add_plan(GROUP, FRIEND, "阿王", "打完单走", f"{tm} 21:00", "ask") == 0
     assert gc.add_plan(GROUP, FRIEND, "阿王", "面试", f"{tm} 15:00", "ask") > 0
-
-
-def test_critic_style_is_shadow_in_v2(cfg, brain, tmp_path):
-    _write_v2(tmp_path)
-    gc, _ = _gc(cfg, brain, persona_version="v2", persona_v2_file="persona/v2.md")
-    gc._record(GROUP, FRIEND, "阿王", "在吗", 1)
-    box = {}
-
-    async def fake(messages, **kw):
-        return box["r"]
-    gc.brain.llm.chat = fake
-    box["r"] = json.dumps({"kind": "事实", "bad": True, "which": 11, "why": "八股", "span": "最扎的是"}, ensure_ascii=False)
-    assert asyncio.run(gc._critic(GROUP, "最扎的是这个", False, [])) == ""
-    n = gc.db.conn.execute("SELECT COUNT(*) n FROM qq_check_log WHERE name='critic_style'").fetchone()["n"]
-    assert n == 1
-    box["r"] = json.dumps({"kind": "事实", "bad": True, "which": 5, "why": "编比分", "span": "2-0"}, ensure_ascii=False)
-    assert asyncio.run(gc._critic(GROUP, "T1 2-0 赢了", False, [])) != ""
 
 
 def test_metrics_shape(cfg, brain, tmp_path):

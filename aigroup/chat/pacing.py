@@ -21,6 +21,7 @@ import shutil
 import time
 from urllib.parse import urlparse
 
+from aigroup.chat.state import GroupState
 from aigroup.core import chatlog
 
 log = logging.getLogger("aigroup.pacing")
@@ -276,4 +277,81 @@ class PacingMixin:
             self._record(gid, self.ob.self_id or 0, self.brain.persona.name, reply, sid, role="assistant")
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：记录命令的回复没发出去：%s", gid, e)
+        return True
+
+    # ================= 不在的时候有人叫过她：回来补一句（半夜、掉线、重启） =================
+    async def _night_catch_up(self, gid: int, st: GroupState, now: float, wait: float = 0) -> bool:
+        night = self.db.get(f"qq_night_{gid}")
+        if isinstance(night, dict):                        # 老格式：只记了一个人
+            night = [night]
+        if not night:
+            return False
+        # 23.3 微信刚登回来时补消息比“接上”早几秒，那时发不出去（10-24 13:18:05“群消息没发出去：微信没在运行”），
+        # 这一句就丢了：先等到能发，没发出去就留着下次再补
+        for _ in range(int(wait / 2)):
+            if getattr(self.ob, "ready", True):
+                break
+            await asyncio.sleep(2)
+        if not getattr(self.ob, "ready", True):
+            log.info("群 %s：微信还没接上，补回先放着", gid)
+            return False
+        before = self.db.conn.execute("SELECT COALESCE(MAX(id), 0) m FROM qq_group_messages WHERE group_id=? AND role='assistant'",
+                                      (gid,)).fetchone()["m"]
+        self.db.set(f"qq_night_{gid}", None)
+        night = [x for x in night if now - float(x.get("ts") or 0) < 12 * 3600]
+        if not night:
+            return False
+        whos = list(dict.fromkeys(x.get("who") or "有人" for x in night))
+        who = "、".join(whos)
+        last = night[-1]
+        if all(x.get("kind") == "pending" for x in night):
+            why = (f"{who}刚才叫你的话你还没回（刚才手机卡了一下）。看聊天记录里他说了什么，直接回应他，"
+                   "不用解释为什么慢，也别说“才看到”")
+        elif all(x.get("kind") in ("offline", "pending") for x in night):
+            busy = ("没顾上看群" if getattr(self.brain.persona, "ai_open", False) else "没看手机（在忙 / 手机没电）")
+            why = (f"你刚才有一阵子{busy}，这期间{who}叫过你，你现在才看到。"
+                   "看看聊天记录里他们说了什么，回应一下（可以带一句“才看到”之类的，自然一点，别解释为什么不在）")
+        else:
+            why = (f"昨晚你睡着以后{who}叫过你，你刚醒才看到。回应一下他说的事"
+                   "（可以带一句“才看到”之类的，自然一点）")
+        ch = [x for x in night if x.get("challenge")]
+        if ch:                                             # 31.2 掉线时有人引着她原话质疑：回来第一句先正面回那句
+            why += (f"其中{ch[-1].get('who') or '有人'}引着你说过的话在质疑你（「{str(ch[-1].get('text') or '')[:40]}」）："
+                    "先正面回那句——要是没核实就说的、或者说错了，第一句就认；别问“哪个”，别说“我再看看”。")
+            st.__dict__["admit_ts"] = now
+        old_bits = [x for x in night if x.get("kind") == "offline" and now - float(x.get("ts") or now) > 1800]
+        if old_bits:                                       # 31.2 半小时以前的旧话：只回在问你的，别补夸奖、起哄
+            why += "（半小时以前的旧消息只回在问你事情的那几条；夸你、起哄、接梗的旧话不用回，也别说“才看到 xx 夸我”。）"
+        async with st.lock:
+            try:
+                await self.speak(gid, mentioned=True, owner_spoke=False, trigger=last.get("mid"), who=who, why=why)
+            except Exception as e:  # noqa: BLE001
+                log.info("群 %s 早上补回失败：%s", gid, e)
+        after = self.db.conn.execute("SELECT COALESCE(MAX(id), 0) m FROM qq_group_messages WHERE group_id=? AND role='assistant'",
+                                     (gid,)).fetchone()["m"]
+        if after == before and not any(x.get("retry") for x in night):
+            self.db.set(f"qq_night_{gid}", [{**x, "retry": 1} for x in night])      # 23.3 没发出去：留着，下一轮再补一次
+            log.info("群 %s：补回没发出去，留着下次再补", gid)
+        return True
+
+    async def notebook_cmd(self, gid, uid: int, name: str, text: str, mid=None) -> bool:
+        m = re.match(r"^\s*(?:@\S+\s*)?[/／]小本本\s*(.*)$", str(text or ""))
+        if not m or not self.v2(gid):
+            return False
+        q = m.group(1).strip()
+        self._record(gid, uid, name, text, mid)
+        nb = list(self.db.get(f"v33_notebook_{gid}") or [])
+        hits = [x for x in nb if not q or q in str(x.get("text") or "") or q in str(x.get("who") or "")][-5:]
+        from datetime import datetime
+        if hits:
+            reply = "小本本上记着：\n" + "\n".join(
+                f"{datetime.fromtimestamp(float(x['ts']), self.cfg.tz):%m-%d} {x['text']}" for x in hits)
+        else:
+            reply = f"小本本上还没记{q + '的' if q else ''}事，有啥要记的跟我说“记小本本”"
+        from aigroup.onebot import text_seg
+        try:
+            sid = await self.ob.send_group(gid, [text_seg(reply)])
+            self._record(gid, self.ob.self_id or 0, self.brain.persona.name, reply, sid, role="assistant")
+        except Exception as e:  # noqa: BLE001
+            log.info("群 %s：小本本没发出去：%s", gid, e)
         return True

@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TOO_COMPLEX = 40
-MAX = {"reverse": 60, "complex": 57, "writers": 4}      # 只减不增：做少了就把这里的数改小，别往大改（42.0 是 89、58、26）
+MAX = {"reverse": 6, "complex": 49, "writers": 0}       # 只减不增：做少了就把这里的数改小，别往大改（42.0 是 89、58、26；42.1 是 60、57、4）
 WRITE_RX = re.compile(r"(?:INSERT(?: OR \w+)? INTO|UPDATE(?: OR \w+)?|DELETE FROM)\s+(qq_\w+|kv|ids)\b")
 NOT_COUNTED = ("memory/forget.py",             # 删干净：照 core/tables.py 写的规则跑的
                "eval/inject.py")               # 注入演练：只往临时复制出来的库里埋材料，碰不到线上的

@@ -7,7 +7,7 @@ from aigroup.agent import deep as D
 from aigroup.agent.deep import DeepBudget
 
 from conftest import GROUP
-from test_v400_deep import DeepLLM, _setup
+from test_deep_research import DeepLLM, _setup
 
 
 class GapLLM(DeepLLM):
@@ -22,6 +22,8 @@ class GapLLM(DeepLLM):
             self.log.append(("reflect",))
             self.prompts["reflect"] = last
             return self.reflect if isinstance(self.reflect, str) else json.dumps(self.reflect, ensure_ascii=False)
+        if "你是带队的研究员。几个研究员查完了" in last:
+            self.prompts["write"] = last
         return await super().chat(messages, helper=helper, **kw)
 
     async def chat_tools(self, messages, tools, **kw):

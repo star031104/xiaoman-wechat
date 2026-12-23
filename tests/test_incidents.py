@@ -15,7 +15,6 @@
   no_hush       群友互相说的“？”“何意味”“还是啥”不是嫌她：不进安静期（最多这一轮不接）
   llm_only: true 的用例规则认不出、要靠局面判断的模型（“别这么说”算嫌她、“你们觉得……”算在问大家）：这里跳过，
                 交给 scripts/release_gate.py --llm；ask_all 也是"""
-import asyncio
 import time
 from pathlib import Path
 
@@ -55,10 +54,7 @@ def build(gc, case):
 
 def run(gc, case):
     uid, row = build(gc, case)
-    gc.db.conn.execute("DELETE FROM qq_check_log")
-    asyncio.run(gc.checks22(GROUP, [case["draft"]], target_uid=uid, target_row=row, mentioned=False, web=case.get("web") or "",
-                            image={"top": case["image_top"]} if case.get("image_top") else {}))
-    return {r["name"] for r in gc.db.conn.execute("SELECT name FROM qq_check_log").fetchall()}
+    return {name for name, _mode, _why in gc.rule_findings(GROUP, [case["draft"]], target_uid=uid, target_row=row, mentioned=False, web=case.get("web") or "")}
 
 
 def texts_of(gc, case, now):
@@ -114,7 +110,7 @@ def other_kind(gc, case) -> None:
         about = str(d.get("about_her") or "none")
         assert about == "none" or (about == "annoyed" and d.get("src") == "rule"), f"{case['id']} 局面判成 {d}"
     elif exp == "not_promise":          # 38.7 她问别人的话（“你是打算去看看？”）不算她答应的事
-        from aigroup.chat.promise import is_promise
+        from aigroup.memory.promises import is_promise
         d = case["draft"]
         for x in (d if isinstance(d, list) else [d]):
             assert not is_promise(x), f"{case['id']}（{case.get('what')}）被当成她答应的事：{x}"

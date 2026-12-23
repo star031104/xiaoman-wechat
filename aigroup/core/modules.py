@@ -17,7 +17,7 @@ FILES = {                                        # chat/、net/、最外面这�
     "M3": "chat/pacing chat/room chat/gate chat/plan chat/restraint chat/listener chat/address",
     "M4": "chat/prompt chat/speak chat/turn chat/moment chat/policy chat/choose chat/checks chat/slips chat/quality chat/detector "
           "chat/meme chat/rulebook chat/rules chat/rule_audit chat/trace",
-    "M5": "chat/character chat/social chat/insight chat/humane chat/mood chat/body chat/empathy memory/autobio persona traits brain",
+    "M5": "chat/character chat/social chat/insight chat/humane chat/mood chat/body chat/empathy persona traits brain",
     "M6": "chat/recap seed",
     "M7": "net/search net/fetch net/sports net/forums net/sites net/where",
     "M8": "chat/idle chat/followups chat/feed chat/grow chat/promise net/photo net/overlay",

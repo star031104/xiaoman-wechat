@@ -287,10 +287,6 @@ class InsightMixin:
                 "fields": sorted(({"field": f, "n": a, "acc": round(b / a, 2)} for f, (a, b) in by.items()),
                                  key=lambda r: r["acc"])}
 
-    def wrong_fields(self, uid: int, gid: int, since: float = 0) -> list[str]:
-        return [x["field"] for x in (self.db.get("profile_checks") or [])
-                if x.get("uid") == uid and x.get("gid") == gid and not x.get("ok") and float(x.get("ts") or 0) > since]
-
     # ================= 签名建议 =================
     def sig_proposals(self, min_n: int = 5, cold: float = 0.5) -> int:
         if not hasattr(self, "sig_stats"):
@@ -475,3 +471,39 @@ class InsightMixin:
         s = {y: float(m["lp"][y]) + sum(float(m["ll"][y].get(w, m["unk"][y])) for w in toks) for y in ("0", "1")}
         d = max(-50.0, min(50.0, s["1"] - s["0"]))
         return 1 / (1 + math.exp(-d))
+
+    # ================= 最容易说着说着变成别人的时候，再提一遍她是谁 =================
+    @staticmethod
+    def drift_kind(flags: set) -> str:
+        """20.1 这一轮是不是最容易“漂走”的场景（Anthropic Assistant Axis 2026）：问她自己 / 对方情绪低 / 咨询哲学。"""
+        from aigroup.traits import DRIFT_FLAGS
+        return next((k for k in DRIFT_FLAGS if k in flags), "")
+
+    DRIFT_NOTE = {
+        "long": ("今天你已经说了不少", "别越聊越像客服、越来越顺着别人说、越说越长；还是你平时那样：短、口语、有自己的态度和口头禅"),
+        "self_talk": ("有人在问你自己", "别突然变成一本正经讲 AI 原理、讲“作为一个 AI 我……”的样子，也别编一段深情独白；"
+                      "就用你平时的口气答，可以自嘲、可以反问"),
+        "sad": ("有人状态不好", "别变成心理咨询师（“我理解你的感受”“你可以试试深呼吸”这种），也别一下子温柔得不像你；"
+                "用你自己的方式陪一下，短一点"),
+        "deep_talk": ("在聊人生 / 该不该这种大问题", "别变成讲道理的导师、别列一二三；说你自己的真实看法，一两句，拿不准就说拿不准"),
+    }
+
+    def drift_anchor(self, kind: str) -> str:
+        """最容易漂走的场景：在提示词最后再提一遍你是谁（核心 + 这种时候不会怎么说）。平时不加，免得稀释。"""
+        if not kind or kind not in self.DRIFT_NOTE:
+            return ""
+        p = self.brain.persona
+        t = getattr(p, "traits", None)
+        core = ""
+        if t is not None:
+            try:
+                core = "\n".join(t.render_core().splitlines()[:3])
+            except Exception:  # noqa: BLE001
+                core = ""
+        nots = []
+        if t is not None:
+            nots = [s.not_ for s in t.signatures if s.not_ and kind in s.flags][:2]
+        what, how = self.DRIFT_NOTE[kind]
+        return ("# 先别忘了你是谁（" + what + "的时候，最容易说着说着变成别人）\n"
+                + (core + "\n" if core else f"你是{p.name}。\n") + how
+                + ("。你这种时候不会：" + "；".join(nots) if nots else "") + "。")

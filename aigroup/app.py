@@ -110,6 +110,17 @@ async def record_own(gc, ev: dict):
         logging.getLogger("aigroup.text").info("群 %s：记下了她的号在别处说的「%s」", gid, text[:30])
 
 
+def prune_before(d: Path, days: float = 14) -> int:
+    """43.0 每次升级前留的库（before-42.1.db 这种）也到期自己清，留 14 天；每天复核前那份（before-mem-review-…）归复核管，不碰。"""
+    n = 0
+    for f in d.glob("before-*.db"):
+        if not f.name.startswith("before-mem-review-") and time.time() - f.stat().st_mtime > days * 86400:
+            for x in (f, f.with_name(f.name + "-wal"), f.with_name(f.name + "-shm")):
+                x.unlink(missing_ok=True)
+            n += 1
+    return n
+
+
 async def run(cfg):
     """返回 None＝正常退出（start.bat 会重开）；"stop"＝别重开（配置有问题 / 已经有一个在跑）。"""
     from aigroup.brain import GroupBrain
@@ -166,6 +177,7 @@ async def run(cfg):
                 await asyncio.to_thread(brain.db.backup, d / f"group-{now:%Y%m%d}.db")   # 别卡住聊天
                 for old in sorted(d.glob("group-*.db"))[:-3]:   # 留 3 天
                     old.unlink(missing_ok=True)
+                prune_before(d)
                 brain.db.set(key, True)
             except Exception as e:  # noqa: BLE001
                 log.info("备份失败：%s", e)
@@ -202,6 +214,8 @@ async def run(cfg):
             n += 1
             brain.db.settle(checkpoint=(n % 300 == 0))
     bg.append(asyncio.create_task(db_pulse()))
+    from aigroup.core.looplag import LoopWatch
+    lag = LoopWatch(brain.db).start()              # 43.0 主循环卡了多久、卡在哪个函数，记一笔
 
     last_daily = 0.0
     try:
@@ -224,6 +238,7 @@ async def run(cfg):
             log.info("托盘里点了%s", "退出" if tray_cmd["cmd"] == "stop" else "重启")
             return "stop" if tray_cmd["cmd"] == "stop" else None
     finally:
+        lag.stop()
         for t in bg:
             t.cancel()
         try:

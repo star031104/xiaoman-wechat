@@ -288,7 +288,6 @@ def refit(db, day: str = "", rand=None) -> dict | None:
 
 class Attention:
     """每个群里，她对每个人的注意力（0~1，半衰期 half 秒）。"""
-
     def __init__(self, half: float = 300.0):
         self.half = half
         self.v: dict[int, tuple[float, float]] = {}
@@ -343,9 +342,13 @@ class Backoff:
         return max(0.0, self.until - (now or time.time()))
 
 
+def note_label(db, gate_id: int, **cols) -> None:
+    """标注那边（eval/label.py）要写进这张表的都走这里：你判的（human、human_act、human_why、human_src）、程序推的（weak）。不提交。"""
+    db.conn.execute(f"UPDATE qq_gate_log SET {', '.join(k + '=?' for k in cols)} WHERE id=?", (*cols.values(), int(gate_id)))
+
+
 class GateLog:
     """qq_gate_log 的读写。"""
-
     def __init__(self, db):
         self.db = db
         db.conn.executescript(SCHEMA)

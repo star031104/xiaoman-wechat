@@ -5,8 +5,8 @@ import json
 
 from conftest import GROUP, _gc, _run
 
-JS = json.dumps({"kind": "聊天截图", "gist": "两个人聊煎鸡翅", "sure": ["有人问为什么煎三个"],
-                 "unsure": ["像是在家里"], "text": ["为什么煎三个鸡翅", "根本不存在的字"],
+JS = json.dumps({"kind": "聊天截图", "gist": "两个人聊买雨伞", "sure": ["有人问为什么买四把"],
+                 "unsure": ["像是在家里"], "text": ["为什么买四把雨伞", "根本不存在的字"],
                  "people": [{"name": "小王", "conf": "高"}], "sensitive": "", "ask_ok": True}, ensure_ascii=False)
 
 
@@ -22,16 +22,16 @@ def _ev(mid, url="http://x/a.png", uid=88888, name="小王", text=None, reply=No
 
 def test_clean_info_keeps_only_ocr_text_and_named_people():
     from aigroup.chat.vision import clean_info, make_line
-    info = clean_info(json.loads(JS), ocr="为什么煎三个鸡翅 / 一人一个吗", names=["小王", "阿杰"])
-    assert info["kind"] == "聊天截图" and info["text"] == ["为什么煎三个鸡翅"]
+    info = clean_info(json.loads(JS), ocr="为什么买四把雨伞 / 一人一把吗", names=["小王", "阿杰"])
+    assert info["kind"] == "聊天截图" and info["text"] == ["为什么买四把雨伞"]
     assert "people" not in info                               # 图上没写“小王”
     info2 = clean_info({"kind": "截图", "gist": "这是一张价目表，看不出是干嘛的", "people": ["小王"]},
                        ocr="小王 的 价目表", names=["小王"])
     assert info2["kind"] == "网页截图" and info2["gist"] == "价目表" and info2["people"][0]["name"] == "小王"
-    t = clean_info(json.loads(JS), ocr="为什么煎三个鸡翅", thumb=True)
+    t = clean_info(json.loads(JS), ocr="为什么买四把雨伞", thumb=True)
     assert "text" not in t and t["thumb"]
     assert "缩略图" in make_line(t, "thumb") and make_line({}, "missing") == "原图还没加载出来"
-    assert make_line(info, "ok").startswith("聊天截图：两个人聊煎鸡翅「为什么煎三个鸡翅」")
+    assert make_line(info, "ok").startswith("聊天截图：两个人聊买雨伞「为什么买四把雨伞」")
     s = clean_info({"kind": "照片", "gist": "一份工作文件", "sensitive": "工作文件"})
     assert s["sensitive"] == "公司内部文件" and s["ask_ok"] is False
     assert "sensitive" not in clean_info({"kind": "照片", "gist": "街景", "sensitive": "陌生人的脸"})
@@ -51,12 +51,12 @@ def test_on_event_structured_and_detail(cfg, brain, monkeypatch):
     gc._record(GROUP, 88888, "小王", "我今天做了鸡翅", 1)
     _run(gc, _ev(2))
     row = brain.db.conn.execute("SELECT id, content FROM qq_group_messages ORDER BY id DESC LIMIT 1").fetchone()
-    assert row["content"].startswith("[图片：聊天截图：两个人聊煎鸡翅]")       # OCR 没认出字：模型抄的字一个也不放
+    assert row["content"].startswith("[图片：聊天截图：两个人聊买雨伞]")       # OCR 没认出字：模型抄的字一个也不放
     assert "我今天做了鸡翅" in seen[0] and "发图的人" in seen[0]                 # 带上了他前面配的话
     rec = gc.img_record(GROUP, row["id"])
-    assert rec["status"] == "ok" and rec["info"]["gist"] == "两个人聊煎鸡翅"
+    assert rec["status"] == "ok" and rec["info"]["gist"] == "两个人聊买雨伞"
     det = gc.image_detail(GROUP, row["id"])
-    assert "能确定的：有人问为什么煎三个" in det and "拿不准" in det
+    assert "能确定的：有人问为什么买四把" in det and "拿不准" in det
     blk = gc.image_block(GROUP)
     assert "能确定的" in blk
 
@@ -193,12 +193,12 @@ def test_img_unseen_and_sensitive(cfg, brain):
     gc, ob = _gc(cfg, brain)
     rid = gc._record(GROUP, 88888, "小王", "[图片：聊天截图：工作沟通]", 40)
     gc._img_save(GROUP, {"status": "ok", "line": "聊天截图：工作沟通", "hash": "x",
-                         "info": {"kind": "聊天截图", "gist": "工作沟通", "text": ["其中有异议的"], "sensitive": "工作文件"},
-                         "ocr": "其中有异议的 / 生产8240kg一浴酶 / 全部胀气了"}, rid, "u", "小王")
-    w = gc._img_unseen(GROUP, "一浴酶是啥意思")
-    assert "一浴酶" in w and "没对上" in w
+                         "info": {"kind": "聊天截图", "gist": "工作沟通", "text": ["漏发的两箱"], "sensitive": "工作文件"},
+                         "ocr": "漏发的两箱 / 补发460个玻离杯 / 全部碎了"}, rid, "u", "小王")
+    w = gc._img_unseen(GROUP, "玻离杯是啥意思")
+    assert "玻离杯" in w and "没对上" in w
     assert gc._img_unseen(GROUP, "看起来是在讨论工作") == ""
-    assert "工作文件" in gc._img_sensitive(GROUP, "8240kg一浴酶也太多了")
+    assert "工作文件" in gc._img_sensitive(GROUP, "460个玻离杯也太多了")
     assert gc._img_sensitive(GROUP, "辛苦了，周末好好休息") == ""
 
 

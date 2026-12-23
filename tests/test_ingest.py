@@ -49,14 +49,14 @@ def test_stickers_collect_label_and_send(cfg, brain, monkeypatch):
     monkeypatch.setattr(gm, "fetch_bytes", fake_fetch)
 
     class S(FakeLLM):
-        async def json(self, messages, default=None, role="helper"):
+        async def json(self, messages, default=None, role="helper", **_):
             if "表情包" in messages[-1]["content"]:
                 import re
                 k = re.search(r"## (\w{8})", messages[-1]["content"]).group(1)
                 return {k: {"descr": "猫猫翻白眼", "emotion": "无语", "usage": "别人说离谱的话时"}}
             return {}
     brain.llm = S()
-    gc, ob = _gc(cfg, brain, reply=J(act="say", say=["离谱"], sticker="无语"), talkativeness=0, react_chance=0,
+    gc, ob = _gc(cfg, brain, reply=J(act="say", say=["离谱"], sticker="无语"), talkativeness=0,
                  sticker_on_sticker=0)        # 30.0 默认会以一半的概率表情包对表情包；这里测“不回”
 
     def stk(uid, mid):

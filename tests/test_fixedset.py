@@ -57,8 +57,8 @@ def test_run_judge_counts_and_effort_passthrough():
     assert (r["hit"], r["total"], r["fp"], r["clean"]) == (1, 3, 1, 2)
     assert r["by_rule"] == 1 and r["gaps"] == ["b"] and r["errors"] == 0 and r["usd"] > 0
     assert all(k["effort"] == "low" and k["use"] == "judge" for k in llm.calls)
-    r = asyncio.run(fixedset.run_judge(llm, j, critic=True))
-    assert (r["hit"], r["fp"]) == (1, 1) and llm.calls[-1]["use"] == "critic" and llm.calls[-1]["effort"] is None
+    r = asyncio.run(fixedset.run_judge(llm, j, mode="topic"))
+    assert (r["hit"], r["fp"]) == (1, 1) and llm.calls[-1]["use"] == "judge" and llm.calls[-1]["effort"] is None
 
 
 def test_run_room():
@@ -107,3 +107,28 @@ def test_arguable_only_on_model_only_cases():
     j, _ = fixedset.split_cases(cases)
     should = [c for c in j if fixedset.side({"expect": c.get("expect"), "arguable": c.get("arguable")}) == "should"]
     assert len(should) >= 90
+
+
+def test_real_lines_split_good_from_missed(tmp_path):
+    """43.0 她真说过、复核打过分的话：4～5 分的不该拦；2 分以下、标了没接住那几类的该认出；别的毛病、没分的不拿。"""
+    import sqlite3
+    c = sqlite3.connect(tmp_path / "x.db")
+    c.row_factory = sqlite3.Row
+    c.execute("CREATE TABLE qq_human_score(msg_id INTEGER, said TEXT, context TEXT, score INTEGER, tags TEXT, src TEXT)")
+    c.executemany("INSERT INTO qq_human_score VALUES (?,?,?,?,?,?)", [
+        (1, "这个好看", "老张：我换了头像\n她：看看", 5, "好", "claude-review"), (2, "你又熬夜了吧", "老张：房租涨了三百", 2, "评人不接话", "claude-review"),
+        (3, "太长的一句", "老张：在吗", 2, "太长", "claude-review"), (4, "你点的", "老张：在吗", 5, "", "human"), (5, "[表情包：笑]", "老张：在吗", 5, "", "claude-review")])
+    xs = fixedset.real_lines(c, 10)
+    assert [(x["id"], x["expect"]) for x in xs] == [("real-1", "none"), ("real-2", "critic")]
+    assert xs[0]["msgs"] == [["老张", "我换了头像", 0], ["她", "看看", 0]]
+
+
+def test_joke_topic_scale_lets_the_judge_flag_a_joke_that_ignores_the_point():
+    """排期 joke_topic：玩笑原来不看第 21 条（没接他说的事），开了以后看；没开的时候和以前一个字不差。"""
+    from aigroup.chat.checks import CRITIC_GUIDE, CRITIC_GUIDE_TOPIC
+    from aigroup.chat.choose import judge_prompt, parse_judge
+    raw = '{"cands": [{"k": 1, "kind": "玩笑", "bad": 21, "why": "没接", "score": 4}], "best": 1}'
+    assert parse_judge(raw, 1)["cands"][1]["bad"] == 0 and parse_judge(raw, 1, topic=True)["cands"][1]["bad"] == 21
+    old, new = judge_prompt("老张：在吗", ["在"]), judge_prompt("老张：在吗", ["在"], topic=True)
+    assert CRITIC_GUIDE in old and CRITIC_GUIDE_TOPIC not in old and CRITIC_GUIDE_TOPIC in new
+    assert "20、21、24 条" in CRITIC_GUIDE_TOPIC and "20、21、24 条" not in CRITIC_GUIDE and "玩笑也得接着他刚说的那件事" in CRITIC_GUIDE_TOPIC

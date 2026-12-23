@@ -2,11 +2,10 @@
 import re
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
+from conftest import ROOT
 
-ROOT = Path(__file__).resolve().parents[1]
 PAGES = ["aigroup/web/page.html"]
 
 

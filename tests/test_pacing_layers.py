@@ -26,7 +26,7 @@ def test_layers_no_name_clash():
             for k in vars(b):
                 if not k.startswith("__"):
                     own[k].append(b.__name__)
-    assert len([b for b in GroupChat.__mro__ if b.__name__.endswith("Mixin")]) == 39        # 42.1 加 CommonMixin（底座）；42.0 加 ArticlesMixin；41.0 加 FilesMixin、RecapMixin；40.0 加 DeepMixin；39.0 加 ShadowMixin、OpsMixin；36.2 加 FollowupsMixin，36.3 加 EmpathyMixin，36.6 加 SlipsMixin，38.2 加 VisionMixin，38.3 加 ChooseMixin
+    assert len([b for b in GroupChat.__mro__ if b.__name__.endswith("Mixin")]) == 41        # 43.0 加 PlanBookMixin、PromiseBookMixin（约好的、答应过的记在 M6）；42.1 加 CommonMixin（底座）；42.0 加 ArticlesMixin；41.0 加 FilesMixin、RecapMixin；40.0 加 DeepMixin；39.0 加 ShadowMixin、OpsMixin；36.2 加 FollowupsMixin，36.3 加 EmpathyMixin，36.6 加 SlipsMixin，38.2 加 VisionMixin，38.3 加 ChooseMixin
     assert {k: v for k, v in own.items() if len(v) > 1} == {}
 
 

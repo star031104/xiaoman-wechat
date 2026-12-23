@@ -73,7 +73,7 @@ def likely_to_her(text: str, *, now: float, her_last_ts: float, attention: float
     if (now - her_last_ts <= about_window and "你" in t.replace("你们", "")
             and not any(n and len(n) >= 2 and n in t[:8] for n in (other_names or [])) and re.search(r"[?？吗呢啥哪谁咋几]", t)
             and her_recent and _topic_overlap(t, her_recent[:3])):
-        return "to"                         # 22.0 “你还有什么稿子”“哪个老师叫你去的”：问她刚说的事，十分钟内都算冲她
+        return "to"                         # 22.0 “你还有什么点子”“谁喊你去的”：问她刚说的事，十分钟内都算冲她
     if now - her_last_ts <= about_window and ABOUT_HER.search(t):
         return "about"
     return ""
@@ -194,3 +194,21 @@ def shape_bubbles(bubbles: list[str], recent_sizes: list[int], rand: float, long
             joined += sep + b.strip()
         return [joined]
     return bs
+
+
+# ---------------- 一句话里“说的是哪件事”（谁都要用，43.0 从 checks.py 挪来） ----------------
+# 这些词太常见，不算“说的是哪件事”
+STOP2 = COMMON2 | set("""我这 我那 这边 那边 一会 等会 今天 昨天 前天 这周 上周 最近 以前 之前 刚才 刚刚 上次 那天 周末 早上 晚上 中午
+下午 今早 昨晚 还没 没有 了吗 了没 怎么 咋了 啥时 什么 多少 几点 记得 别忘 注意 小心 一定 好好 早点 有空 回来 回去 一下 好了 行行 哈哈""".split())
+
+
+def content_terms(text: str, extra_stop: set | None = None) -> set[str]:
+    """一句话里“说的是哪件事”的词：两个字的中文片段，去掉太常见的。"""
+    stop = STOP2 | (extra_stop or set())
+    out = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9]{1,11}", TAG.sub("", text or ""))}   # AG、KPL 这种也算
+    for run in CJK.findall(TAG.sub("", text or "")):
+        for i in range(len(run) - 1):
+            g = run[i:i + 2]
+            if g not in stop and not g.startswith("我") and not g.endswith("了") and not g.startswith("了"):
+                out.add(g)
+    return out

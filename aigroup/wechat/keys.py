@@ -61,7 +61,6 @@ def needed(rel: str) -> bool:
 
 class KeyChecker:
     """把候选密钥对每个库的第 1 页验 HMAC。"""
-
     def __init__(self, files: dict[str, Path]):
         self.files = files
         self.p1 = {rel: page1(p) for rel, p in files.items()}

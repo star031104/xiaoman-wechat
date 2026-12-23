@@ -3,11 +3,11 @@ import asyncio
 import time
 from datetime import date, datetime, timedelta
 
-from conftest import FRIEND, FRIEND2, GROUP, SELF, _gc, _msg, _run
+from conftest import FRIEND, FRIEND2, GROUP, SELF, _gc, _msg, _run, _why
 
 from aigroup.chat.plan import decide
 from aigroup.chat.settings import DEFAULTS
-from aigroup.chat.followups import cue_dates, plan_evidence
+from aigroup.memory.plans import cue_dates, plan_evidence
 
 D = date(2026, 11, 3)          # 星期二
 
@@ -25,8 +25,8 @@ def test_cue_dates():
     assert cue_dates("晚上八点开黑", D) == {D, D + timedelta(days=1)}
     assert cue_dates("双11再买", D) == {date(2026, 11, 11)}
     # 定不了哪天的、图上的字、折扣：都不算
-    for t in ("买完记得说说效果", "过几天再看", "一周见效", "8.5折起", "[图片：天猫双11促销页，「1周淡眼圈」「7天 改善黑眼圈」]",
-              "淡化黑眼圈的眼霜还有美白精华"):
+    for t in ("用完记得讲讲好不好使", "过几天再看", "一周见效", "8.5折起", "[图片：电商双11促销页，「1周见效」「7天 无理由试用」]",
+              "能单手开盖的杯子还有保温壶"):
         assert not cue_dates(t, D), t
 
 
@@ -35,16 +35,16 @@ def _rows(*items):
     return [{"ts": base + i * 60, "role": r, "content": c} for i, (r, c) in enumerate(items)]
 
 
-def test_plan_evidence_eye_cream():
-    """11-03 聊推荐眼霜，没人说日期，整理却记成 11-10 —— 现在不记。"""
-    rows = _rows(("user", "@你 淡化黑眼圈的眼霜还有美白精华"), ("assistant", "眼霜看咖啡因的，精华挑烟酰胺"),
-                 ("user", "你直接推荐几个牌子过来"), ("assistant", "买完记得说说效果"),
-                 ("user", "[图片：天猫双11促销页，「平滑泡泡眼 1周淡眼圈」「5%咖啡因眼部精华液」「7天 改善黑眼圈」]"),
-                 ("user", "我俩可以一起买凑单"))
+def test_plan_evidence_shopping():
+    """聊推荐杯子，没人说日期，整理却记成一周以后 —— 现在不记。"""
+    rows = _rows(("user", "@你 能单手开盖的杯子还有保温壶"), ("assistant", "杯子看密封圈，保温壶挑内胆"),
+                 ("user", "你直接丢几个牌子给我"), ("assistant", "用完记得讲讲好不好使"),
+                 ("user", "[图片：电商双11促销页，「便携榨汁杯 1周见效」「350ml 单手开盖」「7天 无理由试用」]"),
+                 ("user", "咱俩拼一单能省运费"))
     due = datetime(2026, 11, 10, 21, 0)
-    assert plan_evidence("买眼霜精华", due, "", rows) == ""
-    assert plan_evidence("买眼霜精华", due, "买完记得说说效果", rows) == ""          # 她自己说的不算，也没日期
-    assert plan_evidence("买眼霜精华", due, "我俩可以一起买凑单", rows) == ""        # 原话在，但没说哪天
+    assert plan_evidence("买杯子保温壶", due, "", rows) == ""
+    assert plan_evidence("买杯子保温壶", due, "用完记得讲讲好不好使", rows) == ""          # 她自己说的不算，也没日期
+    assert plan_evidence("买杯子保温壶", due, "咱俩拼一单能省运费", rows) == ""        # 原话在，但没说哪天
 
 
 def test_plan_evidence_ok():
@@ -57,10 +57,10 @@ def test_plan_evidence_ok():
 
 def test_digest_drops_invented_date_and_dupes(cfg, brain):
     gc, _ = _gc(cfg, brain)
-    gc._record(GROUP, FRIEND, "小王", "@你 淡化黑眼圈的眼霜还有美白精华", 90)
-    gc._record(GROUP, FRIEND2, "老张", "我俩可以一起买凑单", 91)
+    gc._record(GROUP, FRIEND, "小王", "@你 能单手开盖的杯子还有保温壶", 90)
+    gc._record(GROUP, FRIEND2, "老张", "咱俩拼一单能省运费", 91)
     week = (brain.now() + timedelta(days=7)).strftime("%Y-%m-%d")
-    lines = [f"约|{FRIEND}|买眼霜精华|{week}|问", f"约|{FRIEND2}|买眼霜精华|{week}|问"]
+    lines = [f"约|{FRIEND}|买杯子保温壶|{week}|问", f"约|{FRIEND2}|买杯子保温壶|{week}|问"]
     assert gc.digest_extra_apply(GROUP, lines, [FRIEND, FRIEND2]) == (0, 0)
     gc._record(GROUP, FRIEND, "小王", "我明天面试", 92)
     gc._record(GROUP, FRIEND2, "老张", "我也明天面试", 93)
@@ -72,15 +72,15 @@ def test_digest_drops_invented_date_and_dupes(cfg, brain):
 def test_add_plan_dedupes_across_people(cfg, brain):
     gc, _ = _gc(cfg, brain)
     tm = (brain.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-    assert gc.add_plan(GROUP, FRIEND, "小王", "买眼霜精华", tm) > 0
-    assert gc.add_plan(GROUP, FRIEND2, "老张", "买眼霜精华", tm) == 0
+    assert gc.add_plan(GROUP, FRIEND, "小王", "买杯子保温壶", tm) > 0
+    assert gc.add_plan(GROUP, FRIEND2, "老张", "买杯子保温壶", tm) == 0
     assert gc.add_plan(GROUP, FRIEND2, "老张", "考研考试", tm) > 0
 
 
 def test_cheer_only_events_and_fresh(cfg, brain):
     gc, _ = _gc(cfg, brain)
     now = time.time()
-    p = {"what": "买眼霜精华", "created": now - 3600}
+    p = {"what": "买杯子保温壶", "created": now - 3600}
     assert "不是考试" in gc.plan_cheer_ok(GROUP, p, now)
     p = {"what": "二面", "created": now - 7 * 86400}
     assert "天前记的" in gc.plan_cheer_ok(GROUP, p, now)
@@ -89,12 +89,12 @@ def test_cheer_only_events_and_fresh(cfg, brain):
 
 
 def test_cheer_skipped_in_tick(cfg, brain):
-    """11-10 10:09“今天要「买眼霜精华」打个气”：现在不说，也记下“打过气”免得反复看。"""
+    """11-10 10:09“今天要「买杯子保温壶」打个气”：现在不说，也记下“打过气”免得反复看。"""
     gc, ob = _gc(cfg, brain, reply="咖啡因那支，闭眼买")
     hour = brain.now().hour
     due = time.time() + 8 * 3600
     pid = gc.db.conn.execute("INSERT INTO qq_plans(group_id, user_id, who, what, due, all_day, kind, created) VALUES (?,?,?,?,?,?,?,?)",
-                             (GROUP, FRIEND, "小王", "买眼霜精华", due, 1, "ask", time.time() - 7 * 86400)).lastrowid
+                             (GROUP, FRIEND, "小王", "买杯子保温壶", due, 1, "ask", time.time() - 7 * 86400)).lastrowid
     gc.db.conn.commit()
     _run(gc, _msg(FRIEND, "小王", "早", 1))
     ob.sent.clear()
@@ -113,19 +113,19 @@ def test_plan_resolved_by_result_and_stale(cfg, brain):
     assert "结果" in gc.plan_resolved(GROUP, p, time.time() + 200)
     # 有人嫌她翻旧账：同一话题的约定也作废
     gc2, _ = _gc(cfg, brain)
-    pid = gc2.add_plan(GROUP, FRIEND, "小王", "买眼霜精华", tm)
+    pid = gc2.add_plan(GROUP, FRIEND, "小王", "买杯子保温壶", tm)
     p = dict(gc2.db.conn.execute("SELECT * FROM qq_plans WHERE id=?", (pid,)).fetchone())
-    gc2._record(GROUP, SELF, "小满", "咖啡因那支眼霜，闭眼买", 96, role="assistant", ts=time.time() + 100)
-    gc2._record(GROUP, FRIEND2, "老张", "那不是很久以前的事情了吗", 97, ts=time.time() + 120)
+    gc2._record(GROUP, SELF, "小满", "榨汁的杯子那款，直接下单", 96, role="assistant", ts=time.time() + 100)
+    gc2._record(GROUP, FRIEND2, "老张", "这都好久以前聊的了吧", 97, ts=time.time() + 120)
     assert "旧事" in gc2.plan_resolved(GROUP, p, time.time() + 200)
 
 
 def test_stale_closes_topic(cfg, brain):
     gc, _ = _gc(cfg, brain)
-    gc._record(GROUP, SELF, "小满", "@小王 咖啡因那支，闭眼买", 95, role="assistant", ts=time.time() - 70)
-    gc._record(GROUP, SELF, "小满", "The Ordinary那支眼精华，消肿的", 96, role="assistant", ts=time.time() - 60)
-    gc._record(GROUP, FRIEND2, "老张", "那不是很久以前的事情了吗", 97, ts=time.time() - 30)
-    assert gc._closed_hit(GROUP, "那瓶眼精华用了没", time.time())
+    gc._record(GROUP, SELF, "小满", "@小王 榨汁杯那款，直接下单", 95, role="assistant", ts=time.time() - 70)
+    gc._record(GROUP, SELF, "小满", "就上次发的便携榨汁杯，能单手开盖", 96, role="assistant", ts=time.time() - 60)
+    gc._record(GROUP, FRIEND2, "老张", "这都好久以前聊的了吧", 97, ts=time.time() - 30)
+    assert gc._closed_hit(GROUP, "那个榨汁杯用了没", time.time())
     assert not gc._closed_hit(GROUP, "今晚BLG打T1", time.time())
 
 
@@ -143,23 +143,23 @@ def test_waited_only_once():
 
 def test_fake_past_blocked(cfg, brain):
     gc, _ = _gc(cfg, brain, check_critic="off")
-    gc._record(GROUP, FRIEND2, "老张", "周三开始放秋假", 90)
-    out = asyncio.run(gc.checks22(GROUP, ["秋假？我上学那会儿哪有这东西"]))
+    gc._record(GROUP, FRIEND2, "老张", "下周起放雪假", 90)
+    out = _why(gc, "雪假？我上学那会儿哪见过这个")
     assert out and "过去" in out[0]
-    assert not asyncio.run(gc.checks22(GROUP, ["秋假也太爽了，九天"]))
+    assert not _why(gc, "雪假也太美了，一礼拜")
     assert gc._fake_past(GROUP, "他说“我当年也这样”") == ""              # 引号里转述的不算
 
 
 def test_brand_unseen_blocked(cfg, brain):
     gc, _ = _gc(cfg, brain, check_critic="off")
-    gc._record(GROUP, FRIEND, "小王", "[图片：羽毛球馆内的照片，网架底座为红色，字迹模糊。图中未见清晰数字。看不出是干嘛的。]", 90)
-    gc._record(GROUP, FRIEND2, "老张", "这啥球", 91)
-    out = asyncio.run(gc.checks22(GROUP, ["就是那个银绿色包装的YY比赛球吧"]))
+    gc._record(GROUP, FRIEND, "小王", "[图片：咖啡馆里的照片，吧台上一台银色的机器，字迹模糊。图中未见清晰数字。看不出是什么型号。]", 90)
+    gc._record(GROUP, FRIEND2, "老张", "这啥机器", 91)
+    out = _why(gc, "就是那个银黑配色的DL入门款吧")
     assert out and "牌子" in out[0]
-    assert not asyncio.run(gc.checks22(GROUP, ["看不清，啥牌子的？"]))
-    gc._record(GROUP, FRIEND, "小王", "亚狮龙，一桶300", 92)
-    assert gc._brand_unseen(GROUP, "亚狮龙贵是贵") == ""                   # 群里说过的照说
-    assert gc._brand_unseen(GROUP, "这个超纲了，CS我平时看得少") == ""      # 10-29：不是在认图里的东西
+    assert not _why(gc, "看不清，啥牌子的？")
+    gc._record(GROUP, FRIEND, "小王", "百得利，一台3000", 92)
+    assert gc._brand_unseen(GROUP, "百得利贵是贵") == ""                   # 群里说过的照说
+    assert gc._brand_unseen(GROUP, "这块我不熟，F1我平时看得少") == ""      # 10-29：不是在认图里的东西
 
 
 def test_feed_only_talked_and_today(cfg, brain):
@@ -205,7 +205,7 @@ def test_venting_one_reply(cfg, brain):
 def test_life_known_events_recent_only(cfg, brain):
     gc, _ = _gc(cfg, brain)
     now = time.time()
-    for what, created in (("买眼霜精华", now - 6 * 86400), ("考研考试", now - 86400)):
+    for what, created in (("买杯子保温壶", now - 6 * 86400), ("考研考试", now - 86400)):
         gc.db.conn.execute("INSERT INTO qq_plans(group_id, user_id, who, what, due, all_day, kind, created) VALUES (?,?,?,?,?,?,?,?)",
                            (GROUP, FRIEND, "小王", what, now + 86400, 1, "ask", created))
     gc.db.conn.commit()
@@ -218,7 +218,6 @@ def test_failure_modes_and_enforce():
     # E 看不清的图认牌子交给规则（check_price_src 名下）：第 5 条是强制拦的，写进去自检会把“咖啡因那款”这种正常回答也拦掉
     assert "风凉话" in FAILURE_MODES[18] and "我上学那会儿" in FAILURE_MODES[7] and "牌子" not in FAILURE_MODES[4]
     assert "没由头" in FAILURE_MODES[22]
-    assert 19 in DEFAULTS["critic_enforce"] and 24 in DEFAULTS["critic_enforce"]
 
 
 def test_far_plan_not_resolved_early(cfg, brain):

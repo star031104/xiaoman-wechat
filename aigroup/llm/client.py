@@ -100,6 +100,18 @@ def _mark(p, err: Exception | None):
 NO_LLM = "还没配置大模型接口：双击 scripts\\llm.bat，或者打开小屋（http://127.0.0.1:8768）的“大模型”页加一个，然后重启"
 
 
+def tokens_of(usage) -> tuple[int, int, int]:
+    """这次调用的 token：（输入里命中缓存的, 没命中的, 输出）。各家字段不一样：DeepSeek 直接给两个数，OpenAI 给总数和其中命中的。"""
+    hit = int(getattr(usage, "prompt_cache_hit_tokens", 0) or 0)
+    miss = int(getattr(usage, "prompt_cache_miss_tokens", 0) or 0)
+    if not hit and not miss:
+        pt = int(getattr(usage, "prompt_tokens", 0) or 0)
+        det = getattr(usage, "prompt_tokens_details", None)
+        hit = min(pt, int(getattr(det, "cached_tokens", 0) or 0)) if det is not None else 0
+        miss = pt - hit
+    return hit, miss, int(getattr(usage, "completion_tokens", 0) or 0)
+
+
 class LLM:
     def __init__(self, cfg):
         c = cfg.llm
@@ -318,14 +330,7 @@ class LLM:
             st[kind] = st.get(kind, 0) + 1
         cost = 0.0
         if usage is not None:                                    # 缓存命中、输出 token、估算花费（美元）
-            hit = int(getattr(usage, "prompt_cache_hit_tokens", 0) or 0)
-            miss = int(getattr(usage, "prompt_cache_miss_tokens", 0) or 0)
-            if not hit and not miss:
-                pt = int(getattr(usage, "prompt_tokens", 0) or 0)
-                det = getattr(usage, "prompt_tokens_details", None)
-                hit = min(pt, int(getattr(det, "cached_tokens", 0) or 0)) if det is not None else 0
-                miss = pt - hit
-            out = int(getattr(usage, "completion_tokens", 0) or 0)
+            hit, miss, out = tokens_of(usage)
             st["tok_hit"] = st.get("tok_hit", 0) + hit
             st["tok_miss"] = st.get("tok_miss", 0) + miss
             st["tok_out"] = st.get("tok_out", 0) + out
@@ -431,8 +436,10 @@ class LLM:
     async def chat(self, messages: list[dict], helper: bool = False, role: str | None = None,
                    temperature: float | None = None, max_tokens: int | None = None, background: bool = False,
                    json_mode: bool = False, schema: dict | None = None, cache_key: str | None = None,
-                   deadline: float | None = None, use: str | None = None, effort: str | None = None) -> str:
-        """schema（39.0）：llm/schemas.py 里的结构；支持 json_schema 的接口（OpenAI）按结构写，其他接口照旧 json_object。
+                   deadline: float | None = None, use: str | None = None, effort: str | None = None, asked: bool = False) -> str:
+        """asked（43.0）：有人正等着这个结果（追问视频里的画面、@ 她看的视频、让她认真查）——不排后台的队，也不等群里静下来。
+        后台的活原来都要等前台空 25 秒才开始（最多等 2 分钟）；这几样夹在她说话中间，等于每次都先白等 25 秒，回看视频从来没赶上过。
+        schema（39.0）：llm/schemas.py 里的结构；支持 json_schema 的接口（OpenAI）按结构写，其他接口照旧 json_object。
         cache_key：OpenAI 的 prompt_cache_key（不给就用 xm-用途）。deadline：整条兜底链的软时限（秒），
         只截前面的接口（慢了就换下一个），最后一个照它自己的超时；不给就看 llm.deadline.<用途>，都没有就不限。
         use（41.0）：这次调用是干什么的（room / critic / …），思考档和记账按它分；不给就是路线名。
@@ -443,7 +450,7 @@ class LLM:
         eff = norm_effort(effort) if effort is not None else self.effort_for(role, use)
         eff = eff if (eff != "off" or effort is not None) else None      # 没配、也没指定：请求和 40.x 一样
         args = (messages, role, temperature, max_tokens, json_mode, schema, cache_key or f"xm-{role}", deadline, use, eff)
-        if role in self.FOREGROUND and not background:
+        if asked or (role in self.FOREGROUND and not background):
             self._fg_active += 1
             try:
                 return await self._chat(*args)
@@ -662,16 +669,15 @@ class LLM:
                     p.cool(e)
         raise RuntimeError(f"工具调用失败：{last}")
 
-    async def json(self, messages: list[dict], default=None, role: str = "helper", use: str | None = None):
+    async def json(self, messages: list[dict], default=None, role: str = "helper", use: str | None = None, asked: bool = False):
         """让模型输出 JSON，并尽量容错地解析。"""
         try:
             text = await self.chat(messages, role=role, temperature=0.3, max_tokens=1800, background=True,
-                                   json_mode="json" in str(messages[-1].get("content", "")).lower(), use=use)
+                                   json_mode="json" in str(messages[-1].get("content", "")).lower(), use=use, asked=asked)
         except Exception as e:  # noqa: BLE001
             log.warning("json 调用失败: %s", e)
             return default
         return parse_json(text, default)
-
 
     async def describe_image(self, image_b64: str, hint: str = "", prompt: str = "") -> str:
         """用看图模型把图片变成文字描述，再交给聊天模型。prompt：换一种问法（群聊里的图用 GROUP_IMAGE_PROMPT）。"""

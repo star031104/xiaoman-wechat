@@ -54,7 +54,6 @@ def chan_group(cfg) -> dict:
 
 class Cfg(dict):
     """支持 cfg.llm.model 这种点号访问的字典。"""
-
     def __getattr__(self, item):
         try:
             v = self[item]
@@ -112,12 +111,13 @@ def load_config(path: str | os.PathLike | None = None, channel: str | None = Non
 
 
 def resolve(cfg: Cfg, p: str) -> Path:
-    """相对路径先在她的家里找，没有再到仓库里找（自带的人设模板在仓库的 persona/ 里）。"""
+    """相对路径先在她的家里找，没有再到仓库里找（自带的人设模板在仓库的 persona/ 里）。
+    data/ 下面的只认她家里的：仓库里不带数据，那儿要是有个 group.db，是别的脚本落下的，不能当成她的库打开（43.0）。"""
     q = Path(p)
     if q.is_absolute():
         return q
     mine = Path(cfg.root) / q
-    if mine.exists() or not cfg.get("code"):
+    if mine.exists() or not cfg.get("code") or q.parts[:1] == ("data",):
         return mine
     shipped = Path(cfg.code) / q
     return shipped if shipped.exists() else mine

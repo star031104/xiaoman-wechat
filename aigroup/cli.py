@@ -113,7 +113,6 @@ async def _check():
     return ok
 
 
-
 def cmd_check(argv: list[str]) -> int:
     return 0 if asyncio.run(_check()) else 1
 

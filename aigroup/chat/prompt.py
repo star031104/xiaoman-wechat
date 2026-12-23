@@ -23,7 +23,6 @@ EXAMPLE_K = 2                # 人设里的示例对话一次给几组（41.0 �
 PRIVATE_KEYS = ("近况", "记得的事", "家", "学校", "工作", "住")    # 5.0 刚认识的人：这些先不写进提示词
 
 
-
 def merge_blocks(title: str, blocks: list[str], budget: int) -> str:
     """28.0 记忆合成一块：几段“# 小标题\n内容”合成“# 大标题”下的几个“## 小标题”，总长不超过 budget 字。
     每段先平分额度，用不完的让给后面的；按行截（不截半行）；同样的输入出同样的结果（system 里的缓存命得中）。"""
@@ -151,7 +150,6 @@ DROPPABLE = {
 
 class Drop(frozenset):
     """这一轮不带的几段。是个集合，但能直接和名字比：drop != "recall" 就是“recall 这段没被去掉”（老代码就是这么写的）。"""
-
     def __eq__(self, other):
         return other in self if isinstance(other, str) else frozenset.__eq__(self, other)
 
@@ -174,7 +172,6 @@ def slim_recall(found: dict, now: float | None = None, days: float = 14, k: int 
 
 class PromptMixin:
     """GroupChat 里和提示词有关的部分。"""
-
     def _tone_bad_ids(self, gid: int, rows) -> set[int]:
         """38.4 18 点复核里打了 ≤2 分、标了八股 / 助手腔 / 交报告 / 说教的她的话（qq_human_score.msg_id）。"""
         ids = [int(r["id"]) for r in rows if r["role"] == "assistant"]
@@ -213,27 +210,6 @@ class PromptMixin:
             return {}
         bad = self._tone_bad_ids(gid, rows)
         return {int(r["id"]): self.self_clean(r["content"], int(r["id"]) in bad) for r in rows if r["role"] == "assistant"}
-
-    def self_notes(self, gid: int) -> str:
-        """她在这个群说过的自己的事；再加上在别的群说过的（人是同一个，自己的事要前后一致）——
-        提到别的群里的人的那几条不带过来（两个群的事不串）。"""
-        from aigroup.memory.review import notes_text
-        own = notes_text(self.db, "self_notes", gid)
-        others = []
-        for g in sorted(self.groups):
-            if g == gid:
-                continue
-            txt = self.db.get(f"qq_self_notes_{g}") or ""
-            if not txt:
-                continue
-            names = self.member_names(g) if hasattr(self, "member_names") else []
-            for ln in txt.splitlines():
-                ln = ln.strip()
-                if ln and ln not in own and not any(n in ln for n in names):
-                    others.append(ln if ln.startswith("-") else f"- {ln}")
-        if others:
-            own = (own + "\n" if own else "") + "（在别的地方说过的自己的事，只用来前后一致，别提在哪说的）\n" + "\n".join(others[:6])
-        return own
 
     def body_state(self, gid: int, now: datetime | None = None) -> str:
         """31.0 困不困按“醒了多久 + 昨晚少睡多少”算（chat/body.py），不再只看钟点；关掉 body_clock 就用老的按钟点。"""
@@ -523,41 +499,6 @@ class PromptMixin:
             self._drift[gid] = "long"                        # 21.1 今天说多了：人设会慢慢退回默认（Persistent Personas：后段少 41%）
         return "\n\n".join(out)
 
-    @staticmethod
-    def drift_kind(flags: set) -> str:
-        """20.1 这一轮是不是最容易“漂走”的场景（Anthropic Assistant Axis 2026）：问她自己 / 对方情绪低 / 咨询哲学。"""
-        from aigroup.traits import DRIFT_FLAGS
-        return next((k for k in DRIFT_FLAGS if k in flags), "")
-
-    DRIFT_NOTE = {
-        "long": ("今天你已经说了不少", "别越聊越像客服、越来越顺着别人说、越说越长；还是你平时那样：短、口语、有自己的态度和口头禅"),
-        "self_talk": ("有人在问你自己", "别突然变成一本正经讲 AI 原理、讲“作为一个 AI 我……”的样子，也别编一段深情独白；"
-                      "就用你平时的口气答，可以自嘲、可以反问"),
-        "sad": ("有人状态不好", "别变成心理咨询师（“我理解你的感受”“你可以试试深呼吸”这种），也别一下子温柔得不像你；"
-                "用你自己的方式陪一下，短一点"),
-        "deep_talk": ("在聊人生 / 该不该这种大问题", "别变成讲道理的导师、别列一二三；说你自己的真实看法，一两句，拿不准就说拿不准"),
-    }
-
-    def drift_anchor(self, kind: str) -> str:
-        """最容易漂走的场景：在提示词最后再提一遍你是谁（核心 + 这种时候不会怎么说）。平时不加，免得稀释。"""
-        if not kind or kind not in self.DRIFT_NOTE:
-            return ""
-        p = self.brain.persona
-        t = getattr(p, "traits", None)
-        core = ""
-        if t is not None:
-            try:
-                core = "\n".join(t.render_core().splitlines()[:3])
-            except Exception:  # noqa: BLE001
-                core = ""
-        nots = []
-        if t is not None:
-            nots = [s.not_ for s in t.signatures if s.not_ and kind in s.flags][:2]
-        what, how = self.DRIFT_NOTE[kind]
-        return ("# 先别忘了你是谁（" + what + "的时候，最容易说着说着变成别人）\n"
-                + (core + "\n" if core else f"你是{p.name}。\n") + how
-                + ("。你这种时候不会：" + "；".join(nots) if nots else "") + "。")
-
     def anchor(self) -> str:
         """放在最末尾的一句人设锚点（对抗格式任务带来的人设漂移；参考 Persona Drift / Author's Note depth 0）。"""
         p = self.brain.persona
@@ -716,7 +657,7 @@ class PromptMixin:
         v2p = bool(hasattr(self, "v2") and self.v2(gid))        # 38.3 v2 的“怎么回”在 character.py，这里不再重复
         if plan:
             # 38.3 多写几句挑一句：另外几种要换个接法，不是同一句换几个字（会有人按“接话题不评人、像群友、长短、场面”挑）
-            # 38.6 示例里不放“另一种接法：”“最短的那种”这种带冒号的说明：模型会当成标签抄进句子（12-10“最短：你人别看了”）
+            # 38.6 示例里不放“另一种接法：”“最短的那种”这种带冒号的说明：模型会当成标签抄进句子（12-10“最短：你人先别看”）
             if str(self.gk(gid).get("cand_style", "angles")) == "classic":       # 38.3 的写法：接内容 / 接梗或情绪 / 最短的
                 how = ('接法和 say 不一样：say 要是接内容（问一个点 / 补一个点），这里就接梗或者接情绪'
                        + ('，再来一种最短的、几个字的' if ncand >= 3 else '')
@@ -817,7 +758,7 @@ class PromptMixin:
 - 群友拿着截图、图上写的反驳你，你查到的又不一样：别连着辩，说一句“我查到的不太一样，以官方为准”就收。
 - 下面这些毛病以前真出过，别犯（发之前还会再查一遍）：
 {fail_list}
-- 一句话说过就别再换个说法说一遍；群里有人嫌你（“？”“你为什么要回答两次”）或者你自己说了“闭嘴”，接下来就真的少说。
+- 一句话说过就别再换个说法说一遍；群里有人嫌你（“？”“你为什么说两遍啊”）或者你自己说了“闭嘴”，接下来就真的少说。
 - 要发的话里不要用 markdown、列表、括号里的动作描写，不要“名字：”前缀和时间。{getattr(self.ob, "prompt_hint", "")}"""
         return rules
 

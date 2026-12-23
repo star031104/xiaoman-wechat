@@ -6,7 +6,7 @@
   代码按结果硬管：嫌她 → 安静期；两个群友一问一答、没提她 → 不插；有人吐槽 → 提示先站他那边；有她没答的追问 → 先答。
   只会让她少说的直接生效（social_read=on）；会让她多说的（被纠正、被追问时放行）先只记录（social_read_speak=shadow）。
   以前这些靠 HUH / QUIET 正则一条条加词，11-04～11-06 九次确认不满里四次正则认不出。
-- 被叫闭嘴 / 被嫌的那一句本身 @ 了她：只许不说（问了正经问题才短短认一句），不回嘴（11-07“你闭嘴”→“哟，这就受不了了”、
+- 被叫闭嘴 / 被嫌的那一句本身 @ 了她：只许不说（问了正经问题才短短认一句），不回嘴（11-07“你闭嘴”→“哎哟，这就急眼了”、
   11-08“催命鬼又来了”→“催命鬼也得认”）
 - A4 冷场：没人问她时，群友发的图 / 位置 / 视频 / 链接一小时最多主动点评一次、看不清的不点评（media_first_comment）；
   她主动说的连着 2 次没人接，门槛 +0.15，有人接住就清零（cold_streak）
@@ -23,6 +23,7 @@ import re
 import time
 from collections import Counter
 
+from aigroup.chat.address import shared_terms
 from aigroup.llm import schemas
 
 log = logging.getLogger("aigroup.room")
@@ -55,7 +56,7 @@ ROOM_PROMPT = """你在旁边看一个微信朋友群（熟人小群）。群里
    “？”“何意味”“啥意思”接在别人发的链接、图、别人的话后面，问的是那个东西、那个人，不是嫌她 → none。
    “你别说”“还真别说”是“还真是”的意思（后面多半接着说他自己的事），不是叫她别说 → none。
 5. open_ask：有没有群友接着{name}的话问了她问题、她还没答？有写那句原话，没有写 ""
-6. ask_all：最近 3 分钟有没有群友在问大家、还没人答（“你们觉得哪个好看”“有啥推荐的吗”“有人懂吗”“家人们有兴趣吗”）？有写那句原话；
+6. ask_all：最近 3 分钟有没有群友在问大家、还没人答（“你们觉得哪个好看”“有啥推荐的吗”“有人懂吗”“有人一起吗”）？有写那句原话；
    问的是某一个人、已经有人答了、只是感叹（“这谁顶得住”），都写 ""
 注意：群友之间互损、开玩笑不算嫌她；只有冲着{name}的才算。about_her、open_ask、ask_all、venting 只看最近 3 分钟里的消息（更早的已经过去了）。
 
@@ -101,6 +102,31 @@ def lead_words(lines: list[str], k: int = 3, min_n: int = 3) -> list[str]:
     out = [f"开头的「{h}」" for h, n in heads.most_common(k) if n >= min_n]
     out += [f"「{g}」" for g, n in grams.most_common(k) if n >= min_n * 2]
     return out
+
+
+# 21.0 她问大家的一句（没点名）：某一小句以问号或“啥 / 什么 / 吗 / 没 / 呢 / 哪 / 咋 / 多少”结尾
+_Q_END = re.compile(r"([？?]|啥|什么|吗|嘛|没|呢|几点|哪|哪儿|哪里|怎么样|咋样|咋了|多少|几个)$")
+
+
+# (编号, 触发, 情绪, 给她的提示)
+BUTTONS = (
+    ("rude", re.compile(r"人机|人工智障|智障|破\s*[aA][iI]|垃圾\s*[aA][iI]|机器人"), "炸毛",
+     "有人叫你“{w}”——你的雷点。炸毛一下（“？你再说一遍”这种），可以说当场记一笔；一两句就收，别真生气、别讲道理；用自己的话，别照抄示例"),
+    ("chatty", re.compile(r"话痨|话(好|真|太|也太)多|话怎么这么多|少说两句|你怎么又(说|来)了"), "委屈",
+     "有人嫌你话多——你的雷点。委屈，话变短（“哦”“行吧”这种），等人哄一句；用自己的话，别照抄示例"),
+    ("note", re.compile(r"记(到|在|上)?(你的)?小本本|小本本(上)?记|记下来|记一下|记一笔|给我记住"), "得意",
+     "有人让你记小本本：认真记下，回一句“记了”之类；这件事你真的记住了，以后能翻出来"),
+)
+
+
+class _OpenQ:
+    @staticmethod
+    def search(text: str) -> bool:
+        t = re.sub(r"\[[^\]]*\]", "", str(text or ""))
+        return any(_Q_END.search(c.strip()) for c in re.split(r"[，,。！!～~\s]+", t) if c.strip())
+
+
+OPEN_Q = _OpenQ()
 
 
 class RoomMixin:
@@ -166,8 +192,8 @@ class RoomMixin:
     def room_rules(self, gid: int, d: dict, now: float | None = None) -> dict:
         """36.4 模型判完再用规则补几种它常漏的（只往“更该注意”的方向改，不把模型判出来的改没）：
         - 她刚说完 30 秒内，有人只回一个“？”/“。。。” → about_her=annoyed（11-11 阿杰 6 秒后一个“？”，模型判 none）
-        - 她刚说完 90 秒内，有人说“那不是很久以前的事了吗 / 翻旧账” → about_her=correct（11-10，模型判 none）
-        - 最后说话的人最近一分钟带“哈哈 / 笑死 / 没绷住” → mood=笑（11-10“哈哈被迫下班了”）
+        - 她刚说完 90 秒内，有人说“这都好久以前的事了 / 翻旧账” → about_her=correct（11-10，模型判 none）
+        - 最后说话的人最近一分钟带“哈哈 / 笑死 / 没绷住” → mood=笑（11-10“哈哈直接放假了”）
         41.0 只有一种往回改：模型判成嫌她 / 叫她闭嘴，可她说完以后群友的话里只有“你别说 / 还真别说”这句俗话、
         没有一句真在嫌她的 → 改回 none（12-15 一句“你别说”让她安静了 10 分钟）。"""
         if not self.gk(gid).get("room_rules", True):
@@ -243,7 +269,7 @@ class RoomMixin:
                      "不劝、不讲道理、不替他领导催他回去干活（“会该开还得开”“接着开会去吧”），不拿他的事开玩笑、不挑他的字眼；"
                      "他一连说好几句，回一句就够")
         if d.get("mood") and on and not d.get("venting") and hasattr(self, "mood_note"):
-            note += self.mood_note(d)                     # 36.3 先读情绪（“哈哈被迫下班了”→ 别说“最气人”）
+            note += self.mood_note(d)                     # 36.3 先读情绪（“哈哈直接放假了”→ 别说“最气人”）
         if d.get("open_ask") and on:
             note += f"（36.0）群友接着你的话问过你「{d['open_ask'][:40]}」，你还没答：先答这一句，别回嘴、别翻旧账"
         elif d.get("ask_all") and on and not skip:
@@ -342,7 +368,7 @@ class RoomMixin:
         rest = [re.sub(r"\[[^\]]*\]", "", b).strip() for b in bodies if not is_media_only(b) and not str(b).startswith("[表情包")]
         if (media and any(MEDIA_UNCLEAR.search(b) for b in media) and rest
                 and all(SHORT_REACT.match(x) and not re.search(r"[？?吗呢]|你", x) for x in rest)):
-            # 36.4 看不清的图 + 一句短反应（“没绷住”）：他在乐自己的，没问你，你又看不清，别点评（11-11“图糊成夜市了还笑得出来”）
+            # 36.4 看不清的图 + 一句短反应（“没绷住”）：他在乐自己的，没问你，你又看不清，别点评（11-11“图糊成雪花了还乐得出来”）
             return "图看不清，他配的只是一句反应、没问你：不点评这张图"
         if not all(is_media_only(b) or str(b).startswith("[表情包") for b in bodies) or not media:
             return ""
@@ -428,3 +454,93 @@ class RoomMixin:
         self.db.set(key, True)
         return "（36.0）你们已经连着聊了两个多小时：这次顺口提醒一句歇会儿、喝口水，一句就够，别说教"
 
+    # ================= 他是不是在接她的话（19.1 搭话） =================
+    def bid_from(self, gid: int, uid: int, text: str, *, at_other: bool = False, reply_other: bool = False,
+                 now: float | None = None) -> str:
+        """这句是不是在接她的话（“搭话”）：
+        1) 她这几个小时里点过他（叫了他的名字、@ 他、回的就是他），这是他之后说的第一句；
+        2) 或者这句接了她刚说过的词（≥ 4 个字的共同片段），而且是这几个小时里第一次接；
+        3) 21.0 她刚问了大家一句（“中午吃啥”“赢了没”），这是 open_question_minutes 分钟里他说的第一句——在回答她。
+        返回她那句话的原文（是搭话）或 ""。@ 了别人、回复别人的不算。"""
+        g = self.gk(gid)
+        if not g.get("bids", True) or at_other or reply_other or not text or not str(text).strip():
+            return ""
+        if not re.sub(r"\[[^\]]*\]", "", str(text)).strip():
+            return ""          # 22.2 只发了一张图 / 一个表情包：不算在接她的话（10-23 一张价目表被当成接她，逼得她硬猜）
+        now = now or time.time()
+        hours = float(g.get("bid_hours", 3) or 3)
+        hers = self.db.conn.execute(
+            "SELECT id, ts, content FROM qq_group_messages WHERE group_id=? AND role='assistant' AND ts>? "
+            "ORDER BY id DESC LIMIT 8", (gid, now - hours * 3600)).fetchall()
+        if not hers:
+            return ""
+        st = self._st(gid)
+        done = st.__dict__.setdefault("bid_done", set())
+        names = self.names_of(gid, uid)
+        targeted = {round(float(r["ts"])) for r in self.db.conn.execute(
+            "SELECT ts FROM qq_reply_effect WHERE group_id=? AND target_uid=? AND ts>?",
+            (gid, uid, now - hours * 3600)).fetchall()}
+        for h in hers:
+            if h["id"] in done:
+                continue
+            content = str(h["content"] or "")
+            if content.startswith("[") and "：" not in content[:6]:
+                continue
+            said_since = int(self.db.conn.execute(
+                "SELECT COUNT(*) n FROM qq_group_messages WHERE group_id=? AND user_id=? AND role='user' AND ts>?",
+                (gid, uid, h["ts"])).fetchone()["n"])
+            called = any(n in content for n in names) or any(abs(t - float(h["ts"])) <= 120 for t in targeted)
+            if called and said_since == 0:
+                done.add(h["id"])
+                return content
+            if (said_since == 0 and now - float(h["ts"]) <= float(g.get("open_question_minutes", 10)) * 60
+                    and OPEN_Q.search(content)):
+                done.add(h["id"])
+                return content
+            if said_since <= 2 and len(re.sub(r"\s", "", text)) >= 3:
+                common = [w for w in shared_terms(text, [content], n=4)]
+                if common:
+                    done.add(h["id"])
+                    return content
+        return ""
+
+    def note_bid(self, gid: int, who: str, her: str, answered: bool | None = None):
+        """记一次搭话（小屋“像人的指标”里算接住率）；answered=None 表示刚记下，说完以后补成 True / False。"""
+        log_ = list(self.db.get(f"qq_bids_{gid}") or [])
+        if answered is None:
+            log_.append({"ts": time.time(), "who": who, "her": str(her)[:40], "answered": False})
+        elif log_:
+            log_[-1]["answered"] = bool(answered)
+        self.db.set(f"qq_bids_{gid}", log_[-200:])
+
+    # ================= 按钮梗被按了：一定有反应 =================
+    def button_hit(self, gid, uid: int, text: str, *, to_her: bool):
+        if not (self.v2(gid) and self.gk(gid).get("buttons", True)) or not text:
+            return None
+        now = time.time()
+        her_last = self.db.conn.execute("SELECT MAX(ts) t FROM qq_group_messages WHERE group_id=? AND role='assistant'",
+                                        (gid,)).fetchone()
+        near = bool(her_last and her_last["t"] and now - float(her_last["t"]) < 180)
+        aimed = to_her or "小满" in text
+        for bid, rx, emo, hint in BUTTONS:
+            m = rx.search(text)
+            if not m:
+                continue
+            if not (aimed or (bid == "rude" and near)):
+                continue
+            if now - float(self.db.get(f"v33_btn_u_{gid}_{uid}") or 0) < 600:
+                return None
+            if bid != "note" and now - float(self.db.get(f"v33_btn_g_{gid}") or 0) < 1800:
+                return None
+            self.db.set(f"v33_btn_u_{gid}_{uid}", now)
+            if bid != "note":
+                self.db.set(f"v33_btn_g_{gid}", now)
+            if bid == "note":
+                self.notebook_add(gid, uid, text)
+            self.db.set(f"v33_btn_{gid}", {"ts": now, "id": bid, "hint": hint.format(w=m.group(0)), "uid": uid})
+            self.emo_set(gid, emo, {"rude": "刚被叫人机", "chatty": "刚被嫌话多", "note": "被托付记小本本"}[bid])
+            dk = f"v33_btn_n_{gid}_{self.brain.now():%Y-%m-%d}"
+            self.db.set(dk, int(self.db.get(dk, 0) or 0) + 1)
+            log.info("群 %s：按钮梗 %s 被按了（%s）", gid, bid, text[:30])
+            return bid
+        return None

@@ -69,10 +69,11 @@ SCORE_COLS = {"src": "TEXT NOT NULL DEFAULT ''", "tags": "TEXT NOT NULL DEFAULT 
 # 41.0 加到 40.0：四条原则 40.0 就换了说法（接话题还要带一样新东西；长短看这一刻要什么），打分说明一直是 39.0 的
 # （“长短跟群友差不多”）——她照新原则写、复核照旧尺子量，被叫去查时说清楚的两三条会被标“太长”。现在对齐：
 #   没毛病但没带新东西的最多 3 分；有人问她、让她查时把内容说清楚不算太长；“好”不再要求短；adds 每句都写。
+# 43.0 标签多了一个“说早了”：只记数，分照原来的尺子打，所以口径还是 40.0。
 RUBRIC = "40.0"
 # 38.3 给她的话打分时用的毛病标签（docs/记忆复核.md 有说明）；和挑句子的 4 条原则对得上
 SCORE_TAGS = ("评人不接话", "自夸", "助手腔", "交报告", "太长", "连发", "读错人", "读错场面", "编", "硬接", "复读",
-              "该说没说", "说教", "伤人", "答非所问", "八股", "好")
+              "该说没说", "说教", "伤人", "答非所问", "八股", "说早了", "好")
 # 38.4 标了这些的话（≤2 分），之后拼聊天记录时不原样给她看（chat/prompt.self_clean），免得她跟着自己学
 TONE_TAGS = ("八股", "助手腔", "交报告", "说教")
 
@@ -118,7 +119,7 @@ def good_examples(db, gid: int, lines: list[str], k: int = 2, now: float | None 
     （同一小时内提示词不变）。最近 min_age_hours 小时说的不给（别跟着自己刚说的学）；表情包、太长的不要。"""
     import hashlib
 
-    from aigroup.chat.checks import content_terms
+    from aigroup.chat.address import content_terms
     now = now or time.time()
 
     def words(s: str) -> set:
@@ -692,8 +693,9 @@ class Applier:
         before = {"info": info, "line": r["line"], "content": msg["content"] if msg else None}
         if self.dry:
             return self._log(op, True, f"（试跑）→ {line}")
-        self.db.conn.execute("UPDATE qq_images SET info=?, line=?, gist=?, kind=?, updated=? WHERE id=?",
-                             (json.dumps(new, ensure_ascii=False), line, new.get("gist", ""), new.get("kind", ""), time.time(), r["id"]))
+        from aigroup.chat.vision import put_image
+        put_image(self.db, r["id"], info=json.dumps(new, ensure_ascii=False), line=line, gist=new.get("gist", ""), kind=new.get("kind", ""),
+                  updated=time.time())
         content = None
         if msg:
             content = re.sub(r"\[图片(?:[：:][^\]]*)?\]", f"[图片：{line[:100]}]", str(msg["content"] or ""), count=1)
@@ -738,11 +740,9 @@ class Applier:
         old = self.db.conn.execute("SELECT * FROM qq_human_score WHERE trace=?", (trace,)).fetchone()
         if self.dry:
             return self._log(op, True, "（试跑）")
-        self.db.conn.execute(
-            "INSERT OR REPLACE INTO qq_human_score(trace, group_id, said, context, score, ts, src, tags, better, pick, msg_id, rubric, adds) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (trace, self.gid, str(r["content"] or ""), "\n".join(ctx), sc, time.time(), "claude-review", "、".join(tags),
-             str(op.get("better") or "")[:120], pick, mid, RUBRIC, adds))
+        from aigroup.eval.calib import put_score
+        put_score(self.db, trace=trace, group_id=self.gid, said=str(r["content"] or ""), context="\n".join(ctx), score=sc, ts=time.time(),
+                  src="claude-review", tags="、".join(tags), better=str(op.get("better") or "")[:120], pick=pick, msg_id=mid, rubric=RUBRIC, adds=adds)
         self._log(op, True, f"{sc} 分", f"score:{trace}", dict(old) if old else None, {"score": sc})
 
     # ---------- 38.6 群里的词：{"term", "meaning"} 记下 / 改意思；{"term", "drop": true} 现在记的意思不对，清掉 ----------
@@ -862,18 +862,16 @@ def undo(db, run_id: int) -> int:
             db.conn.execute("UPDATE qq_plans SET status=?, due=? WHERE id=?", (before["status"], before["due"], int(target[5:])))
             n += 1
         elif target.startswith("score:"):
-            tr = target[6:]
+            from aigroup.eval.calib import drop_score, put_score
             if before:
-                cols_ = list(before)
-                db.conn.execute(f"INSERT OR REPLACE INTO qq_human_score({', '.join(cols_)}) VALUES ({', '.join('?' * len(cols_))})",
-                                [before[c] for c in cols_])
+                put_score(db, **before)
             else:
-                db.conn.execute("DELETE FROM qq_human_score WHERE trace=?", (tr,))
+                drop_score(db, target[6:])
             n += 1
         elif target.startswith("image:") and before:
             iid = int(target[6:])
-            db.conn.execute("UPDATE qq_images SET info=?, line=? WHERE id=?",
-                            (json.dumps(before.get("info") or {}, ensure_ascii=False), before.get("line") or "", iid))
+            from aigroup.chat.vision import put_image
+            put_image(db, iid, info=json.dumps(before.get("info") or {}, ensure_ascii=False), line=before.get("line") or "")
             row = db.conn.execute("SELECT msg_row FROM qq_images WHERE id=?", (iid,)).fetchone()
             if row and row["msg_row"] and before.get("content") is not None:
                 chatlog.rewrite(db, row["msg_row"], before["content"])

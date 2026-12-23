@@ -45,7 +45,7 @@ def tier(score: float) -> str:
 META = re.compile(r"门控|小屋(里|的|上)|提示词|系统提示|我的(代码|服务器|日志|后台|设定|配置|参数|权重|阈值)|"
                   r"(报告|日志|标注|记录)里(写|说|把)?(了)?(我|你)|给我(打分|标注|调参)|被(人|你们|主人)?(标注|调参|打分)|"
                   r"(我|她)(被)?(重启|部署|更新)(了|过)|(那|这)篇(报告|分析)(里|写)|"
-                  # 31.2 10-29 19:14“两个月，够我更新好几版了”
+                  # 31.2 10-29 19:14“下学期啊，够我升级好几个版本了”
                   r"(够我|我又|我得|我刚)(更新|迭代|升级|重写)|更新(好|了)?几版|新版本的我|上一版的我|(我|她)(这|上)一?版(本)?(的|里)")
 # 40.0 上面最后两行是“拿自己会升级、有版本开玩笑”，不是真的幕后：群里正聊到 AI / 模型 / 升级时不算（ai_jokes）
 META_SELF = re.compile(r"(我|她)(被)?(重启|部署|更新)(了|过)|(够我|我又|我得|我刚)(更新|迭代|升级|重写)|更新(好|了)?几版|新版本的我|"
@@ -122,82 +122,6 @@ class SocialMixin:
         self.db.conn.execute("INSERT INTO qq_closeness(user_id, score, updated) VALUES (?,?,?) "
                              "ON CONFLICT(user_id) DO UPDATE SET score=excluded.score, updated=excluded.updated",
                              (uid, round(score, 2), tag))
-
-    # ---------------- 等等队列 ----------------
-    def _pitch_outcome(self, gid: int, outcome: str, say=None):
-        logk = f"qq_pitch_log_{gid}"
-        log_ = list(self.db.get(logk) or [])[-199:]
-        log_.append({"ts": time.time(), "outcome": outcome, "say": " / ".join(say or [])[:60]})
-        self.db.set(logk, log_)
-
-    def pitch_stats(self, gid: int, days: float = 7) -> dict:
-        since = time.time() - days * 86400
-        out: dict = {}
-        for x in self.db.get(f"qq_pitch_log_{gid}") or []:
-            if float(x.get("ts") or 0) > since:
-                out[x.get("outcome")] = out.get(x.get("outcome"), 0) + 1
-        return out
-
-    async def pitch_tick(self, gid: int, st, now: float | None = None) -> bool:
-        """idle_tick 每分钟调一次。返回 True = 这一分钟处理过这个群（说了或丢了）。"""
-        pt = st.pitch
-        if not pt:
-            return False
-        now = now or time.time()
-        g = self.gk(gid)
-        age = now - float(pt.get("ts") or 0)
-        lo, hi = float(g.get("pitch_min_seconds", 60)), float(g.get("pitch_max_seconds", 240))
-        new = self.db.conn.execute("SELECT COUNT(*) n, MAX(ts) t FROM qq_group_messages WHERE group_id=? AND role='user' AND id>?",
-                                   (gid, int(pt.get("last_id") or 0))).fetchone()
-        n_new, last_ts = int(new["n"] or 0), float(new["t"] or 0)
-        her = self.db.conn.execute("SELECT COUNT(*) n FROM qq_group_messages WHERE group_id=? AND role='assistant' AND id>?",
-                                   (gid, int(pt.get("last_id") or 0))).fetchone()["n"]
-        if her:                                             # 她后来已经说过话了：这句不用了
-            st.pitch = None
-            self._pitch_outcome(gid, "dropped_spoke", pt.get("say"))
-            return False
-        if age > hi or n_new > int(g.get("pitch_max_new", 8)):
-            st.pitch = None
-            log.info("群 %s：先放着的那句过时了，不说了", gid)
-            self._pitch_outcome(gid, "dropped_stale", pt.get("say"))
-            return True
-        if age < lo:
-            return False
-        quiet = not last_ts or now - last_ts >= float(g.get("pitch_quiet_seconds", 40))
-        if not quiet and age < hi * 0.75:                   # 群里还在说：再等等（最多等到 3/4）
-            return False
-        if "回" in str(pt.get("until") or "") and not n_new and age < hi * 0.75:
-            return False                                    # 21.1 听者说等被问的人回：还没人说话就再等
-        from aigroup.chat.plan import bigram_overlap
-        others = " ".join(str(r["content"] or "") for r in self.db.conn.execute(
-            "SELECT content FROM qq_group_messages WHERE group_id=? AND role='user' AND id>?", (gid, int(pt.get("last_id") or 0))))
-        said = " ".join(pt.get("say") or [])
-        if others and bigram_overlap(said, others) >= 0.5:  # 别人已经说了差不多的
-            st.pitch = None
-            self._pitch_outcome(gid, "dropped_taken", pt.get("say"))
-            return True
-        st.pitch = None
-        why = (f"你刚才想说「{said[:60]}」，当时觉得时机不对、先等了等（{int(age)} 秒前）。"
-               + (f"这期间群里又说了 {n_new} 句。" if n_new else "这期间没人说话。")
-               + "看看现在还合不合适：合适就说（可以按现在的聊天改改说法），已经接不上、或者别人说过了就 skip。")
-        if st.lock.locked() or st.speaking:
-            return False
-        async with st.lock:
-            try:
-                ok = await self.speak(gid, mentioned=False, owner_spoke=False, trigger=None, who="", why=why,
-                                      gate_id=pt.get("gate_id"), pitch=True)
-            except Exception as e:  # noqa: BLE001
-                log.info("群 %s 等等再说失败：%s", gid, e)
-                ok = False
-        self._pitch_outcome(gid, "sent" if ok else "skipped", pt.get("say"))
-        return True
-
-    # ---------------- 擦边过了的再问一次 ----------------
-    def borderline(self, gid: int, *, p: float, thr: float, mentioned: bool, explore: bool, judged: str, quiet: bool) -> bool:
-        g = self.gk(gid)
-        if mentioned or explore or judged or quiet or not g.get("borderline_judge", True) or not g.get("gate_judge", True):
-            return False
-        return 0 <= p - thr < float(g.get("borderline_band", 0.1))
 
     # ---------------- 人卡 ----------------
     CARD_LINES = ("card_state", "card_absent", "card_avoid", "card_tease", "card_how", "card_favor", "card_care")
@@ -404,172 +328,7 @@ class SocialMixin:
         return (f"- 这个群大家一条一般 {L} 个字左右。short 就是一条 {max(6, 2 * L)} 个字以内；"
                 "不用每句都比别人长，能短就短（被认真问到时照常说清楚）。")
 
-    # ================= 21.1 群里一句话调她的话量（Koala：控制要能随时调、由程序执行） =================
-    QUIET = re.compile(r"(少说(点|几句|两句)|安静(点|会儿|一会)|闭嘴|别说了|别插嘴|话(好|太|真)多|太吵|消停|别刷屏|"
-                       r"(回答|回|说)了?(两|三)(次|遍)|说两遍|又说一遍|别抢|别接话|"
-                       r"(这个)?话题跳过|跳过了|换个话题|别聊这个|别(再)?提.{1,6}了好(吗|不好|嘛)?|"
-                       r"小?嘴巴?.{0,3}闭(起来|上|住)|(把|你)嘴闭|嘴给?我?闭)")      # 35.2 11-03“你 小嘴巴 闭起来”      # 31.2 “别提面试了好吗压力很大的”              # 23.2 “这个话题跳过了哥”
-    # 23.1 嫌她 / 看不懂她：她说完 60 秒内有人回这些，10 分钟里两次就先安静会儿
-    HUH = re.compile(r"^[？?]{1,4}$|^[？?]?何意味|^啥意思|^什么鬼|你为什么|你在说啥|你在干嘛|答非所问|我求你了|求求你|"
-                     r"我问你|一天问|天天问|每天都要问|又问|话题跳过|跳过了|换个话题|"
-                     r"催命鬼|听君一席话.{0,2}如听一席话|说了等于没说|废话文学|"
-                     r"^神了[.。…]+|^(你)?还发表情包?|^[^\s，,。]{1,3}(啥|什么)[？?]*$|"
-                     r"别太荒谬|^这不是.{1,6}[吗嘛][？?]*$|你说我知不知道|太皮了|管管你|控制你|学了(些|点)啥|高情商|^[^\s，,。]{1,6}是什么[？?]*$")   # 35.2 11-03“神了……”“还发表情包”“部署啥”（只在她说完 60 秒内算）                # 31.2 10-27 确认不满里 hush 认不出的       # 23.2 “这是场地吗我问你”“一天问两三次这你受得了吗”
-    SELF_HUSH = re.compile(r"闭嘴|闭麦|不说了|少说两句|我先不说|潜水了|安静了")
-
-    def hush(self, gid: int, why: str, minutes: float | None = None, now: float | None = None):
-        now = now or time.time()
-        m = float(self.gk(gid).get("hush_minutes", 10) if minutes is None else minutes)
-        if m <= 0:
-            return
-        self.db.set(f"qq_hush_{gid}", {"until": now + m * 60, "why": why[:30], "ts": now})
-        log.info("群 %s：先安静 %d 分钟（%s），只回叫到她的", gid, m, why)
-        try:
-            from aigroup.eval.metrics import log_event
-            log_event(self.db, gid, "hush", why[:30], ts=now)       # 39.0 主指标里的“被嫌”从这里看
-        except Exception as e:  # noqa: BLE001
-            log.debug("记安静期事件没成：%s", e)
-
-    def hushed(self, gid: int, now: float | None = None) -> str:
-        d = self.db.get(f"qq_hush_{gid}") or {}
-        return str(d.get("why") or "有人嫌话多") if float(d.get("until") or 0) > (now or time.time()) else ""
-
-    def huh_signal(self, gid: int, uid: int, text: str, now: float | None = None, raw: str = "") -> bool:
-        """群友在她说完 60 秒内回了“？”“你为什么……”：记一次；10 分钟里两次（或者一句就是“你为什么要回答两次”这种）→ 安静。"""
-        if not self.gk(gid).get("hush_minutes", 10):
-            return False
-        t = re.sub(r"\[[^\]]*\]\s*", "", str(text or "")).strip()
-        now = now or time.time()
-        st = self._st(gid)
-        echo = bool(t) and self.echoes_her(gid, t, now)
-        j = ""
-        if t and len(t) <= 4 and hasattr(self, "_rows"):         # 36.0 拆成几条发的“小嘴巴”“闭起来”拼起来认
-            from aigroup.chat.room import joined_short
-            j = joined_short(self._rows(gid, 8), uid, now)
-            if not j.endswith(t):
-                j += t
-        quiet = bool(t and (self.QUIET.search(t) or (j and self.QUIET.search(j))))
-        if not t or not (self.HUH.search(t) or echo or quiet):
-            return False
-        if not st.last_reply_ts or now - st.last_reply_ts > (180 if quiet else 60):
-            return False
-        if (not quiet and not echo and hasattr(self, "_weak_huh_for_her") and hasattr(self, "_rows")
-                and not self._weak_huh_for_her(self._rows(gid, 12), int(uid or 0), str(raw or ""), t, now, recorded=False)):
-            return False                    # 38.6 回别人的、别人插过话以后的、他自己上一句后半截的“？”：不是嫌她
-        sig = [x for x in st.__dict__.setdefault("huh", []) if now - x < 600] + [now]
-        st.huh = sig
-        if len(sig) >= 2 or quiet or echo:
-            self.hush(gid, f"{t[:12]}", now=now)
-            return True
-        return False
-
-    def echoes_her(self, gid: int, text: str, now: float | None = None) -> bool:
-        """31.2 群友 1 分钟内把她刚说的话原样复读一遍（10-29 17:59“这桌看着真不错，我饿了”被原样复读）：是在嘲她套话，当嫌她处理。"""
-        if not self.gk(gid).get("hush_echo", True):
-            return False
-        norm = re.sub(r"[\s，,。.！!？?~～…]", "", str(text or ""))
-        if len(norm) < 5:
-            return False
-        now = now or time.time()
-        row = self.db.conn.execute("SELECT ts, content FROM qq_group_messages WHERE group_id=? AND role='assistant' "
-                                   "ORDER BY id DESC LIMIT 1", (gid,)).fetchone()
-        if not row or now - float(row["ts"]) > 60:
-            return False
-        return re.sub(r"[\s，,。.！!？?~～…]", "", re.sub(r"\[[^\]]*\]", "", str(row["content"] or ""))) == norm
-
-    MORE = re.compile(r"(多说(点|几句|两句)|怎么不说话|出来说(句)?话|冒个泡|别潜水|活跃(点|一下))")
-
-    def talk_control(self, gid: int, uid: int, text: str, to_her: bool, now: float | None = None) -> str:
-        """有人冲她说“少说点 / 多说点”：接下来 3 小时（群主说的到明早）话痨度 ×0.5 / ×1.5。返回给她的一句提示。"""
-        if not to_her or not self.gk(gid).get("talk_control", True):
-            return ""
-        t = str(text or "")
-        mult = 0.5 if self.QUIET.search(t) else (1.5 if self.MORE.search(t) else 0)
-        if not mult:
-            return ""
-        now = now or time.time()
-        hours = float(self.gk(gid).get("talk_control_hours", 3))
-        until = now + hours * 3600
-        if uid == getattr(self, "owner_id", None):
-            nd = self.brain.now()
-            from datetime import timedelta
-            tomorrow = (nd + timedelta(days=1)).replace(hour=6, minute=0, second=0, microsecond=0)
-            until = max(until, tomorrow.timestamp())
-        self.db.set(f"qq_talkmult_{gid}", {"mult": mult, "until": until, "by": uid, "ts": now})
-        log.info("群 %s：有人让她%s（×%.1f，到 %s）", gid, "少说点" if mult < 1 else "多说点", mult,
-                 time.strftime("%H:%M", time.localtime(until)))
-        return ("（他让你少说点。你接下来确实会少说：回一句很短的认了就行，比如“行我闭麦”，别解释、别委屈）" if mult < 1 else
-                "（他让你多说点。回一句短的，接下来会多参与一些，但别一下子刷屏）")
-
-    def talk_mult(self, gid: int, now: float | None = None) -> float:
-        d = self.db.get(f"qq_talkmult_{gid}") or {}
-        return float(d.get("mult") or 1.0) if float(d.get("until") or 0) > (now or time.time()) else 1.0
-
-    def share_info(self, gid: int, days: float = 3) -> dict:
-        """她的消息份额 vs 活跃群友的平均份额（活跃 = 这几天说过 ≥ 10 条）。"""
-        rows = self.db.conn.execute("SELECT role, IFNULL(user_id,0) u, COUNT(*) n FROM qq_group_messages WHERE group_id=? "
-                                    "AND ts>? GROUP BY role, u", (gid, time.time() - days * 86400)).fetchall()
-        total = sum(int(r["n"]) for r in rows)
-        her = sum(int(r["n"]) for r in rows if r["role"] == "assistant")
-        active = [int(r["n"]) for r in rows if r["role"] == "user" and int(r["n"]) >= 10]
-        if not total or not active:
-            return {"share": 0.0, "fair": 0.0, "ratio": 0.0, "active": len(active)}
-        fair = 1.0 / (len(active) + 1)
-        share = her / total
-        return {"share": round(share, 3), "fair": round(fair, 3), "ratio": round(share / fair, 2), "active": len(active)}
-
-    def share_factor(self, gid: int) -> float:
-        """份额超了目标（平均份额 × share_target）就按比例收紧话痨度（只收紧，最低 0.4）。"""
-        tgt = float(self.gk(gid).get("share_target", 0.8) or 0)
-        if tgt <= 0:
-            return 1.0
-        k = f"qq_share_{gid}"
-        c = self.db.get(k) or {}
-        if time.time() - float(c.get("ts") or 0) > 600:
-            c = {"ts": time.time(), **self.share_info(gid)}
-            self.db.set(k, c)
-        r = float(c.get("ratio") or 0)
-        return max(0.4, min(1.0, tgt / r)) if r > tgt else 1.0
-
     # ================= 21.1 发不出去 / 掉线 =================
-    def send_failed(self, gid: int):
-        if hasattr(self, "dry_run") and self.dry_run(gid):
-            return                                   # 24.0 演练模式里本来就不发
-        k = f"qq_sendfail_{gid}"
-        d = self.db.get(k) or {"streak": 0, "since": 0}
-        d["streak"] = int(d.get("streak") or 0) + 1
-        d["since"] = d.get("since") or time.time()
-        self.db.set(k, d)
-
-    def send_ok(self, gid: int):
-        k = f"qq_sendfail_{gid}"
-        d = self.db.get(k) or {}
-        if d.get("streak"):
-            down = time.time() - float(d.get("since") or time.time())
-            self.db.set(k, {"streak": 0, "since": 0, "last_down": down, "last_ts": time.time()})
-
-    def send_health(self, gid: int) -> dict:
-        return dict(self.db.get(f"qq_sendfail_{gid}") or {})
-
-    # 24.0 后台出错要让人知道（10-26 向量接口 401 了一整天，语义召回悄悄退化成只用关键词，没人发现）
-    def note_health(self, name: str, msg: str):
-        d = dict(self.db.get("health_issues") or {})
-        old = d.get(name) or {}
-        d[name] = {"msg": str(msg)[:160], "since": old.get("since") or time.time(), "ts": time.time(),
-                   "n": int(old.get("n") or 0) + 1}
-        self.db.set("health_issues", d)
-        if not old:
-            log.warning("出问题了（%s）：%s", name, str(msg)[:160])
-
-    def clear_health(self, name: str):
-        d = dict(self.db.get("health_issues") or {})
-        if name in d:
-            log.info("好了（%s）：之前的问题没再出现", name)
-            d.pop(name, None)
-            self.db.set("health_issues", d)
-
-    def health_issues(self) -> dict:
-        return dict(self.db.get("health_issues") or {})
 
     def offline_note(self, gid: int, waited: float) -> str:
         """被叫到以后隔了很久才回（掉线 / 微信没开）：她是公开的 AI，可以自然地说一句刚才掉线了。"""
@@ -636,3 +395,16 @@ class SocialMixin:
         x = sorted(book, key=lambda y: (order.get(y["kind"], 9), -float(y["ts"])))[0]
         word = {"她答应": "你答应过他", "求她": "他找你帮过忙", "帮她": "他帮过你", "夸她": "他夸过你"}[x["kind"]]
         return f"人情：{word}「{x['what']}」"
+
+    # ================= 在聊的人不想被碰的话题 =================
+    def avoid_words(self, gid: int, focus: list[int] | None, target: int | None) -> list[str]:
+        """这次在聊的人画像里“别碰”的话题 → 关键词（2~6 个字的片段）。"""
+        out: list[str] = []
+        for uid in dict.fromkeys([*(focus or []), *([target] if target else [])]):
+            p = self.person(int(uid), gid) if uid else None
+            v = str(((p or {}).get("profile") or {}).get("别碰") or "")
+            for w in re.split(r"[，,、；;。/\s]+|和|或者|还有", v):
+                w = re.sub(r"^(他的|她的|他|她|别提|不要提|别说|不喜欢被提起|被提起)", "", w.strip())
+                if 2 <= len(w) <= 6:
+                    out.append(w)
+        return out[:12]

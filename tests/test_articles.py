@@ -2,7 +2,6 @@
 import asyncio
 import json
 import time
-from types import SimpleNamespace
 
 from aigroup.chat.articles import ARTICLE_BRIEF, ARTICLE_PER_HOUR
 from aigroup.net.links import LinkReader
@@ -30,7 +29,7 @@ class FakeReader:
 def _shared(cfg, brain, reader=None, **g):
     gc, ob = _gc(cfg, brain, **g)
     rd = reader or FakeReader()
-    gc.toolbox = lambda: SimpleNamespace(reader=rd)
+    gc.reader = rd
     now = time.time()
     row = gc._record(GROUP, FRIEND, "老张", "看看这个 [链接：公众号的网页「冬天怎么给猫保暖」；正文开头：很多人以为猫不怕冷]", 10, ts=now - 600)
     assert gc.note_article(GROUP, row, FRIEND, "老张", {"url": URL, "title": "冬天怎么给猫保暖", "site": "公众号", "ok": True}) > 0

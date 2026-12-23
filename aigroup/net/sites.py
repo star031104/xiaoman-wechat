@@ -149,7 +149,6 @@ def _num(n) -> str:
 
 class BiliSite:
     """fetch(url, headers) -> bytes：用 LinkReader.fetch_bytes（只访问公网；配了 net.cookies 的 B 站 cookie 就用登录的）。"""
-
     def __init__(self, fetch, tz=None, video_cache=None):
         self.fetch, self.tz = fetch, tz
         self.video_cache = video_cache          # 可选：bv -> 你们之前看过记下的 {title, lines, frames, ...}

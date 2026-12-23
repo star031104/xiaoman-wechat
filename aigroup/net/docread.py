@@ -231,12 +231,16 @@ def _xlsx_cell(c, strings: list[str], dates: set[int], pcts: set[int]) -> tuple[
     return _num_text(num), num
 
 
+# 43.0 表里自带的“合计 / 平均”那一行：不算进数字列的统计（不然合计翻一倍，最大值也是它）
+SUM_ROW = re.compile(r"^\s*(合计|总计|小计|共计|累计|汇总|总和|总数|平均(值|数)?|均值|(grand )?total|sub-?total|sum|average|avg)\s*[:：]?\s*$", re.I)
+
+
 def _xlsx_read_sheet(z, path: str, strings, dates, pcts, max_rows: int, max_cols: int) -> dict:
     import xml.etree.ElementTree as ET
     rows: list[list[str]] = []
     stats: dict[int, list] = {}                 # 列 → [几个数, 合计, 最小, 最大]
     filled: dict[int, int] = {}                 # 列 → 表头以下有几个非空格
-    total = width = 0
+    total = width = sums = 0
     more = False
     with _xlsx_open(z, path) as f:
         for _, el in ET.iterparse(f, events=("end",)):
@@ -255,7 +259,9 @@ def _xlsx_read_sheet(z, path: str, strings, dates, pcts, max_rows: int, max_cols
                 continue
             total += 1
             width = max(width, max(cells) + 1)
-            if total > 1:                       # 第一行当表头，不进统计
+            own_sum = total > 1 and bool(SUM_ROW.match(cells[min(cells)][0]))
+            sums += own_sum
+            if total > 1 and not own_sum:       # 第一行当表头，不进统计
                 for col, (txt, num) in cells.items():
                     filled[col] = filled.get(col, 0) + 1
                     if num is not None:
@@ -269,7 +275,7 @@ def _xlsx_read_sheet(z, path: str, strings, dates, pcts, max_rows: int, max_cols
             if total >= XLSX_SCAN_ROWS:
                 more = True
                 break
-    return {"rows": rows, "total": total, "width": width, "more": more, "stats": stats, "filled": filled}
+    return {"rows": rows, "total": total, "width": width, "more": more, "stats": stats, "filled": filled, "sums": sums}
 
 
 def read_xlsx(data: bytes, max_rows: int = 30, max_cols: int = 20, max_sheets: int = 6, budget: int = 9000) -> dict:
@@ -305,7 +311,7 @@ def read_xlsx(data: bytes, max_rows: int = 30, max_cols: int = 20, max_sheets: i
                     else:
                         nums.append(f"{label} 合计 {_num_text(total)} / 平均 {_num_text(total / cnt)} / 最小 {_num_text(lo)} / "
                                     f"最大 {_num_text(hi)}")
-            over.append(f"{k}.「{nm}」{size}" + (("；数字列（按" + ("数到的" if sh["more"] else "全部") + "行算，表头不算）："
+            over.append(f"{k}.「{nm}」{size}" + (("；数字列（按" + ("数到的" if sh["more"] else "全部") + "行算，表头" + ("和表里自带的合计行" if sh["sums"] else "") + "不算）："
                                                  + "；".join(nums[:6])) if nums else ""))
             part = n > len(sh["rows"]) or sh["width"] > max_cols
             cut = cut or part

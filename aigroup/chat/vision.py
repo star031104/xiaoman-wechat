@@ -155,6 +155,31 @@ def _strs(v, n: int, cut: int = 40) -> list[str]:
     return out[:n]
 
 
+def _speakers(raw: dict, turns: list | None, ocr: str, thumb: bool) -> list[dict]:
+    """聊天截图里谁说了什么：按气泡分出来的优先；没分出来就用看图模型说的，但那句话得真在图上认出来过。"""
+    if turns:
+        return [{"who": ("截图的人自己" if t["side"] == "right" else (t.get("who") or "对方")),
+                 "side": t["side"], "said": t["text"][:60]} for t in turns[:12]]
+    sp = []
+    for s in raw["speakers"][:8] if isinstance(raw.get("speakers"), list) and not thumb else []:
+        if isinstance(s, dict) and str(s.get("said") or "").strip() and on_ocr(str(s["said"])[:20], ocr):
+            who = str(s.get("who") or "")[:12]
+            side = "right" if re.search(r"右|自己|截图的人", who) else ("left" if re.search(r"左|对方", who) else "")
+            sp.append({"who": "截图的人自己" if side == "right" else (who or "对方"), "said": str(s["said"])[:60],
+                       **({"side": side} if side else {})})
+    return sp
+
+
+def _people_on(raw: dict, ocr: str, names: list[str] | None) -> list[dict]:
+    """图上是谁：写着这个名字才算（给了群友名单的，还得在名单里）。"""
+    people = []
+    for p in raw.get("people") or [] if isinstance(raw.get("people"), list) else []:
+        nm = str((p or {}).get("name") if isinstance(p, dict) else p or "").strip()
+        if nm and ocr and nm in ocr and (not names or nm in names):
+            people.append({"name": nm, "conf": str((p or {}).get("conf") or "低")[:2] if isinstance(p, dict) else "低"})
+    return people
+
+
 def clean_info(raw: dict | None, *, ocr: str = "", turns: list | None = None, names: list[str] | None = None,
                thumb: bool = False, fallback: str = "") -> dict:
     """看图模型的 JSON → 能放心用的结构化结果。"""
@@ -175,26 +200,10 @@ def clean_info(raw: dict | None, *, ocr: str = "", turns: list | None = None, na
         info["unsure"] = unsure
     if texts:
         info["text"] = texts
-    if kind != "聊天截图":
-        turns = []                                               # 不是聊天截图：按气泡分的不算（卡片、表格也有色块）
-    if turns:
-        info["speakers"] = [{"who": ("截图的人自己" if t["side"] == "right" else (t.get("who") or "对方")),
-                             "side": t["side"], "said": t["text"][:60]} for t in turns[:12]]
-    elif isinstance(raw.get("speakers"), list) and not thumb and kind == "聊天截图":
-        sp = []
-        for s in raw["speakers"][:8]:
-            if isinstance(s, dict) and str(s.get("said") or "").strip() and on_ocr(str(s["said"])[:20], ocr):
-                who = str(s.get("who") or "")[:12]
-                side = "right" if re.search(r"右|自己|截图的人", who) else ("left" if re.search(r"左|对方", who) else "")
-                sp.append({"who": "截图的人自己" if side == "right" else (who or "对方"), "said": str(s["said"])[:60],
-                           **({"side": side} if side else {})})
-        if sp:
-            info["speakers"] = sp
-    people = []
-    for p in raw.get("people") or [] if isinstance(raw.get("people"), list) else []:
-        nm = str((p or {}).get("name") if isinstance(p, dict) else p or "").strip()
-        if nm and ocr and nm in ocr and (not names or nm in names):       # 图上写着这个名字才算
-            people.append({"name": nm, "conf": str((p or {}).get("conf") or "低")[:2] if isinstance(p, dict) else "低"})
+    sp = _speakers(raw, turns if kind == "聊天截图" else [], ocr, thumb) if kind == "聊天截图" else []      # 不是聊天截图：按气泡分的不算（卡片、表格也有色块）
+    if sp:
+        info["speakers"] = sp
+    people = _people_on(raw, ocr, names)
     if people:
         info["people"] = people[:3]
     sens = raw.get("sensitive")
@@ -227,6 +236,11 @@ def make_line(info: dict, status: str) -> str:
     if status == "thumb":
         line += "（缩略图，原图还没加载出来，看不清细节）"
     return line.replace("[", "（").replace("]", "）")
+
+
+def put_image(db, img_id: int, **cols) -> None:
+    """改一张图存下的几列（补看、细看、复核改错都走这里）。不提交。"""
+    db.conn.execute(f"UPDATE qq_images SET {', '.join(k + '=?' for k in cols)} WHERE id=?", (*cols.values(), int(img_id)))
 
 
 class VisionMixin:

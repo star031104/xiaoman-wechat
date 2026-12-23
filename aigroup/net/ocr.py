@@ -196,12 +196,6 @@ def lines_text(lines: list[dict], limit: int = 400) -> str:
     return " / ".join(d["text"] for d in lines)[:limit]
 
 
-def ocr_text(data: bytes, min_conf: float = 0.6, limit: int = 400) -> str:
-    """图上的字，按从上到下的顺序，一行一段；没字 / 出错返回空字符串。"""
-    lines, _ = ocr_lines(data, min_conf)
-    return lines_text(lines, limit)
-
-
 # ---------------- 38.2 聊天截图：分清谁说的 ----------------
 UI_RX = re.compile(r"^(可按住转文字|按住说话|发送|查看应用|全部回复|倒序|热门|撤回了一条消息.*)$")
 TIME_RX = re.compile(r"^(\d{1,2}月\d{1,2}日)?\s*(上午|下午|晚上|凌晨|昨天|星期.)?\s*\d{1,2}[:：]\d{2}$")
@@ -218,19 +212,8 @@ def _dist(a, b) -> int:
     return sum(abs(int(x) - int(y)) for x, y in zip(a[:3], b[:3]))
 
 
-def chat_layout(lines: list[dict], arr=None) -> dict:
-    """聊天截图：每行字是左边（别人）、右边（截图的人自己）、中间（时间 / 系统提示），左边气泡上面的小字当名字。
-    只认气泡颜色（字两边的底色一样、又和背景不一样 = 在气泡里；微信绿 / QQ 蓝 = 自己发的），光看位置会把表格、帖子
-    也当成聊天（试过：薪资表被拆成“左边说校名、右边说数字”），所以没有气泡就不算聊天截图。
-    返回 {"chat": 像不像聊天截图, "turns": [{"side": "left/right", "who": 名字或"", "text": …}]}。"""
-    if len(lines) < 3 or arr is None:
-        return {"chat": False, "turns": []}
-    try:
-        h, w = arr.shape[0], arr.shape[1]
-        corners = [arr[2, w // 2], arr[h - 3, w // 2], arr[h // 2, 1], arr[h // 2, w - 2]]
-        bg = sorted(corners, key=lambda c: sum(_dist(c, d) for d in corners))[0]
-    except Exception:  # noqa: BLE001
-        return {"chat": False, "turns": []}
+def _bubble_sides(lines: list[dict], arr, bg, h: int, w: int) -> list[tuple[str, dict]]:
+    """每行字在哪边：left 别人的气泡 / right 截图的人自己的 / mid 时间和系统提示 / quote 引用 / name 气泡上面的名字 / 空 都不是。"""
     L = min(d["x0"] for d in lines)
     R = max(d["x1"] for d in lines)
     mh = _med_h(lines)
@@ -264,6 +247,23 @@ def chat_layout(lines: list[dict], arr=None) -> dict:
         else:
             side = ""
         tagged.append((side, d))
+    return tagged
+
+
+def chat_layout(lines: list[dict], arr=None) -> dict:
+    """聊天截图：每行字是左边（别人）、右边（截图的人自己）、中间（时间 / 系统提示），左边气泡上面的小字当名字。
+    只认气泡颜色（字两边的底色一样、又和背景不一样 = 在气泡里；微信绿 / QQ 蓝 = 自己发的），光看位置会把表格、帖子
+    也当成聊天（试过：薪资表被拆成“左边说校名、右边说数字”），所以没有气泡就不算聊天截图。
+    返回 {"chat": 像不像聊天截图, "turns": [{"side": "left/right", "who": 名字或"", "text": …}]}。"""
+    if len(lines) < 3 or arr is None:
+        return {"chat": False, "turns": []}
+    try:
+        h, w = arr.shape[0], arr.shape[1]
+        corners = [arr[2, w // 2], arr[h - 3, w // 2], arr[h // 2, 1], arr[h // 2, w - 2]]
+        bg = sorted(corners, key=lambda c: sum(_dist(c, d) for d in corners))[0]
+    except Exception:  # noqa: BLE001
+        return {"chat": False, "turns": []}
+    tagged = _bubble_sides(lines, arr, bg, h, w)
     n_l = sum(1 for s, _ in tagged if s == "left")
     n_r = sum(1 for s, _ in tagged if s == "right")
     n_n = sum(1 for s, _ in tagged if s == "name")

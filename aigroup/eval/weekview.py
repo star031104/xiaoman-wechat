@@ -101,6 +101,23 @@ def bursts(db, gid: int, t0: float, t1: float, gap: float = 180.0) -> dict:
             "three_up": sum(1 for x in runs if x >= 3), "max": max(runs or [0])}
 
 
+def early(db, gid: int, t0: float, t1: float, within: float = 6.0) -> dict:
+    """43.0 说早了：她一开口，她在接的那个人 within 秒以内又发了一条。这么短来不及看完她的再打字，是他那时候还没说完。
+    n 她接话接了几次（上一条是 3 分钟以内群友说的）；early 其中说早了几次；ids 那几句的编号（最近的在前）。只数，不拦。"""
+    rows = db.conn.execute("SELECT id, ts, role, user_id FROM qq_group_messages WHERE group_id=? AND ts>=? AND ts<? ORDER BY ts, id",
+                           (gid, t0, t1)).fetchall()
+    n, ids = 0, []
+    for i, r in enumerate(rows):
+        last = rows[i - 1] if i else None
+        if r["role"] != "assistant" or last is None or last["role"] == "assistant" or float(r["ts"]) - float(last["ts"]) > 180:
+            continue
+        n += 1
+        soon = (x for x in rows[i + 1:i + 10] if float(x["ts"]) - float(r["ts"]) <= within)
+        if any(x["role"] == "user" and x["user_id"] == last["user_id"] for x in soon):
+            ids.append(int(r["id"]))
+    return {"n": n, "early": len(ids), "ids": ids[::-1][:10]}
+
+
 def moments(db, gid: int, t0: float, t1: float) -> dict:
     """41.0 她发出去的那些轮，这一刻各是哪种（chat/moment.py 记在回放的计划里）：{种类: 几轮}。"""
     out: collections.Counter = collections.Counter()
@@ -124,7 +141,7 @@ def four(db, gid: int, t0: float, t1: float) -> dict:
             "empty": t["empty"], "judged": t["judged"], "empty_rate": t["empty_rate"], "held": t["held"],
             "adds_avg": q["adds_avg"], "adds_n": q["adds_n"], "adds_zero": q["adds_zero"],
             "avg": q["avg"], "scored": q["scored"], "low": q["low"], "rubric": q["rubric"], "other_rubric": q["other"],
-            "bursts": bursts(db, gid, t0, t1), "moments": moments(db, gid, t0, t1)}
+            "bursts": bursts(db, gid, t0, t1), "early": early(db, gid, t0, t1), "moments": moments(db, gid, t0, t1)}
 
 
 # ---------------- 42.0 “写得太干净”先有数 ----------------

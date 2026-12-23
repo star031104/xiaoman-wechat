@@ -119,7 +119,7 @@ class ArticlesMixin:
                 words = [w for w in re.findall(r"[\u4e00-\u9fff]{2,6}|[A-Za-z][A-Za-z0-9]{2,}", str(r["title"] or "")) if len(w) >= 2]
                 if any(w in ask for w in words[:8] if len(w) >= 3):
                     return dict(q), r
-            if REF_RX.search(ask):                            # ③ 指着“这篇 / 那个链接”问：最近的那一篇
+            if REF_RX.search(ask) and self.shared_kind(gid, ask, now) == "article":      # ③ 指着“这篇 / 那个链接”问：最近的那一篇
                 return dict(q), recent[0]
         return None
 
@@ -134,10 +134,10 @@ class ArticlesMixin:
                                   str(rec.get("text") or "")[:TEXT_KEEP], rec["read_ts"], rec["id"]))
             self.db.conn.commit()
             return rec
-        if not hasattr(self, "toolbox"):
+        if getattr(self, "reader", None) is None:
             return done("fail", "这个部署没开读网页")
         try:
-            d = await self.toolbox().reader.read(str(rec["url"]))
+            d = await self.reader.read(str(rec["url"]))
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：读文章出错：%s", gid, e)
             return done("fail", f"读的时候出错了（{type(e).__name__}）")
@@ -154,7 +154,7 @@ class ArticlesMixin:
 
     # ---------------- 给她的那段资料 ----------------
     def article_block(self, rec: dict, question: str = "", budget: int = 3500) -> str:
-        from aigroup.chat.checks import content_terms
+        from aigroup.chat.address import content_terms
         from aigroup.net import docread
         title = str(rec.get("title") or "").strip() or "（没读到标题）"
         when = f"{datetime.fromtimestamp(float(rec.get('ts') or time.time())):%H:%M}"

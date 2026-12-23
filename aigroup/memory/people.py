@@ -349,3 +349,29 @@ class PeopleMixin:
             "INSERT INTO qq_profiles(user_id, group_id, note) VALUES (?,?,?) "
             "ON CONFLICT(user_id, group_id) DO UPDATE SET note=excluded.note", (uid, gid, note))
         self.db.conn.execute("UPDATE qq_people SET note=? WHERE user_id=?", (note, uid))
+
+    # ================= 她说过的自己的事 =================
+    def self_notes(self, gid: int) -> str:
+        """她在这个群说过的自己的事；再加上在别的群说过的（人是同一个，自己的事要前后一致）——
+        提到别的群里的人的那几条不带过来（两个群的事不串）。"""
+        from aigroup.memory.review import notes_text
+        own = notes_text(self.db, "self_notes", gid)
+        others = []
+        for g in sorted(self.groups):
+            if g == gid:
+                continue
+            txt = self.db.get(f"qq_self_notes_{g}") or ""
+            if not txt:
+                continue
+            names = self.member_names(g) if hasattr(self, "member_names") else []
+            for ln in txt.splitlines():
+                ln = ln.strip()
+                if ln and ln not in own and not any(n in ln for n in names):
+                    others.append(ln if ln.startswith("-") else f"- {ln}")
+        if others:
+            own = (own + "\n" if own else "") + "（在别的地方说过的自己的事，只用来前后一致，别提在哪说的）\n" + "\n".join(others[:6])
+        return own
+
+    def wrong_fields(self, uid: int, gid: int, since: float = 0) -> list[str]:
+        return [x["field"] for x in (self.db.get("profile_checks") or [])
+                if x.get("uid") == uid and x.get("gid") == gid and not x.get("ok") and float(x.get("ts") or 0) > since]

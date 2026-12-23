@@ -249,3 +249,78 @@ class ListenerMixin:
             self.db.conn.commit()
         except Exception as e:  # noqa: BLE001
             log.debug("记听者失败：%s", e)
+
+    # ================= 等等队列、擦边过了的再问一次（21.1，43.0 从 social.py 挪来） =================
+    def _pitch_outcome(self, gid: int, outcome: str, say=None):
+        logk = f"qq_pitch_log_{gid}"
+        log_ = list(self.db.get(logk) or [])[-199:]
+        log_.append({"ts": time.time(), "outcome": outcome, "say": " / ".join(say or [])[:60]})
+        self.db.set(logk, log_)
+
+    def pitch_stats(self, gid: int, days: float = 7) -> dict:
+        since = time.time() - days * 86400
+        out: dict = {}
+        for x in self.db.get(f"qq_pitch_log_{gid}") or []:
+            if float(x.get("ts") or 0) > since:
+                out[x.get("outcome")] = out.get(x.get("outcome"), 0) + 1
+        return out
+
+    async def pitch_tick(self, gid: int, st, now: float | None = None) -> bool:
+        """idle_tick 每分钟调一次。返回 True = 这一分钟处理过这个群（说了或丢了）。"""
+        pt = st.pitch
+        if not pt:
+            return False
+        now = now or time.time()
+        g = self.gk(gid)
+        age = now - float(pt.get("ts") or 0)
+        lo, hi = float(g.get("pitch_min_seconds", 60)), float(g.get("pitch_max_seconds", 240))
+        new = self.db.conn.execute("SELECT COUNT(*) n, MAX(ts) t FROM qq_group_messages WHERE group_id=? AND role='user' AND id>?",
+                                   (gid, int(pt.get("last_id") or 0))).fetchone()
+        n_new, last_ts = int(new["n"] or 0), float(new["t"] or 0)
+        her = self.db.conn.execute("SELECT COUNT(*) n FROM qq_group_messages WHERE group_id=? AND role='assistant' AND id>?",
+                                   (gid, int(pt.get("last_id") or 0))).fetchone()["n"]
+        if her:                                             # 她后来已经说过话了：这句不用了
+            st.pitch = None
+            self._pitch_outcome(gid, "dropped_spoke", pt.get("say"))
+            return False
+        if age > hi or n_new > int(g.get("pitch_max_new", 8)):
+            st.pitch = None
+            log.info("群 %s：先放着的那句过时了，不说了", gid)
+            self._pitch_outcome(gid, "dropped_stale", pt.get("say"))
+            return True
+        if age < lo:
+            return False
+        quiet = not last_ts or now - last_ts >= float(g.get("pitch_quiet_seconds", 40))
+        if not quiet and age < hi * 0.75:                   # 群里还在说：再等等（最多等到 3/4）
+            return False
+        if "回" in str(pt.get("until") or "") and not n_new and age < hi * 0.75:
+            return False                                    # 21.1 听者说等被问的人回：还没人说话就再等
+        from aigroup.chat.plan import bigram_overlap
+        others = " ".join(str(r["content"] or "") for r in self.db.conn.execute(
+            "SELECT content FROM qq_group_messages WHERE group_id=? AND role='user' AND id>?", (gid, int(pt.get("last_id") or 0))))
+        said = " ".join(pt.get("say") or [])
+        if others and bigram_overlap(said, others) >= 0.5:  # 别人已经说了差不多的
+            st.pitch = None
+            self._pitch_outcome(gid, "dropped_taken", pt.get("say"))
+            return True
+        st.pitch = None
+        why = (f"你刚才想说「{said[:60]}」，当时觉得时机不对、先等了等（{int(age)} 秒前）。"
+               + (f"这期间群里又说了 {n_new} 句。" if n_new else "这期间没人说话。")
+               + "看看现在还合不合适：合适就说（可以按现在的聊天改改说法），已经接不上、或者别人说过了就 skip。")
+        if st.lock.locked() or st.speaking:
+            return False
+        async with st.lock:
+            try:
+                ok = await self.speak(gid, mentioned=False, owner_spoke=False, trigger=None, who="", why=why,
+                                      gate_id=pt.get("gate_id"), pitch=True)
+            except Exception as e:  # noqa: BLE001
+                log.info("群 %s 等等再说失败：%s", gid, e)
+                ok = False
+        self._pitch_outcome(gid, "sent" if ok else "skipped", pt.get("say"))
+        return True
+
+    def borderline(self, gid: int, *, p: float, thr: float, mentioned: bool, explore: bool, judged: str, quiet: bool) -> bool:
+        g = self.gk(gid)
+        if mentioned or explore or judged or quiet or not g.get("borderline_judge", True) or not g.get("gate_judge", True):
+            return False
+        return 0 <= p - thr < float(g.get("borderline_band", 0.1))

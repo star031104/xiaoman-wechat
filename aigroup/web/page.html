@@ -756,6 +756,10 @@ body.on-home .alerts{display:none}
       <div class="card-b"><div class="small mb" id="useSay"></div><div class="tblwrap scrollbox"><table class="cmp" id="useTbl"></table></div>
         <div class="small muted mt">照库里留下的痕迹数的，每晚记一次。没动静的不删，也不再往里加东西；想试就照“怎么触发”在群里来一下。</div></div>
     </div>
+    <div class="card c12" id="lagCard">
+      <div class="card-h"><h3><span data-i="moonz"></span>程序卡过几次</h3><span class="sp"></span><span class="hint">有一步算太久，收消息、回话、小屋都得等着；超过半秒才记</span></div>
+      <div class="card-b"><div class="small" id="lagSay"></div><div class="tblwrap"><table class="cmp" id="lagTbl" hidden></table></div></div>
+    </div>
     <div class="card c12" id="humaneCard">
       <div class="card-h"><h3><span data-i="heart"></span>像不像人（这一周）</h3><span class="sp"></span><span class="hint">该说没说 = 你判“该接”的里她没接的比例；不该说却说 = 你判“不该插”的里她说了的比例（“可接可不接”不算）；搭话 = 别人接她的话</span></div>
       <div class="card-b"><div class="hm" id="humane"></div></div>
@@ -986,9 +990,11 @@ function loadLearnQ(){showQ(QSEL);loadAudit();loadLearn().then(()=>loadTodo(true
 async function loadData(){await loadState();loadLearn();loadEval();loadUsage()}
 async function loadUsage(){if(!S||!S.groups||!S.groups.length)return;const g=LSEL||S.groups[0].id;let u;
   try{u=await api(`/api/usage?gid=${g}`)}catch(e){$("useTbl").innerHTML='<tr><td class="muted">没取到</td></tr>';return}
-  const rank={"两周没动静":0,"没人用过":1,"刚上线":2,"刚开始记":3,"在用":4},cls={"两周没动静":"warm","没人用过":"wait"};
+  const rank={"两周没动静":0,"没人用过":1,"关着":2,"刚上线":3,"刚开始记":4,"在用":5},cls={"两周没动静":"warm","没人用过":"wait"};
   const rows=[...u.rows].sort((a,b)=>rank[a.state]-rank[b.state]||b.recent-a.recent);$("useSay").textContent=u.say;
-  $("useTbl").innerHTML='<tr><th>功能</th><th class="how">怎么触发</th><th class="num">近两周</th><th class="num tot">一共</th><th class="num">最近一次</th></tr>'+rows.map(r=>`<tr><td>${esc(r.name)}${r.state==="在用"?"":` <span class="tag ${cls[r.state]||""}">${esc(r.state)}</span>`}<div class="meta how2">${esc(r.how)}</div>${r.note?`<div class="meta">${esc(r.note)}</div>`:""}</td><td class="muted how">${esc(r.how)}</td><td class="num">${r.recent||"—"}</td><td class="num tot">${r.total||"—"}</td><td class="num">${r.last?esc(r.last.slice(5)):"—"}</td></tr>`).join("")}
+  const L=u.lag||{rows:[]};$("lagSay").textContent=L.say||"";$("lagTbl").hidden=!L.rows.length;
+  $("lagTbl").innerHTML='<tr><th>哪天</th><th class="num">几次</th><th class="num">一共</th><th class="num">最长一次</th><th>那次卡在哪</th></tr>'+L.rows.map(r=>`<tr><td>${esc(r.day.slice(5))}</td><td class="num">${r.n}</td><td class="num">${r.sec} 秒</td><td class="num">${r.max} 秒</td><td class="muted">${esc(r.at)}</td></tr>`).join("");
+  $("useTbl").innerHTML='<tr><th>功能</th><th class="how">怎么触发</th><th class="num">近两周</th><th class="num tot">一共</th><th class="num">最近一次</th></tr>'+rows.map(r=>`<tr><td>${esc(r.name)}${r.state==="在用"?"":` <span class="tag ${cls[r.state]||""}">${esc(r.state)}</span>`}${r.drill&&r.state!=="在用"?` <span class="tag ok" title="在库的副本上用真模型走通过，群里还没人用">演练过 ${esc(r.drill.slice(5))}</span>`:""}<div class="meta how2">${esc(r.how)}</div>${r.note?`<div class="meta">${esc(r.note)}</div>`:""}</td><td class="muted how">${esc(r.how)}</td><td class="num">${r.recent||"—"}</td><td class="num tot">${r.total||"—"}</td><td class="num">${r.last?esc(r.last.slice(5)):"—"}</td></tr>`).join("")}
 $("refresh").onclick=()=>{menu(false);go(cur)};
 document.addEventListener("click",e=>{const t=e.target.closest("[data-go]");if(t){e.preventDefault();if(t.dataset.q)QSEL=t.dataset.q;go(t.dataset.go,t.dataset.to)}});
 $("brand").onclick=e=>{e.preventDefault();go("home")};
@@ -1694,7 +1700,7 @@ const KGROUPS=[["说话多少",["talkativeness","max_per_10min","max_bubbles","c
   ["有内容才说（40.0）",["skip_empty","policy_style","cand_style","judge_style","judge_taste","good_examples","len_unit","answer_len_max","answer_bubbles","late_rethink","prompt_slim","now_line","person_chars","ai_jokes","sleepy_from_hour","avoid_about_only"]],
   ["查到的说出来、认真查（40.0）",["brief_asked","deep_research","deep_per_day","deep_minutes","deep_subs","deep_image","deep_bubbles","deep_followup_hours","deep_keep_days","headlines","sports_live"]],
   ["回复节奏（像真人）",["pace","typing_chars_per_sec"]],["怎么想",["plan_json","gate_judge","rethink_max","learn","quality_check","candidates","memory_recall","profile_detail"]],
-  ["小动作",["repeat_chance","react_chance","welcome_chance","night_catch_up","see_images","hear_voice","voice_reply","stickers","typo_rate","poke_back_chance","update_signature"]],
+  ["小动作",["repeat_chance","welcome_chance","night_catch_up","see_images","hear_voice","voice_reply","stickers","typo_rate"]],
   ["像真人（2.2）",["lore","mood","human_latency","explore_rate"]],["群冷了冒个泡",["idle_hours","idle_chance","idle_gap_hours","active_hours"]],
   ["记性",["profile_every","impression_every"]],["联网",["read_links","web_search","search_per_hour","agent","agent_per_day","agent_deep_thinking","agent_filler","remember_web","weekly_reflect"]],
   ["慢慢长",["monthly_self","plans","plans_per_day","fix_knowledge","celebrate","birthday_card","plans_cheer","share_per_day","share_chance","share_fresh_days","photo_share_chance"]],
@@ -2002,7 +2008,7 @@ async function loadLLMHealth(){let h;try{h=await api("/api/llm/health")}catch(e)
     const err=p.last_err?`<span style="${bad?"color:var(--bad)":""}">${fmtTime(p.last_err)} ${bad?esc((p.msg||"").slice(0,70)):""}</span>`:"—";
     return `<tr><td>${esc(p.name)}</td><td class="l mono">${esc(p.model||"")}</td><td>${st}${p.cooling?` <span class="tag wait">冷却 ${p.cooling} 秒</span>`:""}</td><td>${p.last_ok?fmtTime(p.last_ok):"—"}</td><td class="l">${err}</td><td>${p.ok} / ${p.fail?`<span style="color:var(--bad)">${p.fail}</span>`:0}</td><td>${p.usd?"$"+p.usd.toFixed(3):"—"}</td></tr>`}).join("");
   /* 41.0 各用途的思考档：今天各用途调了几次、每次多久、输出和思考各多少 token；档位能在这里改（先比过再开） */
-  const USES=[["room","读局面"],["judge","挑句子（裁判）"],["critic","统一自检"],["listener","听者"],["digest","记忆整理"],["deep_plan","认真查·定题"]];
+  const USES=[["room","读局面"],["judge","挑句子（裁判）"],["listener","听者"],["digest","记忆整理"],["deep_plan","认真查·定题"]];
   const tu=(h.today||{}).uses||{},th=h.thinking||{},EN={off:"不开",low:"low",high:"high",max:"max"};
   $("llmTiers").innerHTML=`<tr><th style="text-align:left">用途</th><th style="text-align:left">思考档</th><th>今天几次</th><th>每次多久</th><th>每次输出</th><th>其中思考</th></tr>`+USES.map(([k,n])=>{
     const u=tu[k]||{},c=u.n||0,cur=th[k]||"off";
@@ -2133,8 +2139,8 @@ async function loadWeekview(force){if(!S||!S.groups||!S.groups.length||!$("whyBo
   $("whyBody").innerHTML=(t.moments?bars(t):'<div class="meta">今天群里还没有能接话的时刻</div>')+`<details class="whymore"><summary>这 7 天：${w.moments} 个时刻，说了 ${w.spoke} 次</summary>${bars(w)}</details>`;
   const q=WV.quality,p=WV.prev||{},mm=WV.main||{},mp=WV.main_prev||{},pc=x=>Math.round(100*x)+"%";
   const mline=mm.done?`<div class="small mb"><b>主指标</b>：她主动说的 ${mm.done} 句里，被接住、之后也没让人嫌的 ${mm.good} 句 <b class="num">${pc(mm.rate)}</b>（95% 区间 ${pc(mm.ci[0])}～${pc(mm.ci[1])}）${mp.done?` · 前 7 天 ${pc(mp.rate)}（${mp.done} 句）`:""}${mm.disliked?` · 有 ${mm.disliked} 句之后进了安静期`:""}</div>`:"";
-  const tk=WV.talk||{},tp=WV.talk_prev||{};
-  const tline=(tk.called||tk.said)?`<div class="small mb"><b>有没有人想跟她说话</b>：这 7 天群友冲她说了 <b class="num">${tk.called}</b> 条（前 7 天 ${tp.called||0} 条）；她说了 ${tk.said} 轮，说完有人直接回她的 ${tk.direct} 轮`+(tk.judged?` · <b>空话</b> ${tk.empty} / ${tk.judged} 轮（${pc(tk.empty_rate)}）${tp.judged?`，前 7 天 ${pc(tp.empty_rate)}`:""}`:"")+(tk.held?` · 另有 ${tk.held} 轮因为没带新东西没说`:"")+`</div>`:"";
+  const tk=WV.talk||{},tp=WV.talk_prev||{},ea=WV.early||{},ep=WV.early_prev||{};
+  const tline=(tk.called||tk.said)?`<div class="small mb"><b>有没有人想跟她说话</b>：这 7 天群友冲她说了 <b class="num">${tk.called}</b> 条（前 7 天 ${tp.called||0} 条）；她说了 ${tk.said} 轮，说完有人直接回她的 ${tk.direct} 轮`+(tk.judged?` · <b>空话</b> ${tk.empty} / ${tk.judged} 轮（${pc(tk.empty_rate)}）${tp.judged?`，前 7 天 ${pc(tp.empty_rate)}`:""}`:"")+(tk.held?` · 另有 ${tk.held} 轮因为没带新东西没说`:"")+(ea.n?` · <b>说早了</b> ${ea.early} / ${ea.n} 次：她一开口，对方 6 秒内又发了一条，那会儿还没说完${ep.n?`（前 7 天 ${ep.early} / ${ep.n}）`:""}`:"")+`</div>`:"";
   if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML=mline+tline+'<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
   const d=p.avg!=null?q.avg-p.avg:null;$("weekMeta").textContent=`这 7 天 ${q.scored} 句打了分`+(q.said>q.scored?`，${q.said-q.scored} 句还没打`:"");
   const line=x=>`<li><b class="num">${x.score}</b><span>${esc(x.said)}${x.tags&&x.score<=2?`<em>${esc(x.tags)}</em>`:""}${x.better&&x.score<=2?`<small>更好：${esc(x.better)}</small>`:""}</span></li>`;

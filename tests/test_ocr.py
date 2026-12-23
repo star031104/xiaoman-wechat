@@ -21,7 +21,7 @@ def test_ocr_reads_text():
     from aigroup.net import ocr
     if ocr._get() is None:
         pytest.skip("没装 rapidocr")
-    out = ocr.ocr_text(_img("Hello World 2026"))
+    out = ocr.lines_text(ocr.ocr_lines(_img("Hello World 2026"))[0])
     assert "2026" in out and "hello" in out.lower()
 
 
@@ -30,7 +30,7 @@ def test_ocr_blank_image_empty():
     from PIL import Image
     b = io.BytesIO()
     Image.new("RGB", (400, 300), "white").save(b, "PNG")
-    assert ocr.ocr_text(b.getvalue()) == ""
+    assert ocr.lines_text(ocr.ocr_lines(b.getvalue())[0]) == ""
 
 
 def test_noise_lines():

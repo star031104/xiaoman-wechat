@@ -315,6 +315,19 @@ def _nums(text: str) -> list[str]:
     return out
 
 
+def _cited(p: dict, by_n: dict[int, dict]) -> list[int]:
+    """这一条要点引了哪几条发现：编号得真有，重复的只算一次。"""
+    cite = []
+    for c in p.get("cite") or []:
+        try:
+            c = int(c)
+        except (TypeError, ValueError):
+            continue
+        if c in by_n and c not in cite:
+            cite.append(c)
+    return cite
+
+
 def verify_report(rep: dict, findings: list[dict], blob: str) -> tuple[dict, int]:
     """报告核对：要点引用的编号得存在；要点、摘要、结论里的数字，得在发现里或查到的原文里出现过。对不上的要点删掉。
     再把“引用的是第几条发现”换成“第几个来源”（同一个网页的几条发现算一个来源）。返回（核过的报告, 删了几处）。"""
@@ -348,14 +361,7 @@ def verify_report(rep: dict, findings: list[dict], blob: str) -> tuple[dict, int
                 p = {"text": p, "cite": []}
             if not isinstance(p, dict) or not str(p.get("text") or "").strip():
                 continue
-            cite = []
-            for c in p.get("cite") or []:
-                try:
-                    c = int(c)
-                except (TypeError, ValueError):
-                    continue
-                if c in by_n and c not in cite:
-                    cite.append(c)
+            cite = _cited(p, by_n)
             text = REF_ID.sub("", str(p["text"])).strip()[:200]
             if not cite or not nums_ok(text):
                 dropped += 1
@@ -464,7 +470,6 @@ def report_meta(session: dict, day: str) -> str:
 
 class DeepMixin:
     """挂在 GroupChat 上：用到 self.brain.llm（chat / chat_tools）、self.toolbox()、self.speak、self.ob、self.db、self.gk。"""
-
     def _deep_init(self):
         if not getattr(self, "_deep_tbl", False):
             self.db.conn.executescript(REPORTS_SCHEMA)
@@ -667,7 +672,7 @@ class DeepMixin:
         d = {}
         try:
             raw = await self.brain.llm.chat([{"role": "user", "content": prompt}], role="helper", temperature=0.3,
-                                            max_tokens=1500, background=True, json_mode=True, use="deep_plan")
+                                            max_tokens=1500, background=True, json_mode=True, use="deep_plan", asked=True)
             d = lenient_json(raw or "") or {}
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：定题没成（按原问题查）：%s", gid, e)
@@ -732,7 +737,7 @@ class DeepMixin:
             unknowns="\n".join(f"- {u}" for u in unknowns[:10]) or "（没有）")
         try:
             raw = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="helper", temperature=0.2,
-                                                             max_tokens=700, background=True, json_mode=True, use="deep_plan"), 25)
+                                                             max_tokens=700, background=True, json_mode=True, use="deep_plan", asked=True), 25)
             d = lenient_json(raw or "") or {}
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：看缺什么那一步没成（不补查，直接写）：%s", gid, e)
@@ -802,13 +807,13 @@ class DeepMixin:
                                          + ("\n".join(f"- {u}" for u in unknowns[:10]) or "（没有）"))
             for attempt in range(2):
                 try:
-                    if attempt == 0 and g.get("deep_write_thinking", True) and hasattr(self.brain.llm, "chat_tools"):
+                    if attempt == 0 and g.get("deep_write_thinking", False) and hasattr(self.brain.llm, "chat_tools"):
                         m = await self.brain.llm.chat_tools([{"role": "user", "content": prompt}], None, role="helper",
                                                             thinking=True, max_tokens=8000, use="deep_write")
                         raw = m.get("content") or ""
                     else:
                         raw = await self.brain.llm.chat([{"role": "user", "content": prompt}], role="helper", temperature=0.3,
-                                                        max_tokens=4000, background=True, json_mode=True)
+                                                        max_tokens=4000, background=True, json_mode=True, asked=True, use="deep_write")
                 except Exception as e:  # noqa: BLE001
                     log.info("群 %s：报告没写成（第 %d 次）：%s", gid, attempt + 1, e)
                     continue
@@ -859,7 +864,7 @@ class DeepMixin:
         if not points:
             return []
         raw = await self.brain.llm.chat([{"role": "user", "content": GLOSSARY_EXTRACT.format(topic=topic, points="\n".join(f"- {x}" for x in points))}],
-                                        role="helper", temperature=0.0, max_tokens=1500, json_mode=True)
+                                        role="helper", temperature=0.0, max_tokens=1500, json_mode=True, asked=True)      # 你在小屋等着
         d = lenient_json(raw or "") or {}
         learner = getattr(self, "learner", None)
         have = {r["term"] for r in self.db.conn.execute("SELECT term FROM qq_jargon WHERE group_id=? AND status='ok' AND meaning!=''", (gid,)).fetchall()}

@@ -51,7 +51,7 @@ def test_expressions_merge_and_need_two_people(cfg, brain):
             super().__init__()
             self.k = 0
 
-        async def json(self, messages, default=None, role="helper"):
+        async def json(self, messages, default=None, role="helper", **_):
             if "说话方式" in messages[-1]["content"]:
                 self.k += 1
                 sty = "说 速速" if self.k == 1 else "说“速速”"
@@ -73,7 +73,7 @@ def test_expressions_merge_and_need_two_people(cfg, brain):
 
 def test_learn_failure_keeps_cursor(cfg, brain):
     class Bad(FakeLLM):
-        async def json(self, messages, default=None, role="helper"):
+        async def json(self, messages, default=None, role="helper", **_):
             return None
     brain.llm = Bad()
     gc, ob = _gc(cfg, brain)
@@ -85,7 +85,7 @@ def test_learn_failure_keeps_cursor(cfg, brain):
 
 def test_digest_per_group_and_learns(cfg, brain):
     brain.llm = LearnLLM()
-    gc, ob = _gc(cfg, brain, impression_every=3, talkativeness=0, react_chance=0, repeat_chance=0)
+    gc, ob = _gc(cfg, brain, impression_every=3, talkativeness=0, repeat_chance=0)
     called = []
 
     async def fake_learn(gid):

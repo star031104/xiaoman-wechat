@@ -12,7 +12,7 @@
 cases:
   # ---------- 25.1 要她下判断 / 推荐（网上一般没有现成答案，要拿原始数据自己判断） ----------
   - id: judge-lol-worst
-    chat: ["小王：@小满 锐评一下 AL 输给 TL 那场各个选手的发挥，谁打的最差"]
+    chat: ["小王：@小满 点评一下 T1 输给 GEN 那场，哪个位置打得最差"]
     expect: research
     type: judge
     verdict: true

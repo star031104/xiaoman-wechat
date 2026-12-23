@@ -1,10 +1,10 @@
 """41.0 思考档对比：同一批固定用例（回归集），不开思考和开各档各跑几遍，看值不值得开。
 
     python scripts/tier_compare.py --use judge                    挑句子的裁判：off / low / high 各跑 2 遍
-    python scripts/tier_compare.py --use critic --efforts off,low
     python scripts/tier_compare.py --use room --runs 3
     python scripts/tier_compare.py --use judge --efforts off --runs 1 --tag weekly     每周对一次（看换版以后认出的条数变没变）
     python scripts/tier_compare.py --use judge --modes json,vote3,yesno --runs 2       42.0 裁判换问法：问 3 次按多数、只问一个字看概率
+    python scripts/tier_compare.py --use judge --modes json,topic --real 100           43.0 换一种尺度（排期 joke_topic），再加她真说过、复核打过分的话
 
 怎么算值得开（aigroup/eval/fixedset.verdict）：这一档的每一遍都比不开思考的每一遍认出得多（高出两遍之间的波动），
 误伤没变多，而且中位耗时慢不过 2 秒（--slower）。同一个模型同一批用例跑两遍，认出的条数本来就会差两三条
@@ -45,7 +45,7 @@ async def compare_modes(a, llm, cases, home: Path, chain) -> int:
     和“线上的问法 + 只问一个字的把握”合起来的结果。12-23 比过一次：另外两种都不比线上的好，线上没换。"""
     from aigroup import __version__
     from aigroup.eval import fixedset
-    modes = [m for m in dict.fromkeys(x.strip() for x in a.modes.split(",")) if m in ("json", "vote3", "yesno")]
+    modes = [m for m in dict.fromkeys(x.strip() for x in a.modes.split(",")) if m in ("json", "topic", "vote3", "yesno")]
     res: dict[str, list[dict]] = {}
     for m in modes:
         for k in range(a.runs):
@@ -54,7 +54,7 @@ async def compare_modes(a, llm, cases, home: Path, chain) -> int:
             res.setdefault(m, []).append(r)
             print(f"  …{m} 第 {k + 1} 遍：认出 {r['hit']}/{r['total']}，误伤 {r['fp']}/{r['clean']}（{time.time() - t0:.0f} 秒，${r['usd']:.4f}）", flush=True)
     print("\n结果（认出 / 该认出的；误伤 / 不该命中的；中位耗时；一遍花多少）")
-    name = {"json": "线上的问法", "vote3": "问 3 次按多数", "yesno": "只问一个字"}
+    name = {"json": "线上的问法", "topic": "玩笑也得接住", "vote3": "问 3 次按多数", "yesno": "只问一个字"}
     for m in modes:
         rs = res[m]
         print(f"  {name[m]:　<8s}认出 {'、'.join(str(r['hit']) for r in rs)} / {rs[0]['total']}　误伤 {'、'.join(str(r['fp']) for r in rs)} / {rs[0]['clean']}"
@@ -63,6 +63,16 @@ async def compare_modes(a, llm, cases, home: Path, chain) -> int:
         print(f"  （用例里标了两可的 {res[modes[0]][0]['arguable']} 条照样问，但不算进认出和误伤）")
     out = {"ts": time.time(), "use": "judge-modes", "ver": __version__, "tag": a.tag, "model": llm.profiles[chain[0]].model if chain else "",
            "runs": a.runs, "modes": {m: [{k: v for k, v in r.items() if k != "items"} for r in res[m]] for m in modes}}
+    if a.real:
+        import sqlite3
+        conn = sqlite3.connect(f"file:{home / 'data' / 'group.db'}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        real = fixedset.real_lines(conn, a.real)
+        print(f"\n她真说过、复核打过分的话（4～5 分的不该拦，2 分以下标了没接住的该认出）：共 {len(real)} 句")
+        for m in [m for m in modes if m in ("json", "topic")]:
+            r = await fixedset.run_judge(llm, real, effort="off", conc=a.conc, mode=m)
+            out.setdefault("real", {})[m] = {k: r[k] for k in ("hit", "total", "fp", "clean", "usd")}
+            print(f"  {name[m]:　<8s}没接住的认出 {r['hit']} / {r['total']}　好话多拦 {r['fp']} / {r['clean']}　${r['usd']:.4f}")
     if "vote3" in res:
         out["vote3_split"] = [sum(1 for x in r["items"] if x.get("split")) for r in res["vote3"]]
         print(f"  问 3 次里 3 票不一致的用例：{'、'.join(map(str, out['vote3_split']))} 条")
@@ -91,7 +101,7 @@ async def compare_modes(a, llm, cases, home: Path, chain) -> int:
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--use", choices=["judge", "critic", "room"], default="judge")
+    ap.add_argument("--use", choices=["judge", "room"], default="judge")
     ap.add_argument("--efforts", default="off,low,high")
     ap.add_argument("--runs", type=int, default=2)
     ap.add_argument("--conc", type=int, default=4)
@@ -99,7 +109,8 @@ async def main():
     ap.add_argument("--strict", action="store_true", help="多比一种：不开思考，但用严格模式的工具调用出 JSON（DeepSeek Beta）")
     ap.add_argument("--home", default="home/wechat")
     ap.add_argument("--tag", default="")
-    ap.add_argument("--modes", default="", help="42.0 裁判的几种问法各跑几遍：json（线上的）、vote3（问 3 次按多数）、yesno（只问一个字看概率）")
+    ap.add_argument("--modes", default="", help="42.0 裁判的几种问法各跑几遍：json（线上的）、vote3（问 3 次按多数）、yesno（只问一个字看概率）；43.0 topic（排期 joke_topic 的尺度）")
+    ap.add_argument("--real", type=int, default=0, help="43.0 和 --modes 一起用：再拿这么多句她真说过、复核打过分的话比一遍")
     a = ap.parse_args()
     home = ROOT / a.home
     if home.exists():
@@ -130,7 +141,7 @@ async def main():
             if a.use == "room":
                 r = await fixedset.run_room(llm, cases, effort=eff, conc=a.conc)
             else:
-                r = await fixedset.run_judge(llm, cases, effort=eff, conc=a.conc, critic=a.use == "critic")
+                r = await fixedset.run_judge(llm, cases, effort=eff, conc=a.conc)
             res.setdefault(e, []).append(r)
             print(f"  …{e} 第 {k + 1} 遍：{r['ok'] if a.use == 'room' else r['hit']}/{r['total']}（{time.time() - t0:.0f} 秒）", flush=True)
     llm.strict_tools = set()

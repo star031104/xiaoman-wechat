@@ -51,11 +51,14 @@ def test_night_catch_up(cfg, brain):
     assert "小王、阿杰" in brain.llm.group_calls[-1][1]["content"] and not brain.db.get(f"qq_night_{GROUP}")
 
 
-def test_poke_back(cfg, brain):
-    gc, ob = _gc(cfg, brain, poke_back_chance=1.0, read_delay=[0, 0])
+def test_poked_counts_as_being_called(cfg, brain):
+    """43.0 拍一拍她 = 叫她；拍回去微信上做不到，那段代码和开关一起拿掉了。"""
+    gc, ob = _gc(cfg, brain, read_delay=[0, 0])
     _run(gc, {"post_type": "notice", "notice_type": "notify", "sub_type": "poke", "group_id": GROUP,
               "user_id": FRIEND, "target_id": 10001})
-    assert any(a == "group_poke" for a, _ in ob.calls)
+    row = gc.db.conn.execute("SELECT content, to_her FROM qq_group_messages WHERE group_id=? AND role='user' ORDER BY id DESC LIMIT 1", (GROUP,)).fetchone()
+    assert row["content"] == "[戳了戳你]" and row["to_her"] == 1 and ob.sent
+    assert not any(a == "group_poke" for a, _ in ob.calls)
 
 
 def test_her_activity_and_busy(cfg, brain):

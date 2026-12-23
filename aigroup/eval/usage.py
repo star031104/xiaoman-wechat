@@ -23,7 +23,7 @@ from aigroup.chat.recap import RECAP_BRIEF
 
 QUIET_DAYS = 14               # 这么多天没人用：标出来
 KEEP_DAYS = 60                # 按天的数留这么久，更早的并成一个总数
-STATES = ("在用", "两周没动静", "没人用过", "刚上线", "刚开始记")
+STATES = ("在用", "两周没动静", "没人用过", "刚上线", "刚开始记", "关着")
 _MSG = "SELECT ts FROM qq_group_messages WHERE group_id=:g AND role='user' AND "
 
 
@@ -37,6 +37,7 @@ class Use:
     since: str = ""           # 哪天上线的：不满两周的新功能不标“没人用过”
     note: str = ""            # 数得不全的写明为什么
     counted: str = ""         # 哪天才开始记的（功能早就有，以前不留痕迹）：不满两周的也不标
+    switch: str = ""          # 它的总开关（chat/settings.py）：小屋里关掉的写“关着”，别说成没人用
 
 
 def _kv(db, like: str) -> list[tuple[str, object]]:
@@ -81,7 +82,7 @@ def _care(db, gid: int) -> list[float]:
 
 def _optouts(db, gid: int) -> list[float]:
     from aigroup.chat.room import OPT_IN, OPT_OUT
-    rows = db.conn.execute("SELECT ts, content FROM qq_group_messages WHERE group_id=? AND role='user' AND content LIKE '%我%' "
+    rows = db.conn.execute("SELECT ts, content FROM qq_group_messages WHERE group_id=? AND role='user' AND to_her=1 AND content LIKE '%我%' "
                            "AND (content LIKE '%理%' OR content LIKE '%@%' OR content LIKE '%艾特%' OR content LIKE '%回我%')", (gid,)).fetchall()
     return [float(r["ts"]) for r in rows if OPT_OUT.search(str(r["content"])) or OPT_IN.search(str(r["content"]))]
 
@@ -112,35 +113,35 @@ def _used(what: str) -> str:
 FEATURES = (
     Use("called", "聊天", "被叫就回", "@、叫名字、回复她", "SELECT ts FROM qq_reply_effect WHERE group_id=:g AND mentioned=1"),
     Use("join", "聊天", "没人叫时接话", "她自己判断：有东西可加才说", "SELECT ts FROM qq_reply_effect WHERE group_id=:g AND mentioned=0"),
-    Use("sticker", "聊天", "表情包", "跟在她的短反应后面", "SELECT ts FROM qq_actions WHERE group_id=:g AND kind='sticker' AND ok=1"),
+    Use("sticker", "聊天", "表情包", "跟在她的短反应后面", "SELECT ts FROM qq_actions WHERE group_id=:g AND kind='sticker' AND ok=1", switch="stickers"),
     Use("hush", "聊天", "被嫌就停，被纠正先认", "“别说了”“不对”", "SELECT ts FROM qq_events WHERE group_id=:g AND kind='hush'", note="只数进了安静期的"),
     Use("optout", "聊天", "不再理某个人", "本人说“小满别理我”；说“小满理我”恢复", _optouts),
-    Use("image", "看", "图片、聊天截图，追问再细看", "发图", "SELECT ts FROM qq_images WHERE group_id=:g AND msg_row IS NOT NULL AND status IN ('ok', 'thumb')"),
-    Use("tall", "看", "竖长的截图切块认", "发长图", "SELECT ts FROM qq_images WHERE group_id=:g AND info LIKE '%\"tall\": true%'", "2026-12-22"),
+    Use("image", "看", "图片、聊天截图，追问再细看", "发图", "SELECT ts FROM qq_images WHERE group_id=:g AND msg_row IS NOT NULL AND status IN ('ok', 'thumb')", switch="see_images"),
+    Use("tall", "看", "竖长的截图切块认", "发长图", "SELECT ts FROM qq_images WHERE group_id=:g AND info LIKE '%\"tall\": true%'", "2026-12-22", switch="tall_tiles"),
     Use("link", "看", "链接、公众号、X、Hacker News、GitHub、V2EX", "发链接；平时只读标题和开头",
-        _MSG + "content LIKE '%[链接：%' AND content NOT LIKE '%你点开没打开%'"),
+        _MSG + "content LIKE '%[链接：%' AND content NOT LIKE '%你点开没打开%'", switch="read_links"),
     Use("article", "看", "文章全文", "叫她看，或问里面的事", "SELECT read_ts ts FROM qq_articles WHERE group_id=:g AND status='ok' AND read_ts IS NOT NULL", "2026-12-23"),
-    Use("video", "看", "B 站视频：听写、画面、弹幕", "发链接或卡片", _videos),
+    Use("video", "看", "B 站视频：听写、画面、弹幕", "发链接或卡片", _videos, switch="watch_videos"),
     Use("relook", "看", "回看视频的某一段", "追问视频里的内容", _relooks, "2026-12-23"),
     Use("finder", "看", "视频号", "发卡片；只看得到文案和封面", _MSG + "content LIKE '%[分享：视频号%'"),
-    Use("file", "看", "文件：PDF、Word、PPT、表格", "叫她看，或问里面的事", "SELECT read_ts ts FROM qq_files WHERE group_id=:g AND status='ok' AND read_ts IS NOT NULL", "2026-12-22"),
-    Use("voice", "看", "语音条", "发语音", _MSG + "content LIKE '%[语音%：%]%' AND content NOT LIKE '%没听清%'"),
+    Use("file", "看", "文件：PDF、Word、PPT、表格", "叫她看，或问里面的事", "SELECT read_ts ts FROM qq_files WHERE group_id=:g AND status='ok' AND read_ts IS NOT NULL", "2026-12-22", switch="file_read"),
+    Use("voice", "看", "语音条", "发语音", _MSG + "content LIKE '%[语音%：%]%' AND content NOT LIKE '%没听清%'", switch="hear_voice"),
     Use("lookup", "查", "顺手查：比分、赛程、天气、算数", "问她", _lookups),
-    Use("deep", "查", "认真查：几句结论加一张长图", "“好好查一下”", "SELECT ts FROM qq_deep_reports WHERE group_id=:g"),
+    Use("deep", "查", "认真查：几句结论加一张长图", "“好好查一下”", "SELECT ts FROM qq_deep_reports WHERE group_id=:g", switch="deep_research"),
     Use("news", "查", "刷到的新闻当谈资", "每天上午、傍晚各刷一次", _shared_news, note="只数分享出来的；顺口提到的不算"),
     Use("facts", "记", "每个人的事、日子、别碰的事", "平时聊天里记", "SELECT created ts FROM qq_facts WHERE group_id=:g"),
     Use("jargon", "记", "群里的黑话和外号", "平时聊天里记；你也能手动加", "SELECT created ts FROM qq_jargon WHERE group_id=:g AND meaning!=''"),
-    Use("recall", "记", "想起以前的聊天", "问老事", "SELECT last_hit ts FROM qq_facts WHERE group_id=:g AND last_hit IS NOT NULL", note="一件事只记得最近一次想起"),
+    Use("recall", "记", "想起以前的聊天", "问老事", "SELECT last_hit ts FROM qq_facts WHERE group_id=:g AND last_hit IS NOT NULL", note="一件事只记得最近一次想起", switch="memory_recall"),
     Use("unsend", "记", "撤回的不再看、不再记", "撤回消息", _MSG + "content='[撤回了一条消息]'", "2026-12-23"),
-    Use("mine", "记", "看自己的记录", "/我的记录", _MSG + "(content LIKE '/我的记录%' OR content LIKE '／我的记录%')"),
-    Use("erase", "记", "删自己的记录", "/删除我的记录 确认", _erases),
-    Use("plans", "主动", "约好的事：事前打气、到点提醒、事后问", "群里约了日子", "SELECT fired ts FROM qq_plans WHERE group_id=:g AND source!='tool' AND status='done' AND fired>0"),
+    Use("mine", "记", "看自己的记录", "/我的记录", _MSG + "(content LIKE '/我的记录%' OR content LIKE '／我的记录%')", switch="member_records_cmd"),
+    Use("erase", "记", "删自己的记录", "/删除我的记录 确认", _erases, switch="member_records_cmd"),
+    Use("plans", "主动", "约好的事：事前打气、到点提醒、事后问", "群里约了日子", "SELECT fired ts FROM qq_plans WHERE group_id=:g AND source!='tool' AND status='done' AND fired>0", switch="plans"),
     Use("remind", "主动", "设提醒、看提醒、取消提醒", "“提醒我……”", "SELECT created ts FROM qq_plans WHERE group_id=:g AND source='tool'"),
     Use("care", "主动", "想念、天气提醒", "她自己；想念一周最多一次", _care),
-    Use("recap", "主动", "刚才聊了啥", "“我错过了什么”", f"SELECT ts FROM qq_trace WHERE group_id=:g AND messages LIKE '%# {RECAP_BRIEF}%'", "2026-12-22"),
+    Use("recap", "主动", "刚才聊了啥", "“我错过了什么”", f"SELECT ts FROM qq_trace WHERE group_id=:g AND messages LIKE '%# {RECAP_BRIEF}%'", "2026-12-22", switch="recap"),
     Use("yearly", "主动", "年度回顾长图", "你在小屋点了才发", _yearly, "2026-12-22"),
     Use("control", "管", "叫停、恢复、看状态", "管理员发 /stop、/go、/状态",
-        "SELECT ts FROM qq_actions WHERE group_id=:g AND kind='control' AND (text LIKE '叫停 %' OR text='恢复' OR text LIKE '%24 小时发了%')"),
+        "SELECT ts FROM qq_actions WHERE group_id=:g AND kind='control' AND (text LIKE '叫停 %' OR text='恢复' OR text LIKE '%24 小时发了%')", switch="stop_cmd"),
     Use("home", "你", "小屋 7 页", "电脑浏览器打开", _used("home"), note="一小时最多记一笔", counted="2026-12-23"),
     Use("review", "你", "每日复核，22 点有后备", "17:51 自动跑", "SELECT ts FROM qq_mem_runs WHERE group_id=:g AND undone=0"),
     Use("weekly", "你", "周报", "周六 21:37 自动跑", _used("weekly"), counted="2026-12-23"),
@@ -192,6 +193,12 @@ def _merged(db, gid: int, tz, now: float) -> dict:
     return out
 
 
+def drilled(db, ids: list[str], now: float | None = None) -> None:
+    """43.0 功能演练（scripts/feature_drill.py）走通了的：记下是哪天。真群里没人用过、但演练过的，台账里写明。"""
+    day = time.strftime("%Y-%m-%d", time.localtime(now or time.time()))
+    db.set("feature_drill", {**(db.get("feature_drill") or {}), **{i: day for i in ids}})
+
+
 def update(db, gid: int, tz=None, now: float | None = None) -> dict:
     """每晚一次：数一遍，记下来。"""
     d = _merged(db, gid, tz, now or time.time())
@@ -199,19 +206,25 @@ def update(db, gid: int, tz=None, now: float | None = None) -> dict:
     return d
 
 
+def _off(db, gid: int, switch: str) -> bool:
+    """这项的总开关在小屋里关着没有（单独给这个群调过的优先）。"""
+    from aigroup.chat.settings import DEFAULTS, group_key
+    return bool(switch) and not {**DEFAULTS, **(db.get("web_overrides") or {}), **(db.get(group_key(gid)) or {})}.get(switch, True)
+
+
 def view(db, gid: int, tz=None, now: float | None = None) -> list[dict]:
-    """给小屋和周报看：每项 {id, kind, name, how, total, recent, last, state, note}。
-    state：在用 / 两周没动静 / 没人用过 / 刚上线（不满两周，还没人用）/ 刚开始记（以前不留痕迹）。"""
+    """给小屋和周报看：每项 {id, kind, name, how, total, recent, last, state, note, drill}（drill：演练走通是哪天，没有就空）。
+    state：在用 / 两周没动静 / 没人用过 / 刚上线（不满两周，还没人用）/ 刚开始记（以前不留痕迹）/ 关着（近两周没用，开关也关着）。"""
     now = now or time.time()
     d = _merged(db, gid, tz, now)
     d14 = f"{datetime.fromtimestamp(now, tz) - timedelta(days=QUIET_DAYS - 1):%Y-%m-%d}"
-    out = []
+    out, drill = [], db.get("feature_drill") or {}
     for f in FEATURES:
         x = d[f.id]
         total, recent = x["old"] + sum(x["days"].values()), sum(n for day, n in x["days"].items() if day >= d14)
-        state = ("在用" if recent else "两周没动静" if total else "刚上线" if f.since >= d14 else "刚开始记" if f.counted >= d14 else "没人用过")
+        state = ("在用" if recent else "关着" if _off(db, gid, f.switch) else "两周没动静" if total else "刚上线" if f.since >= d14 else "刚开始记" if f.counted >= d14 else "没人用过")
         out.append({"id": f.id, "kind": f.kind, "name": f.name, "how": f.how, "total": total, "recent": recent, "last": x["last"],
-                    "state": state, "note": f.note})
+                    "state": state, "note": f.note, "drill": str(drill.get(f.id) or "")})
     return out
 
 
@@ -225,5 +238,6 @@ def text(rows: list[dict]) -> str:
     """周报里贴的那张表。"""
     out = ["| 类 | 功能 | 近两周 | 一共 | 最近一次 | |", "| --- | --- | --- | --- | --- | --- |"]
     for r in rows:
-        out.append(f"| {r['kind']} | {r['name']} | {r['recent']} | {r['total']} | {r['last'][5:] or '—'} | {'' if r['state'] == '在用' else r['state']} |")
+        tail = "" if r["state"] == "在用" else r["state"] + (f"，演练过 {r['drill'][5:]}" if r.get("drill") else "")
+        out.append(f"| {r['kind']} | {r['name']} | {r['recent']} | {r['total']} | {r['last'][5:] or '—'} | {tail} |")
     return "\n".join(out)

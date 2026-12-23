@@ -19,6 +19,8 @@ import random
 import time
 from datetime import datetime
 
+from aigroup.chat.gate import note_label
+
 LABELS = {1: "该接", 2: "可接可不接", 0: "不该插", -1: "看不出来"}
 HOW = ["接住", "回答", "追问", "接梗", "纠错", "补充", "关心"]
 # 21.0 “不该插”拆两种：时机不对（这一刻就不该开口）/ 说的不对（可以说，但她说的那句不行：编了、读错、梗用错……）
@@ -234,7 +236,7 @@ def answer(db, gate_id: int, label: int | None, how: str = "", why0: str = ""):
     how = how if how in HOW and v == 1 else ""
     why0 = why0 if why0 in WHY0 and v == 0 else ""
     ensure_src(db)
-    db.conn.execute("UPDATE qq_gate_log SET human=?, human_act=?, human_why=?, human_src='' WHERE id=?", (v, how, why0, int(gate_id)))
+    note_label(db, gate_id, human=v, human_act=how, human_why=why0, human_src="")
     db.conn.commit()
 
 
@@ -242,13 +244,12 @@ def weak_labels(db, days: int = 14) -> int:
     """20.0 没人标的时刻，程序自己推一个弱标签（只给小判断器凑数，权重低）：
     她主动说了、10 分钟里没人接（效果分 < 0.2）→ 0；说了、接得很好（≥ 0.8）→ 1。"""
     since = time.time() - days * 86400
-    cur = db.conn.execute(
-        "UPDATE qq_gate_log SET weak=(SELECT CASE WHEN e.score<0.2 THEN 0 WHEN e.score>=0.8 THEN 1 END "
-        "FROM qq_reply_effect e WHERE e.gate_id=qq_gate_log.id AND e.done=1) "
-        "WHERE mentioned=0 AND spoke=1 AND human IS NULL AND weak IS NULL AND ts>? "
-        "AND EXISTS (SELECT 1 FROM qq_reply_effect e WHERE e.gate_id=qq_gate_log.id AND e.done=1 AND (e.score<0.2 OR e.score>=0.8))",
-        (since,))
-    n = cur.rowcount or 0
+    got = {r["id"]: int(float(r["score"]) >= 0.8) for r in db.conn.execute(
+        "SELECT g.id, e.score FROM qq_gate_log g JOIN qq_reply_effect e ON e.gate_id=g.id WHERE g.mentioned=0 AND g.spoke=1 "
+        "AND g.human IS NULL AND g.weak IS NULL AND g.ts>? AND e.done=1 AND (e.score<0.2 OR e.score>=0.8) ORDER BY e.id DESC", (since,))}
+    for gate_id, v in got.items():
+        note_label(db, gate_id, weak=v)
+    n = len(got)
     # 21.1 她主动说完 3 分钟内有人明显不爽（“没问你”“别插嘴”“？？”）：比“没人接”更可靠的不该插
     rows = db.conn.execute("SELECT g.id, g.group_id, e.ts FROM qq_gate_log g JOIN qq_reply_effect e ON e.gate_id=g.id "
                            "WHERE g.mentioned=0 AND g.spoke=1 AND g.human IS NULL AND g.ts>? AND IFNULL(g.weak,-1)!=0",
@@ -257,7 +258,7 @@ def weak_labels(db, days: int = 14) -> int:
         after = db.conn.execute("SELECT content FROM qq_group_messages WHERE group_id=? AND role='user' AND ts>? AND ts<? "
                                 "ORDER BY id LIMIT 4", (r["group_id"], r["ts"], float(r["ts"]) + 180)).fetchall()
         if any(ANNOYED.search(str(a["content"] or "")) for a in after):
-            db.conn.execute("UPDATE qq_gate_log SET weak=0 WHERE id=?", (r["id"],))
+            note_label(db, r["id"], weak=0)
             n += 1
     db.conn.commit()
     return n

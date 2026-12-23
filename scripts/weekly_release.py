@@ -1,11 +1,11 @@
 """36.0 A3 一周一发，你只点头：
 
-  python scripts/weekly_release.py            准备：把日报里攒的用例（tests/incidents_candidates.yaml）并进回归集、
+  python scripts/weekly_release.py            准备：把日报里攒的用例（测试目录里的 incidents_candidates.yaml）并进回归集、
                                               跑 release_gate --llm（不记版本），写一页摘要到 deploy/weekly/<日期>.md
   python scripts/weekly_release.py --ship 36.1 你看过摘要说“发”以后：再跑一次 release_gate --record，合进 wechat 分支、重启服务
 
 规矩（写进日报任务和发版流程）：
-- 日报把每个 P 的 yaml 用例写进电脑上 ai-life/_daily_report/candidates/<日期>.yaml；周版时拷到服务器 tests/incidents_candidates.yaml（字段同 incidents.yaml）
+- 日报把每个 P 的 yaml 用例写进电脑上 ai-life/_daily_report/candidates/<日期>.yaml；周版时拷到服务器的测试目录里，叫 incidents_candidates.yaml（字段同 incidents.yaml）
 - 只加用例、只收紧门控（让她少说）的改动：release_gate 全过就可以当急修发，不用等周版
 - 加功能、放宽门控（让她多说）的：等周版，摘要里单列
 """
@@ -18,8 +18,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CAND = ROOT / "tests" / "incidents_candidates.yaml"
-INC = ROOT / "tests" / "incidents.yaml"
+TESTS = next(p for p in (ROOT / "tests" / "group", ROOT / "tests") if p.is_dir())            # 两个仓库放得深浅不一样
+CAND = TESTS / "incidents_candidates.yaml"
+INC = TESTS / "incidents.yaml"
 OUT = ROOT / "deploy" / "weekly"
 
 

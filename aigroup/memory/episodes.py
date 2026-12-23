@@ -155,7 +155,7 @@ class EpisodesMixin:
             lo, hi = rg[0].timestamp(), rg[1].timestamp()
             picked = [x for x in items if lo <= x["ts"] < hi][:k]
         if not picked:
-            from aigroup.chat.checks import content_terms
+            from aigroup.chat.address import content_terms
             from aigroup.memory.facts import BM25, conf, tokens
             bm = BM25([tokens(x["t"]) for x in items])
             sc = bm.scores(tokens(query))

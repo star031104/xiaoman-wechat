@@ -51,7 +51,6 @@ ASKING_RX = re.compile(r"[？?]|吗|什么|啥|怎么|咋|多少|几[点号个�
                        r"整理|总结|推荐|帮我|帮忙|讲讲|说说|评价|看看|科普|介绍")
 
 
-
 # 20.0 拿不准时问出来的动作：名字 → (什么时候选, 对应 say / wait / skip, 给她的一句做法)
 # 38.6 主动额度用完时，这一批里像是有人在问（问大家 / 问她）才去看一眼局面，省得每批都多问一次模型
 ASK_HINT = re.compile(r"[？?]|吗|呢|你们|大家|家人们|有(没有)?人|谁|推荐|怎么样|咋样|哪个")
@@ -110,6 +109,24 @@ def judge_examples(db, gid: int, tz=None, k: int = 3) -> str:
     except Exception:  # noqa: BLE001        # 老库没有 act 列
         return ""
     return "\n".join(out)
+
+
+FILLERS = ["等我查查", "我看看", "等下 我搜一下", "我查一下哈", "稍等 我翻翻"]      # 要查一会儿时先回的那句，现写没写出来就用这几句
+
+
+def filler_prompt(name: str, identity: str, goal: str, chat: str, used: list[str], voice: str = "") -> str:
+    """要查一会儿时先回的那一句，怎么问便宜模型（线上和 scripts/side_eval.py 用同一份）。voice：排期 side_persona 到了日子才带的那句人设。"""
+    return (f"你是群聊里的{name}（{identity[:40]}）。有人问你一件事，你要去查一下：{goal[:60]}。\n"
+            f"最近的聊天：\n{chat}\n\n"
+            "先在群里回他一句很短的话（4~12 个字），用你平时的口气，表示你去查 / 去看看；不要说结论、不要问问题、不要引号。"
+            + (f"别和这些一样：{'、'.join(used)}。" if used else "") + "只输出这一句。" + (f"\n{voice}" if voice else ""))
+
+
+def filler_clean(out: str) -> str:
+    """模型写的那一句能不能用：2～20 个字、不是反问、不编“查查手机”；不能用返回空（换成现成的）。"""
+    out = re.sub(r"^[“\"']|[”\"']$", "", (out or "").strip().splitlines()[0] if (out or "").strip() else "")
+    return out if 2 <= len(out) <= 20 and not re.search(r"[？?]|作为|AI|助手|手机|相册", out) else ""      # 35.2 P7
+
 
 class SpeakMixin:
     def stale_phrases(self, gid: int) -> list[str]:
@@ -506,7 +523,7 @@ class SpeakMixin:
         if bt.ok and (bt.mentioned or bt.guess or bt.asked) and hasattr(self, "own_mentions_note"):
             bt.rnote += self.own_mentions_note(gid, bt.texts, bt.now)       # 36.3 问她推荐 / 看法：先接他自己刚提过的
     async def _batch_log(self, bt: Batch) -> bool | None:
-        """记门控日志；不说的话偶尔点个表情就走。"""
+        """记门控日志。"""
         gid = bt.gid
         bt.gate_id = None
         if bt.texts and not bt.quiet:
@@ -514,9 +531,6 @@ class SpeakMixin:
                                     act=bt.judge_act, why=bt.judge_why or ("" if bt.mentioned else bt.why))
         if not bt.ok:
             log.debug("群 %s：不说话（%s）", gid, bt.why)
-            if not bt.mentioned and bt.texts and not bt.quiet and random.random() < float(self.gk(gid).get("react_chance", 0)):
-                await asyncio.sleep(self.secs("notice_delay", gid))
-                await self.react(bt.texts[-1][0])
             return False
 
     async def _batch_delay(self, bt: Batch) -> bool | None:
@@ -633,7 +647,7 @@ class SpeakMixin:
         must：生日、约好的事、打气这类“这次一定要说”的，不受每天主动开口的预算限制，新消息来了也照样说（会重新想）。
         may_rewrite（37.1）：发前检查说有毛病时，能不能让她改写一次。只有被叫到、你在小屋点的、群友让她设的提醒、
         她答应过的事、生日过节才改写；想念、打气、跟进这些主动的 must 只在她写的两个说法里挑，都不行就不说
-        （11-11 想念 @ 被拦了“人呢 不理我了是吧”，改写成“一整天没影了 出来说句话”又发了）。"""
+        （11-11 想念 @ 被拦了一句像查岗的，改写成“一天没冒泡了 出来吱一声”又发了）。"""
         tn = Turn(gid=gid, mentioned=mentioned, owner_spoke=owner_spoke, trigger=trigger, who=who, why=why, note=note,
                   interest=interest, gate_id=gate_id, focus=focus, query=query, last_is_sticker=last_is_sticker, web=web,
                   must=must, rethink=_rethink, may_ignore=may_ignore, pitch=pitch, bid=bid, manual=manual,
@@ -728,7 +742,7 @@ class SpeakMixin:
         gid, st = tn.gid, tn.st
         fresh = self.db.conn.execute("SELECT COUNT(*) n, IFNULL(MAX(to_her), 0) h FROM qq_group_messages "
                                      "WHERE group_id=? AND role='user' AND id>?", (gid, tn.last_id)).fetchone()
-        # 27.0 想的时候有人说了“别提了 / 压力很大 / 别问了”（10-27 11:39：“别提面试了好吗压力很大的”之后她还是发了“祝你面试官温柔点”）：
+        # 27.0 想的时候有人说了“别提了 / 压力很大 / 别问了”（10-27 11:39：“别提答辩了好吗我真的慌”之后她还是发了“祝你答辩老师温柔点”）：
         # 不管 rethink_max，重新想一次
         stop_new = bool(fresh["n"]) and self.gk(gid).get("rethink_on_stop", True) and any(
             STOP_RX.search(str(r["content"] or "")) for r in self.db.conn.execute(
@@ -1059,7 +1073,7 @@ class SpeakMixin:
                 return self._turn_skip(tn, "blocked" if tn.cands else "skip", tn.qtxt)
 
     async def _shape_guard(self, tn: Turn) -> bool | None:
-        """发出前最后一道：去掉占位话、表情包算一条、安静中 / 刚判过不说、写稿时他又说了（被叫到重想，没被叫到不发）。"""
+        """发出前最后一道：去掉占位话、表情包算一条、安静中不说、写稿时他又说了（被叫到重想，没被叫到不发）。"""
         gid = tn.gid
         tn.bubbles = list(tn.bubbles or [])
         if len(tn.bubbles) >= 2 and hasattr(self, "_filler"):
@@ -1073,7 +1087,7 @@ class SpeakMixin:
             tn.sticker_ok = False                                 # 35.2 P2 表情包也算一条（11-03 14:45 17 秒 3 条）
         if hasattr(self, "preflight"):
             pf = self.preflight(gid, tn.bubbles or ["[表情包]"], mentioned=tn.mentioned, manual=tn.manual)
-            if pf:                                             # 35.2 P1 发出前最后再看一眼：安静中 / 刚判过不说
+            if pf:                                             # 35.2 P1 发出前最后再看一眼：安静中
                 log.info("群 %s：%s，不发了", gid, pf)
                 return self._turn_skip(tn, "blocked", pf)
             late = [r for r in self.late_news(gid, tn.last_id, [tn.target_uid] if tn.target_uid else list(tn.focus or [])[:3])
@@ -1274,28 +1288,9 @@ class SpeakMixin:
             return True
         return score < HARD and not looks_like_order(text)
 
-    def correct_should_wait(self, tn: Turn) -> bool:
-        """42.0 排期 correct_wait：她这一轮是想纠正别人说错的事——没人叫她、没人问她，是她自己要插进去纠——先放进“等等队列”。
-        群里别人多半会自己纠正（真人也是先看一眼有没有人说）；一两分钟没人纠、话也没过时，她再说。
-        放进去以后由 pitch_tick 照旧处理：别人说了差不多的 → 不说了；她自己后来说过话 / 过时了 → 不说了。"""
-        if not rollout.on(self.cfg, "correct_wait") or not tn.plan or tn.pitch or tn.mentioned or tn.must or tn.bid or tn.asked:
-            return False
-        if not tn.replying or tn.st.pitch or not self.gk(tn.gid).get("pitch_queue", True):
-            return False
-        return "纠" in str(tn.plan.get("move") or "") and bool(tn.plan.get("say"))
-
     async def _turn_listen(self, tn: Turn) -> str:
         """等听者的结果、照它办：返回 "" 照常、"skip" 不说、"defer" 先放着；它挑的毛病并进 fix_notes。"""
         gid, st = tn.gid, tn.st
-        if self.correct_should_wait(tn):
-            if tn.listen_task is not None:
-                tn.listen_task.cancel()
-                tn.listen_task = None
-            st.pitch = {"say": list(tn.plan["say"])[:3], "ts": time.time(), "last_id": tn.last_id, "think": tn.plan.get("think", ""),
-                        "why": "想纠正别人说错的：先等等看有没有人纠正", "until": "有人回", "gate_id": tn.gate_id, "correct": True}
-            log.info("群 %s：想纠正别人，先放着等一等（看有没有人先纠正）", gid)
-            self._pitch_outcome(gid, "queued_correct", tn.plan["say"])
-            return "defer"
         if tn.listen_task is None:
             return ""
         t, tn.listen_task = tn.listen_task, None
@@ -1394,7 +1389,9 @@ class SpeakMixin:
                              mentioned: bool, use_plan: bool) -> list[str]:
         """20.1 转述走样检查：她说的数字要在简报 / 最近聊天 / 想起来的事里出现过。对不上 → 重写一次 → 还不行就删掉那几句。"""
         from aigroup.chat.quality import unsupported_claims, unsupported_numbers
-        src = web + "\n" + " ".join(str(r["content"] or "") for r in self._rows(gid, 20))
+        # 43.0 这一轮给她看的全算出处（除了人设和规则那一半）：以前只算资料和最近 20 条聊天，她回去细看图认出来的号码也被当成编的，答案删掉只剩一句“九点前取”
+        src = "\n".join([web, *(str(r["content"] or "") for r in self._rows(gid, 20)),
+                         *(str(m.get("content") or "") for m in messages or [] if m.get("role") == "user")])
 
         def bad_of(t: str) -> list[str]:          # 21.0 数字 + 重大说法（退役、转会、去世……）
             return unsupported_numbers(t, src) + [f"说法“{w}”" for w in unsupported_claims(t, src)]
@@ -1536,18 +1533,6 @@ class SpeakMixin:
                 out.append(bb)
         tlog.info("群 %s 重写：%s", gid, raw2)
         return out
-
-    def avoid_words(self, gid: int, focus: list[int] | None, target: int | None) -> list[str]:
-        """这次在聊的人画像里“别碰”的话题 → 关键词（2~6 个字的片段）。"""
-        out: list[str] = []
-        for uid in dict.fromkeys([*(focus or []), *([target] if target else [])]):
-            p = self.person(int(uid), gid) if uid else None
-            v = str(((p or {}).get("profile") or {}).get("别碰") or "")
-            for w in re.split(r"[，,、；;。/\s]+|和|或者|还有", v):
-                w = re.sub(r"^(他的|她的|他|她|别提|不要提|别说|不喜欢被提起|被提起)", "", w.strip())
-                if 2 <= len(w) <= 6:
-                    out.append(w)
-        return out[:12]
 
     def _quiet_for_unprompted(self, gid: int, now: float) -> bool:
         """13.1 没人叫她时先不插话的两种情况：这批最新的一条已经是好一会儿以前的了（补进来的旧消息）；
@@ -1726,3 +1711,44 @@ class SpeakMixin:
             return 99
         return int(self.db.conn.execute("SELECT COUNT(*) n FROM qq_group_messages WHERE group_id=? AND role='user' AND id>?",
                                         (gid, last)).fetchone()["n"])
+
+    # ================= 要查一会儿：先回一句 =================
+    async def _agent_filler(self, gid: int, goal: str = ""):
+        """要查一会儿：先短回一句（每个群 10 分钟最多一次）。21.1：用她自己的口气现写一句，不是固定那几句；写不出来再用固定的。"""
+        k = f"agent_filler_{gid}"
+        if time.time() - float(self.db.get(k, 0) or 0) < 600:
+            return
+        if hasattr(self, "open_promises") and self.open_promises(gid):
+            return                                   # 25.0 刚答应过还没给：别再来一句“我去看看”
+        h3 = int(self.db.conn.execute("SELECT COUNT(*) n FROM qq_group_messages WHERE group_id=? AND role='assistant' AND ts>?",
+                                      (gid, time.time() - 180)).fetchone()["n"])
+        if h3 >= 2:
+            return                                   # 35.2 P7 3 分钟里已经说了 2 条：占位这句不发（11-03 两次刷屏里都有它）
+        self.db.set(k, time.time())
+        text = ""
+        if self.gk(gid).get("agent_filler_gen", True) and goal:
+            used = list(self.db.get("agent_fillers_used") or [])[-6:]
+            p = self.brain.persona
+            side = rollout.on(self.cfg, "side_persona")          # 42.0 排期：旁路上说的话也带她的口气（到日子才带）
+            voice = (self.v2_anchor(gid) if hasattr(self, "v2") and self.v2(gid) else self.anchor()) if side and hasattr(self, "anchor") else ""
+            prompt = filler_prompt(p.name, p.identity or "", goal, self.transcript(gid, 4), used, voice)
+            try:
+                out = await asyncio.wait_for(self.brain.llm.chat([{"role": "user", "content": prompt}], role="gate",
+                                                                 temperature=0.9, max_tokens=30), 6)
+                text = filler_clean(out)
+                if text and hasattr(self, "side_line_ok") and not self.side_line_ok(gid, text):   # 42.0 底线规则现在就过（链接、自称 AI……）
+                    log.info("群 %s：先回的那句没过发前检查，换成现成的（%s）", gid, text)
+                    text = ""
+            except Exception as e:  # noqa: BLE001
+                log.info("先回一句没写出来：%s", e)
+            if text:
+                self.db.set("agent_fillers_used", (used + [text])[-6:])
+        text = text or random.choice(FILLERS)
+        try:
+            from aigroup.onebot import text_seg
+            mid = await self.ob.send_group(gid, [text_seg(text)])
+            self._record(gid, self.ob.self_id or 0, self.brain.persona.name, text, mid, role="assistant")
+            if hasattr(self, "note_sent"):               # 25.0 先回的这句也是答应：记一笔，查完给了结果就销账
+                self.note_sent(gid, [text], question=goal)
+        except Exception as e:  # noqa: BLE001
+            log.info("群 %s：“等我看看”没发出去：%s", gid, e)

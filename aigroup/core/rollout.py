@@ -5,7 +5,7 @@
 
     rollout:
       recall_wide: "2027-01-05"     # 到这天零点起生效（北京时间）
-      correct_wait: true            # 现在就开
+      side_persona: true            # 现在就开
       prompt_slim: false            # 不开（不写也是不开）
 
 没写的一律不开。小屋的“大模型”页会列出每一项现在开没开、哪天开（/api/llm/health 的 rollout）。
@@ -19,8 +19,8 @@ CN = timezone(timedelta(hours=8))
 KNOWN = {
     "recall_wide": "回忆放开：想得起最早的聊天，想起来的那句带上前后两三句",
     "prompt_slim": "提示词瘦身：对比里去掉也不变差的几段不再带",
-    "correct_wait": "纠错先等：想纠正别人说错的事，先等几条消息看有没有人纠正",
     "side_persona": "旁路补人设：先回的那一句、反问、交结果这些话也带上她的口气",
+    "joke_topic": "玩笑也得接住眼前这句：裁判不再放过“不接他说的事、只拿他这个人打趣”的话",
 }
 
 

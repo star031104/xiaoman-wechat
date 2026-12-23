@@ -16,21 +16,14 @@ import logging
 import random
 import re
 import time
+from datetime import datetime
 
 from aigroup.chat import policy
+from aigroup.chat.plan import BUSY_RE, TRAIT_WORDS
 
 log = logging.getLogger("aigroup.character")
 TIER_CLOSE_CALLS = 20        # 被这个人叫到过多少次以上才可能算“熟”（41.0 起是常量，以前是没人调过的开关 tier_close_calls）
 
-# (编号, 触发, 情绪, 给她的提示)
-BUTTONS = (
-    ("rude", re.compile(r"人机|人工智障|智障|破\s*[aA][iI]|垃圾\s*[aA][iI]|机器人"), "炸毛",
-     "有人叫你“{w}”——你的雷点。炸毛一下（“？你再说一遍”这种），可以说当场记一笔；一两句就收，别真生气、别讲道理；用自己的话，别照抄示例"),
-    ("chatty", re.compile(r"话痨|话(好|真|太|也太)多|话怎么这么多|少说两句|你怎么又(说|来)了"), "委屈",
-     "有人嫌你话多——你的雷点。委屈，话变短（“哦”“行吧”这种），等人哄一句；用自己的话，别照抄示例"),
-    ("note", re.compile(r"记(到|在|上)?(你的)?小本本|小本本(上)?记|记下来|记一下|记一笔|给我记住"), "得意",
-     "有人让你记小本本：认真记下，回一句“记了”之类；这件事你真的记住了，以后能翻出来"),
-)
 NOTE_STRIP = re.compile(r"@\S+|小满|记(到|在|上)?(你的)?小本本(上)?|小本本(上)?记(一下|上)?|记下来|记一下|记一笔|给我记住|帮我|你")
 
 TIERS = {
@@ -279,91 +272,13 @@ class CharacterMixin:
         self.db.set(f"v33_back_shown_{gid}", latest)
         n = int((latest - prev) // 3600)
         if hasattr(self, "fav_asking") and self.fav_asking(gid, fav):
-            # 36.3 他是带着问题来的（11-10“咖啡因是啥”→“失踪一天，回来就问这个”）：先认真答，想他的话等他闲聊时再说
+            # 36.3 他是带着问题来的（“榨汁杯是哪个”→“消失一整天，一冒头就问这个”）：先认真答，想他的话等他闲聊时再说
             return (f"{self.fav_name(gid)}隔了 {n} 个多小时才冒头，是来问事的：先认真答他问的，别阴阳、别说“失踪 / 终于舍得出现”，"
                     "答完也别补一句刺")
         return (f"{self.fav_name(gid)}隔了 {n} 个多小时才在群里冒头（想念值 {min(1.0, hours / full):.1f}）："
                 "你有点想他，先阴阳他一句，再问他去哪了；一两句就收")
 
-    async def longing_tick(self, gid, st) -> bool:
-        """老大一整天没在群里说话：白天 @ 他一次（可以连发两三条短的）。连续 3 次没理就歇 7 天。"""
-        if not (self.v2(gid) and self.gk(gid).get("longing", True)):
-            return False
-        fav = self.fav_uid(gid)
-        now_dt, now = self.brain.now(), time.time()
-        if not fav or not (10 <= now_dt.hour < 22) or now < float(self.db.get(f"v33_long_pause_{gid}") or 0):
-            return False
-        r = self.db.conn.execute("SELECT MAX(ts) t FROM qq_group_messages WHERE group_id=? AND role='user' AND user_id=?",
-                                 (gid, fav)).fetchone()
-        last = float(r["t"] or 0) if r else 0.0
-        if not last or now - last < 24 * 3600:
-            return False
-        day = f"v33_long_fire_{gid}_{now_dt:%Y-%m-%d}"
-        if self.db.get(day):
-            return False
-        fires = list(self.db.get(f"v33_long_fires_{gid}") or [])
-        gap = float(self.gk(gid).get("longing_every_days", 7) or 0)
-        if gap and fires and now - float(fires[-1]) < gap * 86400:
-            return False                               # 38.7 隔这么多天才再找他一次（以前天天 @，像查岗）
-        if len(fires) >= 3:
-            ign = 0
-            for ts in fires[-3:]:
-                hit = self.db.conn.execute("SELECT 1 FROM qq_group_messages WHERE group_id=? AND role='user' AND user_id=? "
-                                           "AND ts>? AND ts<? LIMIT 1", (gid, fav, ts, ts + 6 * 3600)).fetchone()
-                ign = 0 if hit else ign + 1
-            if ign >= 3:
-                self.db.set(f"v33_long_pause_{gid}", now + 7 * 86400)
-                log.info("群 %s：想念 @ 连着 3 次没人理，歇 7 天", gid)
-                return False
-        if random.random() > 0.01:                    # 一分钟一次：大概 10 点以后一两个小时里的某个时候
-            return False
-        self.db.set(day, now)
-        name = self.fav_name(gid)
-        why = (f"{name}已经一整天多没在群里说话了，你有点想他。@他一下（写 [@{name}] 不行就直接叫“{name}”），"
-               "带一件具体的事来找他：他前几天提过的事后来怎么样了，或者你今天看到一个他会感兴趣的东西。一条就够，短。"
-               "别只喊人，别说“人呢”“不理我了是吧”这种像查岗的话，别说“想念值”")
-        said = False
-        async with st.lock:
-            try:
-                said = bool(await self.speak(gid, mentioned=False, owner_spoke=True, trigger=None, who=name, why=why,
-                                             must=True))
-            except Exception as e:  # noqa: BLE001
-                log.info("群 %s 想念 @ 出错：%s", gid, e)
-        if said:
-            self.db.set(f"v33_long_fires_{gid}", (fires + [now])[-10:])
-        return said
-
     # ---------------- 按钮梗 ----------------
-    def button_hit(self, gid, uid: int, text: str, *, to_her: bool):
-        if not (self.v2(gid) and self.gk(gid).get("buttons", True)) or not text:
-            return None
-        now = time.time()
-        her_last = self.db.conn.execute("SELECT MAX(ts) t FROM qq_group_messages WHERE group_id=? AND role='assistant'",
-                                        (gid,)).fetchone()
-        near = bool(her_last and her_last["t"] and now - float(her_last["t"]) < 180)
-        aimed = to_her or "小满" in text
-        for bid, rx, emo, hint in BUTTONS:
-            m = rx.search(text)
-            if not m:
-                continue
-            if not (aimed or (bid == "rude" and near)):
-                continue
-            if now - float(self.db.get(f"v33_btn_u_{gid}_{uid}") or 0) < 600:
-                return None
-            if bid != "note" and now - float(self.db.get(f"v33_btn_g_{gid}") or 0) < 1800:
-                return None
-            self.db.set(f"v33_btn_u_{gid}_{uid}", now)
-            if bid != "note":
-                self.db.set(f"v33_btn_g_{gid}", now)
-            if bid == "note":
-                self.notebook_add(gid, uid, text)
-            self.db.set(f"v33_btn_{gid}", {"ts": now, "id": bid, "hint": hint.format(w=m.group(0)), "uid": uid})
-            self.emo_set(gid, emo, {"rude": "刚被叫人机", "chatty": "刚被嫌话多", "note": "被托付记小本本"}[bid])
-            dk = f"v33_btn_n_{gid}_{self.brain.now():%Y-%m-%d}"
-            self.db.set(dk, int(self.db.get(dk, 0) or 0) + 1)
-            log.info("群 %s：按钮梗 %s 被按了（%s）", gid, bid, text[:30])
-            return bid
-        return None
 
     def button_line(self, gid) -> str:
         b = self.db.get(f"v33_btn_{gid}") or {}
@@ -385,28 +300,6 @@ class CharacterMixin:
         nb = list(self.db.get(f"v33_notebook_{gid}") or [])
         nb.append({"ts": time.time(), "uid": uid, "who": self.names(gid).get(str(uid), ""), "text": what[:80]})
         self.db.set(f"v33_notebook_{gid}", nb[-200:])
-
-    async def notebook_cmd(self, gid, uid: int, name: str, text: str, mid=None) -> bool:
-        m = re.match(r"^\s*(?:@\S+\s*)?[/／]小本本\s*(.*)$", str(text or ""))
-        if not m or not self.v2(gid):
-            return False
-        q = m.group(1).strip()
-        self._record(gid, uid, name, text, mid)
-        nb = list(self.db.get(f"v33_notebook_{gid}") or [])
-        hits = [x for x in nb if not q or q in str(x.get("text") or "") or q in str(x.get("who") or "")][-5:]
-        from datetime import datetime
-        if hits:
-            reply = "小本本上记着：\n" + "\n".join(
-                f"{datetime.fromtimestamp(float(x['ts']), self.cfg.tz):%m-%d} {x['text']}" for x in hits)
-        else:
-            reply = f"小本本上还没记{q + '的' if q else ''}事，有啥要记的跟我说“记小本本”"
-        from aigroup.onebot import text_seg
-        try:
-            sid = await self.ob.send_group(gid, [text_seg(reply)])
-            self._record(gid, self.ob.self_id or 0, self.brain.persona.name, reply, sid, role="assistant")
-        except Exception as e:  # noqa: BLE001
-            log.info("群 %s：小本本没发出去：%s", gid, e)
-        return True
 
     # ---------------- 情绪 ----------------
     def emo_set(self, gid, name: str, why: str, *, force: bool = True):
@@ -559,3 +452,58 @@ class CharacterMixin:
 
     def _has_table(self, name: str) -> bool:
         return bool(self.db.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone())
+
+    # ================= 她此刻在干嘛、对什么感兴趣 =================
+    def her_activity(self, now: datetime | None = None) -> str:
+        """她今天的安排里，此刻在干嘛（没有就空）。"""
+        now = now or self.brain.now()
+        from datetime import timedelta
+
+        from aigroup.core.util import RANGE_RE as _RANGE
+        plan = str(self.db.get(f"life_{now:%Y-%m-%d}") or "")
+        for ln in plan.splitlines():
+            m = _RANGE.search(ln)
+            if not m:
+                continue
+            h1, m1, h2, m2 = map(int, m.groups())
+            base = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            a, b = base + timedelta(hours=h1, minutes=m1), base + timedelta(hours=h2, minutes=m2)
+            if b <= a:
+                b += timedelta(days=1)
+            if a <= now < b:
+                return ln.strip(" -•\t")[:60]
+        return ""
+
+    def busy(self, activity: str) -> bool:
+        return bool(activity and BUSY_RE.search(activity))
+
+    def interests_from(self, words: list) -> list[str]:
+        stop = set(TRAIT_WORDS) | set(self.brain.persona.catchphrases or [])
+        return [w for w in words if isinstance(w, str) and len(w) >= 2 and w not in stop
+                and not any(a in w for a in self.aliases)]
+
+    def interests(self) -> list[str]:
+        """她感兴趣的话题。人设里写了 interests 就用人设的；否则用自动整理的（去掉性格词、口头禅、她自己的名字）。"""
+        p = self.brain.persona
+        own = [w for w in (getattr(p, "interests", None) or []) if isinstance(w, str) and len(w) >= 2]
+        if own:
+            return own
+        return self.interests_from(self.db.get("qq_interests") or [])
+
+    async def learn_interests(self):
+        """从人设里挑出她感兴趣的东西（关键词），聊到这些时她更想插话。只算一次，存起来。"""
+        p = self.brain.persona
+        if self.db.get("qq_interests") is not None or getattr(p, "interests", None):
+            return
+        prompt = (f"下面是角色「{p.name}」的人设。列出她最感兴趣、聊到就忍不住插话的话题，用 10~20 个简短的中文关键词"
+                  "（2~6 个字，只要具体的东西：爱好、作品类型、游戏、食物、专业、宠物、地方），"
+                  "不要性格词、说话方式、口头禅（比如“吐槽”“毒舌”“自信”都不要），用顿号隔开，只输出关键词。\n\n" + p.body[:2500])
+        try:
+            out = await self.brain.llm.chat([{"role": "user", "content": prompt}], role="helper", background=True)
+        except Exception as e:  # noqa: BLE001
+            log.info("没整理出她的兴趣：%s", e)
+            return
+        words = [w.strip(" 。.，,\n\"“”") for w in re.split(r"[、，,\n/]+", out or "")]
+        words = self.interests_from([w for w in words if 2 <= len(w) <= 8])[:20]
+        self.db.set("qq_interests", words)
+        log.info("她感兴趣的话题：%s", "、".join(words))

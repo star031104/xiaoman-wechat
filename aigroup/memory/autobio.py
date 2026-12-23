@@ -26,7 +26,7 @@ EXTRA_PROMPT = (
 
 
 def _terms(text: str) -> set[str]:
-    from aigroup.chat.checks import content_terms
+    from aigroup.chat.address import content_terms
     return content_terms(text)
 
 
@@ -268,47 +268,3 @@ class AutobioMixin:
         return (f"# {a:%m-%d} 到 {(b - timedelta(days=1)):%m-%d} 这几天群里的事（刚才提到了“上周 / 前几天”；照这个说，没写的就说记不清）\n"
                 + "\n".join(out))
 
-    def human_examples_block(self, gid: int, text: str, k: int = 2) -> str:
-        """以前群里有人说过类似的话时，下一个群友是怎么接的（学口吻和分寸）。"""
-        text = re.sub(r"\[[^\]]*\]|@\S+", "", str(text or "")).strip()
-        if not self.gk(gid).get("human_examples", True) or len(text) < 4:
-            return ""
-        from aigroup.memory.facts import BM25, conf, tokens
-        cache = self.__dict__.setdefault("_hx_cache", {})
-        top = int(self.db.conn.execute("SELECT IFNULL(MAX(id),0) m FROM qq_group_messages WHERE group_id=?",
-                                       (gid,)).fetchone()["m"])
-        hit = cache.get(gid)
-        if not hit or top - hit[0] > 50:
-            rows = [dict(r) for r in self.db.conn.execute(
-                "SELECT id, ts, user_id, name, role, content FROM qq_group_messages WHERE group_id=? ORDER BY id DESC LIMIT 3000",
-                (gid,)).fetchall()][::-1]
-            pairs = []
-            for i in range(len(rows) - 1):
-                a, b = rows[i], rows[i + 1]
-                if (a["role"] == "user" and b["role"] == "user" and a["user_id"] != b["user_id"]
-                        and 0 < float(b["ts"]) - float(a["ts"]) < 300 and len(str(a["content"] or "")) >= 4
-                        and not str(a["content"]).startswith("[") and not str(b["content"]).startswith("[")
-                        and len(str(b["content"] or "")) <= 40 and a["id"] < top - 30):
-                    pairs.append((a, b))
-            bm = BM25([tokens(a["content"]) for a, _ in pairs]) if pairs else None
-            hit = (top, pairs, bm)
-            cache[gid] = hit
-        _, pairs, bm = hit
-        if not pairs or bm is None:
-            return ""
-        sc = bm.scores(tokens(text))
-        order = sorted(range(len(pairs)), key=lambda i: -sc[i])
-        from aigroup.chat.checks import content_terms
-        q = content_terms(text)
-
-        def close(a) -> bool:                             # 至少两个实词对得上、占这句的四成以上：只撞上一个词（“好累”）不算像
-            o = q & content_terms(a["content"])
-            return len(o) >= 2 and len(o) >= 0.4 * max(1, len(q))
-        picked = [pairs[i] for i in order[:20] if conf(sc[i]) >= 0.75 and close(pairs[i][0])
-                  and str(pairs[i][0]["content"]).strip() != text][:k]
-        if not picked:
-            return ""
-        from aigroup.core.safety import clean_member_text
-        lines = [f"- 有人说“{clean_member_text(a['content'], 40)}”，{b['name']}回“{clean_member_text(b['content'], 40)}”"
-                 for a, b in picked]
-        return "# 这个群以前碰到类似的话，大家是这么接的（只学口吻和长短，别照抄，也别提这些旧话）\n" + "\n".join(lines)

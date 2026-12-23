@@ -83,7 +83,7 @@ def test_link_read_into_message(cfg, brain):
 
 
 def test_clean_query():
-    from aigroup.net.knowledge import clean_query
+    from aigroup.agent.mixin import clean_query
     assert clean_query("@小满 你知道三体讲了什么吗？", ["小满"]) == "三体讲了什么"
 
 
