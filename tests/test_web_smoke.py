@@ -49,6 +49,13 @@ def test_browser_smoke_knows_every_page():
     assert [r["p"] for r in m.browse_bad(rows)] == ["llm", "data", "log"]
 
 
+def test_long_words_cannot_push_the_phone_page_wide():
+    """43.1 手机上排成一列的地方写 1fr，里面有一个长的下拉选项就会把整页撑出屏幕（“人设版本”那项写长了，撑出去 203 像素）；要写 minmax(0,1fr)。"""
+    from aigroup.chat.settings import KNOB_CHOICES
+    assert not re.findall(r"[^{};]*\{grid-template-columns:1fr\}", PAGE)
+    assert not [t[1] for v in KNOB_CHOICES.values() for t in v if len(t[1]) > 22]        # 选项写短，细说放到旁边的说明里
+
+
 def test_every_plain_endpoint_answers_on_an_empty_group(cfg, brain):
     m = _smoke()
     gc, ob = _gc(cfg, brain)

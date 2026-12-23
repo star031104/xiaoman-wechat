@@ -82,7 +82,7 @@ details.more.nums .minis{margin-top:var(--sp-3)}
 .sched{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-5)}
 .sched h4{margin:0 0 var(--sp-2);font-size:var(--fs-sm);color:var(--ink-2);display:flex;align-items:center;gap:6px}
 .sched h4 svg{color:var(--accent)}
-@media (max-width:1000px){.sched{grid-template-columns:1fr}}
+@media (max-width:1000px){.sched{grid-template-columns:minmax(0,1fr)}}
 .bdlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:var(--sp-2);margin-top:var(--sp-3)}
 .bd{display:flex;align-items:center;gap:8px;border-radius:var(--r-sm);padding:6px 8px;background:var(--surface-2)}
 .bd span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-meta)}
@@ -104,7 +104,7 @@ details.more.nums .minis{margin-top:var(--sp-3)}
 
 /* ---------- 工作台：群聊 ---------- */
 .chatwrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--gap);align-items:start}
-@media (max-width:1100px){.chatwrap{grid-template-columns:1fr}}
+@media (max-width:1100px){.chatwrap{grid-template-columns:minmax(0,1fr)}}
 .chatcard{overflow:hidden;display:flex;flex-direction:column}
 .chat{display:flex;flex-direction:column;gap:4px;height:64vh;min-height:320px;overflow:auto;padding:14px 16px;scrollbar-width:thin}
 .daysep{align-self:center;font-size:var(--fs-micro);color:var(--ink-3);background:var(--surface-2);border-radius:var(--r-pill);padding:2px 12px;margin:10px 0 6px}
@@ -247,7 +247,7 @@ mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
 @media (max-width:560px){.drawer .df.dpriv>.meta:last-child{display:none}}
 .pf{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pf .full{grid-column:span 2}
-@media (max-width:520px){.pf{grid-template-columns:1fr}.pf .full{grid-column:span 1}}
+@media (max-width:520px){.pf{grid-template-columns:minmax(0,1fr)}.pf .full{grid-column:span 1}}
 .drawer .minis{margin-bottom:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
 @media (max-width:560px){.drawer .minis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .said-list{list-style:none;margin:0;padding:0}
@@ -287,7 +287,8 @@ mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
 .grid>.card.is-empty .card-b{padding-top:var(--sp-2);padding-bottom:var(--sp-4)}
 @media (max-width:860px){.grid>.card.is-empty{grid-column:span 12}}
 .gate3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-3)}
-@media (max-width:560px){.gate3{grid-template-columns:1fr}}
+@media (max-width:560px){.gate3{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:520px){.wkbar:nth-last-child(n+9){display:none!important}}   /* 43.1 每周平均分：手机上只画最近 8 周，12 周放不下 */
 .rows li .tri{margin-left:auto}
 .rname{font-weight:600}
 #agentList li{align-items:flex-start}
@@ -308,7 +309,7 @@ mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
 .kdir button:hover{background:var(--accent-soft);color:var(--accent-ink)}
 .kdir button .n{color:var(--accent-ink);font-weight:700;margin-left:4px}
 .knobs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}
-@media (max-width:760px){.knobs{grid-template-columns:1fr}}
+@media (max-width:760px){.knobs{grid-template-columns:minmax(0,1fr)}}
 .kgroup{scroll-margin-top:16px}
 .kgroup .sec-t{margin-top:var(--sp-5)}
 .knob{padding:10px 0;border-top:1px solid var(--line)}
@@ -1720,7 +1721,7 @@ const kfmt=(it,v)=>it.kind==="bool"?(v?"开":"关"):it.choices?klabel(it,v):it.k
 async function loadEval(){let E;try{E=await api("/api/eval")}catch(e){return}
   const H=(E.hist||[]).slice(-12);
   $("evHist").innerHTML=H.length?`<div class="small muted" style="margin-bottom:6px">每周平均分（淡色的是用旧人设时评的）${E.running?" · 正在评…":""}</div>`+
-    `<div style="display:flex;gap:6px;align-items:flex-end;height:110px">${H.map(h=>`<div title="${esc(h.week)}：${h.avg} 分（${h.n} 句）" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
+    `<div style="display:flex;gap:6px;align-items:flex-end;height:110px">${H.map(h=>`<div class="wkbar" title="${esc(h.week)}：${h.avg} 分（${h.n} 句）" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
       <span class="small num">${h.avg}</span><div style="width:100%;max-width:42px;height:${Math.max(4,(h.avg||0)*.8)}px;background:var(--accent);border-radius:5px 5px 2px 2px;opacity:${h.persona===E.current?1:.45}"></div>
       <span class="small muted">${esc(String(h.week).slice(-3))}</span></div>`).join("")}</div>`+
     (()=>{const h=H[H.length-1];const k=Object.entries(h.kinds||{}).sort((a,b)=>b[1]-a[1]);

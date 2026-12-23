@@ -70,7 +70,7 @@ def run(base: str, slow: float = 3.0, gid: int | None = None) -> tuple[list[dict
 
 
 PAGES = ["home", "life", "chat", "ppl", "learn", "data", "knobs", "llm", "log"]      # 页面里 id="p-xxx" 的那几页（测试对着页面查漏）
-SIZES = {"电脑": (1440, 900), "手机": (390, 844)}
+SIZES = {"电脑": (1440, 900), "手机": (360, 800)}          # 43.1 手机按窄的量（常见的安卓机）：390 刚好放得下的，360 不一定
 MEASURE = """() => {
   const on = document.querySelector('.page.on');
   const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
