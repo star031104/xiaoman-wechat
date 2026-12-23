@@ -10,6 +10,7 @@
     python scripts/replay_pick.py --a --ablate --n 100 --judge --shard 1/3              # 42.0 提示词一段一段去掉，各和不去的比（分 3 份并着跑）
 42.0 多了两个不是开关的写法（只在这个脚本里认）：_rollout=名字,名字（把排期里的这几项当成已经开了）、_drop=段名,段名（提示词里不带这几段）；
 --ablate [段名 ...]：不写段名 = 每一段各来一遍；A 那边每个时刻只跑一次，各段共用。每边还会记这一轮提示词有多少字。
+  每次还会自动多跑一行对照 _control（和 A 一模一样再跑一遍）：它的数就是“两次跑之间本来差多少”，哪一段和它分不开就是没看出差别。
 默认 A = 39.x 的那套，B = 40.0 的默认。两边都关掉额度、冷却（只比“这一刻会说什么”，不比“这一刻让不让说”），也都不联网查资料。
 输出每个时刻：真实发的、A、B，各自几句候选、挑中哪句；汇总：说了几次、平均字数、被挑中的是不是最短那句的比例、评委胜负。
 明细存 data/replay_pairs/pick-时间.json。
@@ -177,16 +178,28 @@ def shortest_picked(side: dict) -> bool | None:
     return said_len(side["said"]) <= ls[0] and ls[0] < ls[-1]
 
 
+CONTROL = "_control"            # 对照：什么都不去，同一套设置再跑一遍
+
+
+def ablate_variants(A: dict, names: list[str]) -> dict:
+    """--ablate 要跑的各边：先是对照（和 A 一模一样再跑一遍），再是一段一段去掉的。
+    12-23 头一回跑没有对照，差点把“两次跑本来就不一样”读成了某一段的作用。"""
+    return {CONTROL: dict(A), **{n: {**A, "_drop": n} for n in names}}
+
+
 def ablate_table(out: list[dict], names: list[str]) -> dict:
     """一段一段去掉的结果：每段省了多少字、去掉以后话变没变、评委觉得谁好（A = 不去掉，B = 去掉）。
-    “去掉也不变差”= 评委判去掉输的（A 赢）不比判去掉赢的多出明显一截；结论要看 n 够不够（见 docs/排期.md 的门槛）。"""
+    每一行都要和 _control 那一行比：对照什么都没改，它的“话变了”和评委胜负就是两次跑之间本来的差别。
+    shorter / longer = 提示词变短 / 变长了的时刻数：两个数差不多，说明这一段在现在的设置下去掉等于没改（本来就不进提示词，或者是空的）。
+    “去掉也不变差”= 评委判去掉输的（A 赢）不比对照那一行多出明显一截；结论要看 n 够不够（见 docs/排期.md 的门槛）。"""
     res = {}
     for n in names:
         rows = [r for r in out if n in (r.get("V") or {})]
         if not rows:
             continue
         saved = [int(r["A"].get("chars") or 0) - int(r["V"][n].get("chars") or 0) for r in rows]
-        res[n] = {"n": len(rows), "saved_chars": round(sum(saved) / len(rows)), "had": sum(1 for s in saved if s > 0),
+        res[n] = {"n": len(rows), "saved_chars": round(sum(saved) / len(rows)),
+                  "shorter": sum(1 for s in saved if s > 0), "longer": sum(1 for s in saved if s < 0),
                   "changed": sum(1 for r in rows if r["V"][n]["said"] != r["A"]["said"]),
                   "silent_a": sum(1 for r in rows if r["A"]["said"] == "[不说]"), "silent_b": sum(1 for r in rows if r["V"][n]["said"] == "[不说]"),
                   "drop_wins": sum(1 for r in rows if r["V"][n].get("judge") == "B"), "keep_wins": sum(1 for r in rows if r["V"][n].get("judge") == "A"),
@@ -247,7 +260,7 @@ async def main():
             if bad:
                 print(f"没有这几段：{bad}；能去掉的：{', '.join(DROPPABLE)}")
                 return
-            variants = {n: {**A, "_drop": n} for n in (a.ablate or list(DROPPABLE))}
+            variants = ablate_variants(A, a.ablate or list(DROPPABLE))
         for u, her in pts:
             ctx = "\n".join(("她" if r["role"] == "assistant" else r["name"]) + "：" + str(r["content"] or "")[:70]
                             for r in src.execute("SELECT name, role, content FROM qq_group_messages WHERE group_id=? AND id<=? "

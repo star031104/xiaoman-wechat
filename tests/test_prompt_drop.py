@@ -66,8 +66,16 @@ def test_ablate_table_counts():
            {"A": {"said": "[不说]", "chars": 9100}, "V": {"recall": {"said": "丙", "chars": 8900, "judge": "B"},
                                                          "lore": {"said": "[不说]", "chars": 8800, "judge": "平"}}}]
     t = m.ablate_table(out, ["recall", "lore", "today"])
-    assert t["recall"] == {"n": 2, "saved_chars": 300, "had": 2, "changed": 1, "silent_a": 1, "silent_b": 0, "drop_wins": 1, "keep_wins": 0, "tie": 1}
-    assert t["lore"]["saved_chars"] == 150 and t["lore"]["had"] == 1 and t["lore"]["keep_wins"] == 1 and "today" not in t
+    assert t["recall"] == {"n": 2, "saved_chars": 300, "shorter": 2, "longer": 0, "changed": 1, "silent_a": 1, "silent_b": 0,
+                           "drop_wins": 1, "keep_wins": 0, "tie": 1}
+    assert t["lore"]["saved_chars"] == 150 and t["lore"]["shorter"] == 1 and t["lore"]["keep_wins"] == 1 and "today" not in t
+    # 对照：和 A 一模一样再跑一遍，排在最前面；它自己不带 _drop
+    v = m.ablate_variants({"pace": 0}, ["recall", "lore"])
+    assert list(v) == [m.CONTROL, "recall", "lore"] and v[m.CONTROL] == {"pace": 0} and v["lore"] == {"pace": 0, "_drop": "lore"}
+    # 去掉等于没改的一段：变短和变长的时刻一样多，平均省的字接近 0
+    noop = [{"A": {"said": "甲", "chars": 9000 + d}, "V": {"spec": {"said": "甲", "chars": 9000, "judge": "平"}}} for d in (40, -40, 0, 25, -25)]
+    row = m.ablate_table(noop, ["spec"])["spec"]
+    assert (row["shorter"], row["longer"], row["saved_chars"]) == (2, 2, 0)
     assert m.parse_kv(["_rollout=recall_wide,correct_wait", "pace=0"]) == {"_rollout": "recall_wide,correct_wait", "pace": 0}
 
 
