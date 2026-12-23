@@ -112,42 +112,6 @@ def judge_examples(db, gid: int, tz=None, k: int = 3) -> str:
     return "\n".join(out)
 
 class SpeakMixin:
-    def member_names(self, gid: int) -> list[str]:
-        """这个群里群友的名字、外号、称呼（“小王 / 王哥”拆开）。"""
-        out: list[str] = []
-        for uid, nm in list(self.names(gid).items())[:40]:
-            out.append(str(nm))
-            p = self.person(int(uid), gid) if str(uid).isdigit() else None
-            if p:
-                out += [str(a) for a in p.get("aliases") or []]
-                call = str((p.get("profile") or {}).get("称呼") or "")
-                out += [w for w in re.split(r"[；;，,/、（()）\s]+|她爱自称|大家都这么叫|外号", call) if w]
-        return [w.strip("“”\"' ") for w in dict.fromkeys(out) if 2 <= len(w.strip("“”\"' ")) <= 12]
-
-    def names_off(self, gid: int) -> bool:
-        """5.0 这个群不叫名字吗：小屋 / 配置里明确设了 call_names 就听设的；没设就看群友自己的习惯——
-        最近 300 句里（不算 @），提到群友名字、外号、称呼的不到 4%，就当这个群“平时不喊名字”（call_names_auto）。"""
-        from aigroup.core.config import chan_group
-        if "call_names" in (self.gover.get(int(gid)) or {}) or "call_names" in (chan_group(self.cfg) or {}):
-            return not self.gk(gid).get("call_names", True)
-        if not self.gk(gid).get("call_names_auto", True):
-            return False
-        cache = self.__dict__.setdefault("_names_habit", {})
-        hit = cache.get(gid)
-        if hit and time.time() - hit[0] < 3600:
-            return hit[1]
-        rows = [r["content"] for r in self.db.conn.execute(
-            "SELECT content FROM qq_group_messages WHERE group_id=? AND role='user' ORDER BY id DESC LIMIT 300", (gid,))]
-        off = False
-        if len(rows) >= 150:
-            names = [n for n in self.member_names(gid) if len(n) >= 2]
-            said = sum(1 for t in rows if any(n in re.sub(r"@\S+|\[回复[^\]]*\]", "", t) for n in names))
-            off = said / len(rows) < 0.04
-            if off:
-                log.info("群 %s：群友之间很少叫名字（%d/%d），她也不叫", gid, said, len(rows))
-        cache[gid] = (time.time(), off)
-        return off
-
     def stale_phrases(self, gid: int) -> list[str]:
         """5.0 她这几个小时已经用过的口头禅、招牌梗（所有群一起算：人是同一个）。"""
         from aigroup.chat.address import her_phrases
@@ -745,13 +709,7 @@ class SpeakMixin:
                                              query=tn.query, focus=tn.focus, web=tn.web,
                                              flags={"pestered"} if tn.may_ignore else None)
         if tn.gate_id:                                      # 20.1 这次去掉了哪段 / 加没加锚点：周报里比被接率
-            try:
-                self.db.conn.execute("UPDATE qq_gate_log SET ablated=?, drift=? WHERE id=?",
-                                     ("",
-                                      (getattr(self, "_drift", {}) or {}).get(gid, ""), tn.gate_id))
-                self.db.conn.commit()
-            except Exception:  # noqa: BLE001
-                pass
+            self.gate.note_drift(tn.gate_id, (getattr(self, "_drift", {}) or {}).get(gid, ""))
         t_l = time.time()
         tn.tm["prompt"] = round(t_l - t_b, 1)                # 29.0 拼提示词（召回、画像、天气……）
         v2t = (float(self.gk(gid).get("chat_temperature", 1.1) or 1.1)
@@ -1415,15 +1373,11 @@ class SpeakMixin:
             (gid, now - 1800)).fetchall()]
         st.attention.talked_to(target_uid, everyone, now)
         self.gate.mark(gate_id, spoke=True, kind=kind)
-        cur = self.db.conn.execute(
-            "INSERT INTO qq_reply_effect(ts, group_id, gate_id, mentioned, target_uid, her_ids, text) "
-            "VALUES (?,?,?,?,?,?,?)", (now, gid, gate_id, int(mentioned), target_uid,
-                                       json.dumps([x for x in sent_ids if x is not None]), " ".join(sent_txt)[:300]))
-        self.db.conn.commit()
+        effect_id = self.note_effect(gid, gate_id, mentioned, target_uid, sent_ids, " ".join(sent_txt), now)
         sigs = (getattr(self, "_last_sigs", None) or {}).get(gid) if isinstance(getattr(self, "_last_sigs", None), dict) else None
         if sigs:                                        # 15.0 记下这次用了哪几条人格签名，每周看哪条老是冷场
             log_ = list(self.db.get("sig_log") or [])
-            log_.append({"id": int(cur.lastrowid), "gid": gid, "sigs": sigs, "ts": now})
+            log_.append({"id": effect_id, "gid": gid, "sigs": sigs, "ts": now})
             self.db.set("sig_log", log_[-600:])
         self.use_thoughts(gid, " ".join(sent_txt))
         if hasattr(self, "note_asks"):

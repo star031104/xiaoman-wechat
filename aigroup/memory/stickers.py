@@ -273,6 +273,15 @@ class Stickers:
         r["file"] = p
         return r
 
+    def edit(self, sid: int, status: str = "", **fields):
+        """小屋里 用 / 不用，改情绪、改“什么时候发”。"""
+        sets = {k: str(v or "").strip()[:30] for k, v in fields.items() if k in ("emotion", "usage")}
+        if status in ("new", "ok", "no"):
+            sets["status"] = status
+        for k, v in sets.items():
+            self.db.conn.execute(f"UPDATE qq_stickers SET {k}=? WHERE id=?", (v, int(sid)))
+        self.db.conn.commit()
+
     def used(self, sid: int):
         self.db.conn.execute("UPDATE qq_stickers SET used=used+1, last_used=? WHERE id=?", (time.time(), sid))
         self.db.conn.commit()

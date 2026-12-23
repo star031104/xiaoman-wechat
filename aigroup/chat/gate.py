@@ -400,6 +400,11 @@ class GateLog:
             self.db.conn.execute("DELETE FROM qq_gate_log WHERE id=?", (gate_id,))
             self.db.conn.commit()
 
+    def note_drift(self, gate_id: int, drift: str):
+        """20.1 这一轮是不是容易漂走的场景（加没加锚点）。"""
+        self.db.conn.execute("UPDATE qq_gate_log SET ablated='', drift=? WHERE id=?", (drift, gate_id))
+        self.db.conn.commit()
+
     def mark(self, gate_id: int | None, spoke: bool = False, llm_skip: bool = False, kind: str = ""):
         if not gate_id:
             return

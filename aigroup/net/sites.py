@@ -19,6 +19,8 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+from aigroup.core.safety import material
+
 log = logging.getLogger(__name__.split(".")[0] + ".sites")
 
 # ================= 电竞：Liquipedia =================
@@ -205,16 +207,15 @@ class BiliSite:
                 rows.append(f"- {_strip(x.get('uname'))}（{_num(x.get('fans'))}粉丝，{x.get('videos', 0)}个视频）"
                             f"｜{_strip(x.get('usign'))[:60]}｜mid={x.get('mid')}")
         what = {"click": "按播放量", "pubdate": "按最新", "dm": "按弹幕", "stow": "按收藏"}.get(order, "综合排序")
-        return (f'<资料 来源="B站搜索" 日期="{datetime.now(self.tz):%Y-%m-%d}">\nB 站搜「{keyword}」'
-                f"（{'UP 主' if st != 'video' else '视频，' + what}）：\n" + "\n".join(rows) + "\n</资料>")
+        return material(f"B 站搜「{keyword}」（{'UP 主' if st != 'video' else '视频，' + what}）：\n" + "\n".join(rows),
+                        来源="B站搜索", 日期=f"{datetime.now(self.tz):%Y-%m-%d}")
 
     async def hot(self, n: int = 10) -> str:
         d = await self._json(f"https://api.bilibili.com/x/web-interface/popular?ps={n}&pn=1")
         rows = [f"- {_strip(x.get('title'))}｜UP：{(x.get('owner') or {}).get('name', '')}｜"
                 f"{_num((x.get('stat') or {}).get('view'))}播放｜{x.get('bvid', '')}"
                 for x in ((d.get("data") or {}).get("list") or [])[:n]]
-        return (f'<资料 来源="B站热门" 日期="{datetime.now(self.tz):%Y-%m-%d}">\n' + "\n".join(rows) + "\n</资料>") if rows \
-            else "（B 站热门没拿到）"
+        return material("\n".join(rows), 来源="B站热门", 日期=f"{datetime.now(self.tz):%Y-%m-%d}") if rows else "（B 站热门没拿到）"
 
     async def video(self, bv: str, at: str = "") -> str:
         m = re.search(r"BV[0-9A-Za-z]{10}", bv or "")
@@ -260,4 +261,4 @@ class BiliSite:
             out.append("弹幕最热闹的几段：" + "；".join(f"{h['t']}（{'、'.join(h['top'])}）" for h in hot))
         if cm:
             out.append("热评：\n" + "\n".join(f"- {c}" for c in cm))
-        return (f'<资料 来源="B站" 日期="{self._day(v.get("pubdate")) or "无"}">\n' + "\n".join(out) + "\n</资料>")
+        return material("\n".join(out), 来源="B站", 日期=self._day(v.get("pubdate")) or "无")      # 弹幕、热评是陌生人写的

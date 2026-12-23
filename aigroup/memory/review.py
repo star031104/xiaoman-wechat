@@ -17,6 +17,7 @@ import re
 import time
 from datetime import datetime
 
+from aigroup.core import chatlog
 from aigroup.core.store import ensure_columns
 
 SCHEMA = """
@@ -696,7 +697,7 @@ class Applier:
         content = None
         if msg:
             content = re.sub(r"\[图片(?:[：:][^\]]*)?\]", f"[图片：{line[:100]}]", str(msg["content"] or ""), count=1)
-            self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (content[:500], r["msg_row"]))
+            chatlog.rewrite(self.db, r["msg_row"], content)
         self._log(op, True, f"→ {line}", f"image:{r['id']}", before, {"info": new, "line": line, "content": content})
 
     # ---------- 38.3 给她说的话打分：{"msg", "score": 1~5, "tags": [...], "better": "更好的说法", "pick": "对/错"} ----------
@@ -875,7 +876,7 @@ def undo(db, run_id: int) -> int:
                             (json.dumps(before.get("info") or {}, ensure_ascii=False), before.get("line") or "", iid))
             row = db.conn.execute("SELECT msg_row FROM qq_images WHERE id=?", (iid,)).fetchone()
             if row and row["msg_row"] and before.get("content") is not None:
-                db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (before["content"], row["msg_row"]))
+                chatlog.rewrite(db, row["msg_row"], before["content"])
             n += 1
         elif target.startswith("profile:"):
             uid = int(target[8:])

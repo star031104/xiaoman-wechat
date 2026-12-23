@@ -145,7 +145,7 @@ def test_router_sets_reminder_and_tells_her(cfg, brain):
     assert "过去了" in gc.remind_set(GROUP, {"when": _later(-30), "what": "x", "for_who": "我"}, FRIEND, "小王")
     assert "没看懂" in gc.remind_set(GROUP, {"when": "明天早上", "what": "x"}, FRIEND, "小王")
     assert "交作业" in gc.remind_list(GROUP)
-    assert "取消了" in gc.remind_cancel(GROUP, {"what": "作业"}) and gc.plans(GROUP) == []
+    assert "取消了" in gc.remind_cancel(GROUP, {"what": "作业"}, FRIEND) and gc.plans(GROUP) == []
 
 
 def test_router_nothing_to_do(cfg, brain):

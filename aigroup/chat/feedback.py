@@ -61,7 +61,19 @@ def reach_gap_mult(streak: int) -> float:
     return min(2.2, 1.0 + 0.35 * max(0, int(streak)))
 
 
+def prune_effects(db, days: float = 180):
+    db.conn.execute("DELETE FROM qq_reply_effect WHERE ts<?", (time.time() - days * 86400,))
+
+
 class FeedbackMixin:
+    def note_effect(self, gid: int, gate_id, mentioned: bool, target_uid, her_ids: list, text: str, now: float) -> int:
+        """她刚说完一句：记一笔，五分钟后回来看有没有人接（evaluate_effects）。返回这一笔的编号。"""
+        cur = self.db.conn.execute(
+            "INSERT INTO qq_reply_effect(ts, group_id, gate_id, mentioned, target_uid, her_ids, text) VALUES (?,?,?,?,?,?,?)",
+            (now, gid, gate_id, int(mentioned), target_uid, json.dumps([x for x in her_ids if x is not None]), text[:300]))
+        self.db.conn.commit()
+        return int(cur.lastrowid)
+
     def reach(self, gid: int, now: float | None = None) -> tuple[float, int]:
         """31.0（陪伴插件“你越不回她越安静”，这里做成硬限制）：她没被叫到就开口，有没有人接 → 一个 0.2~1 的权重，
         乘进插话门槛、冒泡概率和分享概率；连着没人接的次数拉长冒泡间隔。返回 (权重, 连着没人接几次)。"""

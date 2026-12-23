@@ -18,6 +18,8 @@ import time
 from collections import Counter
 from datetime import datetime
 
+from aigroup.core.chatlog import BLANKS
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS qq_facts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -302,6 +304,13 @@ def remember_forgotten(db, gid: int, kind: str, text: str = "", keys: list[str] 
                     (gid, kind, str(text or "")[:200], _json.dumps(list(keys or []), ensure_ascii=False), time.time()))
 
 
+def drop_message(db, gid: int, msg_row: int, now: float) -> int:
+    """42.0 一条消息被撤回了：它的向量删掉，从它记下的事作废。返回作废了几件。不提交。"""
+    db.conn.execute("DELETE FROM qq_embed WHERE msg_id=?", (msg_row,))
+    return int(db.conn.execute("UPDATE qq_facts SET t_invalid=? WHERE group_id=? AND msg_id=? AND (t_invalid IS NULL OR t_invalid>?)",
+                               (now, gid, msg_row, now)).rowcount or 0)
+
+
 def rrf(*ranked: list) -> dict:
     """几个排好序的列表（元素是 key）→ {key: 融合分}。"""
     out: dict = {}
@@ -488,6 +497,11 @@ class Memory:
         self.db.conn.execute("DELETE FROM qq_facts WHERE id=?", (int(fid),))
         self.db.conn.commit()
         return True
+
+    def expire_fact(self, fid: int, on: bool = True):
+        """标成过时（她不再当现在的事提）/ 恢复。"""
+        self.db.conn.execute("UPDATE qq_facts SET t_invalid=? WHERE id=?", (time.time() if on else None, int(fid)))
+        self.db.conn.commit()
 
     def locate(self, gid: int, text: str, rows: list[dict]) -> tuple[int | None, int | None, float]:
         """24.0 给一条记的事找“门牌”：在整理时看的那段聊天里，最像它的那条群友消息 → (消息 id, 谁说的, 证据分)。"""
@@ -712,7 +726,7 @@ class Memory:
             return cur[1], cur[2]
         rows = self.db.conn.execute("SELECT id, ts, name, role, content FROM qq_group_messages WHERE group_id=? "
                                     "ORDER BY id DESC LIMIT ?", (gid, max_docs)).fetchall()
-        rows = [dict(r) for r in rows if len(r["content"]) >= 4 and not r["content"].startswith(("[进群了]", "[撤回了一条消息]"))]
+        rows = [dict(r) for r in rows if len(r["content"]) >= 4 and not r["content"].startswith(BLANKS)]
         bm = BM25([tokens(r["content"]) for r in rows])
         mine[max_docs] = (top, rows, bm)
         return rows, bm
@@ -727,7 +741,7 @@ class Memory:
 
         def usable(r) -> bool:
             t = str(r["content"] or "")
-            return bool(t.strip()) and not t.startswith(("[进群了]", "[撤回了一条消息]"))
+            return bool(t.strip()) and not t.startswith(BLANKS)
         for h in sorted(hits or [], key=lambda r: r["id"]):
             seg = [{**dict(h), "hit": True}]
             last = float(h["ts"])

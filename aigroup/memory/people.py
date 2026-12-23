@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -117,6 +118,60 @@ PEOPLE_COLUMNS = {
     "updated": "REAL",
     "aliases": "TEXT NOT NULL DEFAULT ''",        # 3.0.3：大家还怎么叫他（真名、外号），“、”隔开；只有你在小屋 / 配置里填的才有
 }
+
+
+def call_names(v) -> list[str]:
+    """画像里的“称呼”拆成一个个叫法（“小王 / 王哥（外号）”）。"""
+    return [w for w in re.split(r"[；;，,/、（()）\s]+|她爱自称|大家都这么叫|外号", str(v or "")) if w]
+
+
+# ---------------- 42.1 人名册（qq_people）和画像（qq_profiles）的写入口：别的模块要改，都叫这几个。都不自己提交 ----------------
+def seen(db, uid: int, gid: int, name: str, now: float, hour: int):
+    """他在群里说了一句：名字、条数、最后一次、几点爱说话。"""
+    db.conn.execute("INSERT INTO qq_people(user_id, name, msgs, last_seen, since_update) VALUES (?,?,1,?,1) "
+                    "ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, msgs=msgs+1, last_seen=excluded.last_seen, "
+                    "since_update=since_update+1", (uid, name, now))
+    db.conn.execute("INSERT INTO qq_profiles(user_id, group_id, msgs, since_update, last_seen) VALUES (?,?,1,1,?) "
+                    "ON CONFLICT(user_id, group_id) DO UPDATE SET msgs=msgs+1, since_update=since_update+1, "
+                    "last_seen=excluded.last_seen", (uid, gid, now))
+    row = db.conn.execute("SELECT hours FROM qq_people WHERE user_id=?", (uid,)).fetchone()
+    try:
+        hours = json.loads(row["hours"]) if row and row["hours"] else [0] * 24
+    except ValueError:
+        hours = [0] * 24
+    hours[hour] += 1
+    db.conn.execute("UPDATE qq_people SET hours=? WHERE user_id=?", (json.dumps(hours), uid))
+
+
+def write_profile(db, uid: int, gids, prof: dict, now: float | None = None):
+    """人手写的一份画像（小屋里改的、种子文件灌的）：整份换掉。gids：换哪几个群的；最新那份（qq_people）一起换。"""
+    now = now or time.time()
+    js, note = json.dumps(prof, ensure_ascii=False), str(prof.get("印象") or "")[:80]
+    db.conn.execute("UPDATE qq_people SET profile=?, note=?, updated=? WHERE user_id=?", (js, note, now, uid))
+    for g in gids:
+        db.conn.execute(
+            "INSERT INTO qq_profiles(user_id, group_id, profile, note, since_update, updated) VALUES (?,?,?,?,0,?) "
+            "ON CONFLICT(user_id, group_id) DO UPDATE SET profile=excluded.profile, note=excluded.note, "
+            "updated=excluded.updated", (uid, int(g), js, note, now))
+
+
+def clear_profile(db, uid: int, gid: int | None = None):
+    """画像清空（人还在，她重新认识他）。gid：只清一个群里的；不给就每个群的和最新那份都清。"""
+    blank = "SET profile='', note='', since_update=0, updated=NULL WHERE user_id=?"
+    if gid is not None:
+        db.conn.execute(f"UPDATE qq_profiles {blank} AND group_id=?", (uid, int(gid)))
+        return
+    db.conn.execute(f"UPDATE qq_people {blank}", (uid,))
+    db.conn.execute(f"UPDATE qq_profiles {blank}", (uid,))
+
+
+def split_by_group(db):
+    """2.0 升级老数据：以前全局一份的画像，复制到这个人说过话的每个群。只在升级那次跑。"""
+    for r in db.conn.execute("SELECT q.user_id, q.profile, q.note, q.since_update, m.group_id, COUNT(*) n, MAX(m.ts) last FROM qq_people q "
+                             "JOIN qq_group_messages m ON m.user_id=q.user_id AND m.role='user' GROUP BY q.user_id, m.group_id").fetchall():
+        db.conn.execute("INSERT OR IGNORE INTO qq_profiles(user_id, group_id, profile, note, msgs, since_update, last_seen) "
+                        "VALUES (?,?,?,?,?,?,?)", (r["user_id"], r["group_id"], r["profile"] or "", r["note"] or "", r["n"],
+                                                   r["since_update"] or 0, r["last"]))
 
 
 class PeopleMixin:
@@ -244,6 +299,29 @@ class PeopleMixin:
                 "mentions": r["mentions"], "profile": prof, "familiarity": fam,
                 "when": active_time(hours), "last_seen": r["last_seen"],
                 "aliases": self.split_aliases(r["aliases"] if "aliases" in r.keys() else "")}
+
+    async def erase_member(self, uid: int) -> dict:
+        """彻底删掉一个人的记录（群里 /删除我的记录 确认、小屋里“彻底删掉”都走这里）：库和文件按数据清单删，
+        程序手里攒着的（回忆的索引、聊天记录编号对照、还没回的这一批）也清掉——不然删完她还想得起来。"""
+        from aigroup.memory.forget import forget_person
+        got = await asyncio.to_thread(forget_person, self.db, int(uid), tuple(self.aliases))
+        for st in self.state.values():
+            st.batch_texts = [t for t in st.batch_texts if t[1] != int(uid)]
+            st.batch_callers = []
+        for attr in ("_tmap", "_hx_cache", "_ep_cache", "_names_habit", "_recent_text"):
+            v = getattr(self, attr, None)
+            if isinstance(v, dict):
+                v.clear()
+        self.memory._idx.clear()
+        self._alias_cache = None
+        try:
+            self.refresh_name_blocks()
+        except Exception:  # noqa: BLE001
+            pass
+        log.info("按他自己（或管理员）的意思，删掉了一个群友的记录：%s", {k: v for k, v in got.items() if v})
+        if getattr(self.ob, "ready", False):
+            self._spawn(self.refresh_members())                # 他还在群里：群成员名单重新拉一份，@ 他不会变成一串编号
+        return got
 
     def groups_of(self, uid: int) -> list[int]:
         return [int(r["group_id"]) for r in self.db.conn.execute(

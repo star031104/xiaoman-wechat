@@ -22,6 +22,9 @@ import re
 import time
 from difflib import SequenceMatcher
 
+from aigroup.core import chatlog
+from aigroup.core.safety import clean_external
+
 log = logging.getLogger("aigroup.group")
 tlog = logging.getLogger("aigroup.text.group")
 
@@ -351,6 +354,8 @@ class VisionMixin:
             if not info["text"]:
                 info.pop("text")
         status = "thumb" if thumb else "ok"
+        if tall["tall"]:
+            info["tall"] = True                                 # 42.1 切块认的：功能台账数这个
         return {"status": status, "line": make_line(info, status), "info": info, "hash": h, "ocr": ocr,
                 "layout": turns, "thumb": thumb, "model": model}
 
@@ -399,7 +404,7 @@ class VisionMixin:
         from aigroup.core.safety import clean_member_text
         new = re.sub(r"\[图片(?:[：:][^\]]*)?\]", f"[图片：{clean_member_text(line, 100)}]" if line else "[图片]",
                      str(r["content"] or ""), count=1)
-        self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (new[:500], msg_row))
+        chatlog.rewrite(self.db, msg_row, new)
         self.db.conn.commit()
 
     def after_image(self, gid: int, msg_row: int, rec: dict, url: str, who: str, uid=None):
@@ -617,7 +622,7 @@ class VisionMixin:
             out.append(f"- 有人问「{d['q']}」，你又放大细看了一次：{d['a']}（{'有把握' if d.get('sure') else '拿不准，说的时候带上“好像”'}）")
         if (self.__dict__.get("_img_late") or {}).get(gid) or (self.__dict__.get("_img_zooming") or {}).get(gid):
             out.append("- 你正在放大细看这张图，还没看完：可以先说一句“等下我放大看看”，别现在就下结论")
-        return "\n".join(out)
+        return clean_external("\n".join(" ".join(x.split()) for x in out))       # 图上的字也是外面来的
 
     # ---------------- 发前检查 ----------------
     def _recent_imgs(self, gid: int, now: float, mins: float = 30) -> list[dict]:

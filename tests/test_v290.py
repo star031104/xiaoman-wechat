@@ -64,7 +64,7 @@ def test_spot_items_and_answer(cfg, brain):
     gc._record(GROUP, FRIEND, "小王", "压力一个 ai？", 1)
     gc.tracer.add(trace="t1", gid=GROUP, gate_id=None, mentioned=False, why="", messages=[], raw="",
                   plan={"say": ["白得这么彻底"]}, sent=["这图我这边全白"], quality="", outcome="say", timing={})
-    gc._save_meme(GROUP, "压力", "给人施压、刁难", "web")
+    gc.learner.save_meaning(GROUP, "压力", "给人施压、刁难", "web")
     d = gc.spot_items(GROUP)
     assert d["says"] and d["says"][0]["planned"] == "白得这么彻底" and d["memes"][0]["term"] == "压力"
     assert gc.spot_answer(GROUP, "say", d["says"][0]["ref"], 2)

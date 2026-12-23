@@ -23,7 +23,7 @@ from aigroup.chat.settings import (  # noqa: F401  （测试从这里拿 clean_k
     KNOBS,
     clean_knob,
 )
-from aigroup.memory.people import MEMORY_CHARS, PROFILE_CHARS, PROFILE_KEYS, PROFILE_MEMORIES
+from aigroup.memory.people import MEMORY_CHARS, PROFILE_CHARS, PROFILE_KEYS, PROFILE_MEMORIES, clear_profile, write_profile
 
 log = logging.getLogger("aigroup.web")
 PAGE = Path(__file__).with_name("page.html")
@@ -70,6 +70,7 @@ class GroupHome:
         r.add_get("/avatar/{kind}", self.avatar)
         r.add_get("/api/insight", self.insight)               # 17.0 只读：关系网、相处经验（每晚算好存着的）
         r.add_get("/api/weekview", self.weekview)             # 38.7 首页：她为什么没说话、她这周说得怎么样
+        r.add_get("/api/usage", self.usage)                   # 42.1 数据页：功能台账
         r.add_get("/api/audit/next", self.audit_next)         # 38.7 每周抽 30 句：复核打的分你同不同意
         r.add_post("/api/audit/answer", self.audit_answer)
         r.add_get("/api/agent", self.agent_view)               # 19.0 她查过什么：每次查了几轮、多久、简报
@@ -237,7 +238,16 @@ class GroupHome:
                 "aliases": self.gc.split_aliases(r["aliases"] if "aliases" in r.keys() else "")}
 
     # ---------------- 页面 ----------------
+    async def usage(self, req):
+        """42.1 功能台账：每项功能在这个群里近两周用过几次、一共几次、最近是哪天。"""
+        from aigroup.eval import usage
+        rows = await asyncio.to_thread(usage.view, self.db, self._gid(req), self.cfg.tz)
+        return web.json_response({"rows": rows, "say": usage.summary(rows), "quiet_days": usage.QUIET_DAYS})
+
     async def page(self, req):
+        from aigroup.eval import usage
+        if "Mozilla" in req.headers.get("User-Agent", ""):   # 42.1 台账里“小屋”这一项：浏览器打开才算（看门狗、巡检脚本不算），一小时最多记一笔
+            usage.note(self.db, 0, "home", every=3600)
         resp = web.Response(text=PAGE.read_text(encoding="utf-8"), content_type="text/html",
                             headers={"Cache-Control": "no-store"})
         resp.enable_compression()                          # 38.7 页面 200KB，压一下再发（手机上快不少）
@@ -1063,8 +1073,6 @@ class GroupHome:
                 s = str(v or "").strip()[:PROFILE_CHARS]
                 if s:
                     prof[k] = s
-        self.db.conn.execute("UPDATE qq_people SET profile=?, note=?, updated=? WHERE user_id=?",
-                             (json.dumps(prof, ensure_ascii=False), str(prof.get("印象") or "")[:80], time.time(), uid))
         # 画像按群分开：页面传了 gid 就只改那个群的；"all" = 每个群都改成这份；都没给就用他最近说话的那个群
         gid = d.get("gid")
         if gid == "all":
@@ -1075,13 +1083,9 @@ class GroupHome:
                                (uid,))
                 gid = last[0]["group_id"] if last else None
             gids = [int(gid)] if gid else []
-        js = json.dumps(prof, ensure_ascii=False)
         for g in gids:
             self.gc.save_profile_version(uid, int(g), "web")             # 13.0 改之前存一份
-            self.db.conn.execute(
-                "INSERT INTO qq_profiles(user_id, group_id, profile, note, since_update, updated) VALUES (?,?,?,?,0,?) "
-                "ON CONFLICT(user_id, group_id) DO UPDATE SET profile=excluded.profile, note=excluded.note, "
-                "updated=excluded.updated", (uid, int(g), js, str(prof.get("印象") or "")[:80], time.time()))
+        write_profile(self.db, uid, gids, prof)
         self.db.conn.commit()
         return web.json_response({"ok": True, "message": "改好了，她下次说话就按这个来"})
 
@@ -1089,16 +1093,11 @@ class GroupHome:
         d = await self._json(req)
         uid = int(d.get("uid") or 0)
         gid = d.get("gid")
-        if gid not in (None, "", "all"):                      # 2.2 只忘掉一个群里的
-            self.db.conn.execute("UPDATE qq_profiles SET profile='', note='', since_update=0, updated=NULL "
-                                 "WHERE user_id=? AND group_id=?", (uid, int(gid)))
-            self.db.conn.commit()
-            return web.json_response({"ok": True, "message": "这个群里的画像清空了（别的群的还在）"})
-        self.db.conn.execute("UPDATE qq_people SET profile='', note='', since_update=0, updated=NULL WHERE user_id=?",
-                             (uid,))
-        self.db.conn.execute("UPDATE qq_profiles SET profile='', note='', since_update=0, updated=NULL WHERE user_id=?",
-                             (uid,))
+        one = gid not in (None, "", "all")                    # 2.2 只忘掉一个群里的
+        clear_profile(self.db, uid, int(gid) if one else None)
         self.db.conn.commit()
+        if one:
+            return web.json_response({"ok": True, "message": "这个群里的画像清空了（别的群的还在）"})
         return web.json_response({"ok": True, "message": "画像清空了：他再说几句话，她会重新认识他"})
 
     async def person_export(self, req):
@@ -1117,13 +1116,10 @@ class GroupHome:
         uid = int(d.get("uid") or 0)
         if not uid or not d.get("confirm"):
             return web.json_response({"ok": False, "error": "要带上 confirm 才删"})
-        from aigroup.memory.forget import forget_person
-        got = await asyncio.to_thread(forget_person, self.db, uid)
-        for attr in ("_tmap", "_hx_cache", "_ep_cache"):
-            if isinstance(getattr(self.gc, attr, None), dict):
-                getattr(self.gc, attr).clear()
-        return web.json_response({"ok": True, "message": f"删好了：{got.get('qq_group_messages', 0)} 条聊天、"
-                                                          f"{got.get('qq_facts', 0)} 件事、画像和约定都删了", "n": got})
+        from aigroup.memory.forget import leftovers
+        got = await self.gc.erase_member(uid)
+        return web.json_response({"ok": True, "n": got, "left": leftovers(self.db, got),
+                                  "message": f"删好了：{got.get('qq_group_messages', 0)} 条聊天、{got.get('qq_facts', 0)} 件事，还有画像、约定、图和文件"})
 
     async def person_refresh(self, req):
         d = await self._json(req)
@@ -1391,12 +1387,7 @@ class GroupHome:
             sid = int(d.get("id"))
         except (TypeError, ValueError):
             return web.json_response({"ok": False, "error": "参数不对"}, status=400)
-        if d.get("status") in ("new", "ok", "no"):
-            self.db.conn.execute("UPDATE qq_stickers SET status=? WHERE id=?", (d["status"], sid))
-        for f in ("emotion", "usage"):
-            if f in d:
-                self.db.conn.execute(f"UPDATE qq_stickers SET {f}=? WHERE id=?", (str(d[f] or "").strip()[:30], sid))
-        self.db.conn.commit()
+        self.gc.stickers.edit(sid, str(d.get("status") or ""), **{f: d[f] for f in ("emotion", "usage") if f in d})
         return web.json_response({"ok": True, "message": "改好了"})
 
     async def sticker_file(self, req):
@@ -1420,19 +1411,14 @@ class GroupHome:
         except (TypeError, ValueError):
             return web.json_response({"ok": False, "error": "参数不对"}, status=400)
         if d.get("delete"):
-            mem = getattr(self.gc, "memory", None)
-            if mem is not None and hasattr(mem, "forget_fact"):
-                mem.forget_fact(fid)                       # 24.0 留指纹：以后整理时不会再学回来
-            else:
-                self.db.conn.execute("DELETE FROM qq_facts WHERE id=?", (fid,))
+            self.gc.memory.forget_fact(fid)                # 24.0 留指纹：以后整理时不会再学回来
             msg = "删掉了（以后也不会再记回来）"
         elif d.get("expire"):
-            self.db.conn.execute("UPDATE qq_facts SET t_invalid=? WHERE id=?", (time.time(), fid))
+            self.gc.memory.expire_fact(fid)
             msg = "标成过时了：她不会再当现在的事提"
         else:
-            self.db.conn.execute("UPDATE qq_facts SET t_invalid=NULL WHERE id=?", (fid,))
+            self.gc.memory.expire_fact(fid, False)
             msg = "恢复了"
-        self.db.conn.commit()
         return web.json_response({"ok": True, "message": msg})
 
     async def group_norms(self, req):
@@ -1444,36 +1430,24 @@ class GroupHome:
     async def learned_set(self, req):
         d = await self._json(req)
         kind = d.get("kind")
-        table = {"expression": "qq_expressions", "jargon": "qq_jargon"}.get(kind)
+        lr = self.gc.learner
         try:
             rid = int(d.get("id"))
         except (TypeError, ValueError):
             rid = 0
-        if not table or not rid:
+        if kind not in lr.EDITABLE or not rid:
             return web.json_response({"ok": False, "error": "参数不对"}, status=400)
         if d.get("delete"):
-            self.db.conn.execute(f"DELETE FROM {table} WHERE id=?", (rid,))
-            self.db.conn.commit()
+            lr.remove(kind, rid)
             return web.json_response({"ok": True, "message": "删掉了"})
-        sets, args = [], []
-        if d.get("status") in ("new", "ok", "no"):
-            sets.append("status=?")
-            args.append(d["status"])
-        fields = {"expression": ("situation", "style"), "jargon": ("meaning",)}[kind]
-        for f in fields:
-            if f in d:
-                v = str(d.get(f) or "").strip()[:40]
-                if not v:
-                    return web.json_response({"ok": False, "error": "不能是空的"})
-                sets.append(f"{f}=?")
-                args.append(v)
-        if kind == "jargon" and d.get("status") == "ok":
-            sets.append("is_jargon=1")
-        if not sets:
+        status = d["status"] if d.get("status") in ("new", "ok", "no") else ""
+        fields = {f: str(d.get(f) or "").strip()[:40] for f in lr.EDITABLE[kind][1] if f in d}
+        if not all(fields.values()):
+            return web.json_response({"ok": False, "error": "不能是空的"})
+        if not status and not fields:
             return web.json_response({"ok": False, "error": "没有要改的"})
         try:
-            self.db.conn.execute(f"UPDATE {table} SET {', '.join(sets)}, updated=? WHERE id=?", (*args, time.time(), rid))
-            self.db.conn.commit()
+            lr.edit(kind, rid, status, **fields)
         except Exception as e:  # noqa: BLE001
             return web.json_response({"ok": False, "error": f"没改成：{e}"})
         msg = {"ok": "她会用这条", "no": "她不会再用这条", "new": "交给她自己判断"}.get(d.get("status"), "改好了")
@@ -1770,21 +1744,11 @@ class GroupHome:
         if lore is None:
             return web.json_response({"ok": False, "error": "“群梗词条”在性格开关里关着"})
         if d.get("delete"):
-            row = self.db.conn.execute("SELECT group_id, keys, content FROM qq_lore WHERE id=?", (int(d["id"]),)).fetchone()
-            if row:                                         # 24.0 留指纹：每晚自动加梗时不会再加回来
-                from aigroup.memory.facts import remember_forgotten
-                try:
-                    keys = json.loads(row["keys"] or "[]")
-                except ValueError:
-                    keys = []
-                remember_forgotten(self.db, int(row["group_id"]), "lore", row["content"], keys)
-            self.db.conn.execute("DELETE FROM qq_lore WHERE id=?", (int(d["id"]),))
-            self.db.conn.commit()
+            lore.remove(int(d["id"]))                       # 24.0 留指纹：每晚自动加梗时不会再加回来
             return web.json_response({"ok": True, "message": "删掉了（以后也不会自动加回来）"})
         if d.get("id"):
             if d.get("status") in ("new", "ok", "no"):
-                self.db.conn.execute("UPDATE qq_lore SET status=? WHERE id=?", (d["status"], int(d["id"])))
-                self.db.conn.commit()
+                lore.set_status(int(d["id"]), d["status"])
             return web.json_response({"ok": True, "message": "改好了"})
         gid = self._gid(req, d)
         keys = [k for k in str(d.get("keys") or "").replace("，", ",").replace("、", ",").split(",") if k.strip()]

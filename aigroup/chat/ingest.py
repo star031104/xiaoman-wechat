@@ -7,23 +7,23 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import random
 import re
 import time
-from datetime import datetime
 
 from aigroup.chat.checks import BACKLOG_ASK, QUOTED_CHALLENGE
 from aigroup.chat.plan import BARE_ANSWER
+from aigroup.core import chatlog
+from aigroup.core.chatlog import RECALLED
 from aigroup.core.safety import clean_member_text, clean_name
+from aigroup.memory import facts
 from aigroup.memory.stickers import sticker_key
 from aigroup.onebot import fetch_bytes, flatten
 
 log = logging.getLogger("aigroup.group")
 tlog = logging.getLogger("aigroup.text.group")
 
-RECALLED = "[撤回了一条消息]"            # 42.0 被撤回的消息在她库里只剩这一句（原话不留）
 
 
 def trim_desc(desc: str, limit: int = 180) -> str:
@@ -40,34 +40,6 @@ def trim_desc(desc: str, limit: int = 180) -> str:
 
 
 class IngestMixin:
-    def _record(self, gid: int, uid: int, name: str, text: str, mid=None, role: str = "user",
-                to_her: bool = False, reply_to: int | None = None, ts: float | None = None) -> int:
-        now = float(ts) if ts else time.time()
-        if role == "user" and self.g.get("mask_pii", True):        # 13.0 入库即脱敏（手机号、证件号、卡号、验证码、邮箱）
-            from aigroup.core.safety import mask_pii
-            text = mask_pii(text)
-        cur = self.db.conn.execute(
-            "INSERT INTO qq_group_messages(ts, group_id, user_id, name, role, content, qq_msg_id, to_her, reply_to) "
-            "VALUES (?,?,?,?,?,?,?,?,?)", (now, gid, uid, name, role, text[:500], mid, int(to_her), reply_to))
-        if role == "user":
-            self.db.conn.execute(
-                "INSERT INTO qq_people(user_id, name, msgs, last_seen, since_update) VALUES (?,?,1,?,1) "
-                "ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, msgs=msgs+1, last_seen=excluded.last_seen, "
-                "since_update=since_update+1", (uid, name, now))
-            self.db.conn.execute(
-                "INSERT INTO qq_profiles(user_id, group_id, msgs, since_update, last_seen) VALUES (?,?,1,1,?) "
-                "ON CONFLICT(user_id, group_id) DO UPDATE SET msgs=msgs+1, since_update=since_update+1, "
-                "last_seen=excluded.last_seen", (uid, gid, now))
-            row = self.db.conn.execute("SELECT hours FROM qq_people WHERE user_id=?", (uid,)).fetchone()
-            try:
-                hours = json.loads(row["hours"]) if row and row["hours"] else [0] * 24
-            except ValueError:
-                hours = [0] * 24
-            hours[datetime.fromtimestamp(now, self.cfg.tz).hour] += 1
-            self.db.conn.execute("UPDATE qq_people SET hours=? WHERE user_id=?", (json.dumps(hours), uid))
-        self.db.conn.commit()
-        return int(cur.lastrowid)
-
     def message_recalled(self, gid: int, mid) -> bool:
         """42.0 有人把一条消息撤回了：她库里那条换成“[撤回了一条消息]”，原话不留；从这条话里记下的事作废，
         这条的向量、图的细节删掉；还没回的这一批里把它拿掉——这一批只剩它，就不回了。
@@ -80,22 +52,13 @@ class IngestMixin:
             return False
         rid, now = int(row["id"]), time.time()
         c = self.db.conn
-        c.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (RECALLED, rid))
-        dropped = 0
-        for sql, args in (("DELETE FROM qq_embed WHERE msg_id=?", (rid,)),
-                          ("DELETE FROM qq_images WHERE group_id=? AND msg_row=?", (gid, rid)),
-                          ("DELETE FROM qq_files WHERE group_id=? AND msg_row=?", (gid, rid)),
-                          ("DELETE FROM qq_articles WHERE group_id=? AND msg_row=?", (gid, rid))):
+        chatlog.rewrite(self.db, rid, RECALLED)
+        dropped = facts.drop_message(self.db, gid, rid, now)
+        for tab in ("qq_images", "qq_files", "qq_articles"):
             try:
-                c.execute(sql, args)
+                c.execute(f"DELETE FROM {tab} WHERE group_id=? AND msg_row=?", (gid, rid))
             except Exception:  # noqa: BLE001    这张表这个部署里可能还没有
                 pass
-        try:
-            cur = c.execute("UPDATE qq_facts SET t_invalid=? WHERE group_id=? AND msg_id=? AND (t_invalid IS NULL OR t_invalid>?)",
-                            (now, gid, rid, now))
-            dropped = int(cur.rowcount or 0)
-        except Exception:  # noqa: BLE001
-            pass
         c.commit()
         mem = getattr(self, "memory", None)
         if mem is not None and hasattr(mem, "_idx"):
@@ -167,6 +130,8 @@ class IngestMixin:
                 "SELECT 1 FROM qq_group_messages WHERE group_id=? AND qq_msg_id=? LIMIT 1",
                 (gid, ev.get("message_id"))).fetchone():
             return
+        if ev.get("time") and float(ev["time"]) <= chatlog.wiped_at(self.db, gid, uid):
+            return                                               # 42.1 他删过记录：重启时重放的旧消息不再记进来
         sender = ev.get("sender") or {}
         name = clean_name((sender.get("card") or sender.get("nickname") or str(uid)).strip())
         f = flatten(ev.get("message"), self.ob.self_id, self.names(gid, members=True))
@@ -394,7 +359,7 @@ class IngestMixin:
             uid = int(m.get("user_id") or (m.get("sender") or {}).get("user_id") or 0)
             ts = float(m.get("time") or now)
             sender = m.get("sender") or {}
-            if not uid:
+            if not uid or ts <= chatlog.wiped_at(self.db, gid, uid):    # 42.1 他（或这个群）删过记录：那之前的话不补回来
                 continue
             if self.ob.self_id and uid == self.ob.self_id:           # 她自己（比如手机上用小号说的）
                 f = flatten(m.get("message"), self.ob.self_id, self.names(gid, members=True))

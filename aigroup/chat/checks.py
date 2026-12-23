@@ -394,16 +394,6 @@ class ChecksMixin:
         except Exception as e:  # noqa: BLE001
             log.debug("记检查失败：%s", e)
 
-    def call_name(self, gid: int, uid) -> str:
-        """平时怎么叫他：画像里的“称呼”第一个，没有就用群名片（太长、带符号的不叫）。"""
-        p = self.person(int(uid), gid) or {}
-        call = str((p.get("profile") or {}).get("称呼") or "")
-        call = re.split(r"[；;，,/（(、\s]", call)[0].strip("“”\"' ") if call else ""
-        if not call:
-            from aigroup.core.safety import clean_name
-            call = clean_name(self.names(gid).get(str(uid), ""))
-        return call if 1 < len(call) <= 6 and CJK.fullmatch(call) else ""
-
     # ================= 来源 =================
     def own_sources(self, gid: int) -> str:
         """她自己的事能从哪里来：人设、今天的安排、长出来的自我、她以前在群里说过的（自述账本）。"""
@@ -582,25 +572,6 @@ class ChecksMixin:
                 who = self.names(gid).get(str(c["uid"]), "群友")
                 return f"{who}说过别再提「{c['topic'][:12]}」（{int((now - c['ts']) / 3600)} 小时前）：这几天别再提这件事，换个话题或者不说"
         return ""
-
-    def _name_terms(self, gid: int) -> set[str]:
-        """31.2 群友的名字 / 称呼拆成的两字片段：不算“说的是哪件事”（10-29 19:14 问同一个人两件不相干的事，只撞了他的称呼就被拦）。"""
-        out: set[str] = set()
-        try:
-            names = list(self.names(gid).values())
-            if hasattr(self, "names_of"):
-                for uid in list(self.names(gid).keys()):
-                    try:
-                        names += list(self.names_of(gid, int(uid)))
-                    except (TypeError, ValueError):
-                        pass
-        except Exception:  # noqa: BLE001
-            return out
-        for n in names:
-            for run in CJK.findall(str(n or "")):
-                out |= {run[i:i + 2] for i in range(len(run) - 1)}
-            out |= {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9]{1,11}", str(n or ""))}
-        return out
 
     def _raised_by_them(self, gid: int, terms: set, now: float, target_uid=None, minutes: float = 10) -> bool:
         """31.2 她在回的那个人自己刚提起这件事（10-28 18:37 群友自己说“我可能有面试”，她接一句被当成“再提别提的话题”拦了）。

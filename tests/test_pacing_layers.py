@@ -26,7 +26,7 @@ def test_layers_no_name_clash():
             for k in vars(b):
                 if not k.startswith("__"):
                     own[k].append(b.__name__)
-    assert len([b for b in GroupChat.__mro__ if b.__name__.endswith("Mixin")]) == 38        # 42.0 加 ArticlesMixin；41.0 加 FilesMixin、RecapMixin；40.0 加 DeepMixin；39.0 加 ShadowMixin、OpsMixin；36.2 加 FollowupsMixin，36.3 加 EmpathyMixin，36.6 加 SlipsMixin，38.2 加 VisionMixin，38.3 加 ChooseMixin
+    assert len([b for b in GroupChat.__mro__ if b.__name__.endswith("Mixin")]) == 39        # 42.1 加 CommonMixin（底座）；42.0 加 ArticlesMixin；41.0 加 FilesMixin、RecapMixin；40.0 加 DeepMixin；39.0 加 ShadowMixin、OpsMixin；36.2 加 FollowupsMixin，36.3 加 EmpathyMixin，36.6 加 SlipsMixin，38.2 加 VisionMixin，38.3 加 ChooseMixin
     assert {k: v for k, v in own.items() if len(v) > 1} == {}
 
 
@@ -99,13 +99,13 @@ def test_records_cmd_and_erase(cfg, brain):
     gc.memory.add_fact(GROUP, "阿王在准备考研", speaker=FRIEND, subject=FRIEND, kind="fact", source="self")
     _run(gc, _msg(FRIEND, "阿王", "/我的记录", 3))
     said = ob.sent[-1][1][0]["data"]["text"]
-    assert "2 条聊天" in said and "1 件关于你的事" in said and "/删除我的记录 确认" in said
+    assert "2 条聊天" in said and "1 件和你有关的事" in said and "/删除我的记录 确认" in said
     _run(gc, _msg(FRIEND, "阿王", "/删除我的记录", 4))
     assert "确认" in ob.sent[-1][1][0]["data"]["text"]
     assert gc.member_counts(FRIEND)["messages"] >= 2                # 没确认：不删
     _run(gc, _msg(FRIEND, "阿王", "/删除我的记录 确认", 5))
     assert "删好了" in ob.sent[-1][1][0]["data"]["text"]
-    assert gc.member_counts(FRIEND) == {"messages": 0, "facts": 0, "profile": False, "plans": 0}
+    assert not any(gc.member_counts(FRIEND).values())
     assert gc.member_counts(FRIEND2)["messages"] == 1               # 别人的不动
 
 

@@ -21,6 +21,8 @@ import shutil
 import time
 from urllib.parse import urlparse
 
+from aigroup.core import chatlog
+
 log = logging.getLogger("aigroup.pacing")
 
 MY_RX = re.compile(r"^\s*[/／]\s*我的记录\s*$")
@@ -184,7 +186,7 @@ class PacingMixin:
                 if self.g.get("remember_web", True) and hasattr(self, "learn_link"):
                     self.learn_link(gid, desc)
         if text != old:
-            self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (text[:500], int(it["row"])))
+            chatlog.rewrite(self.db, int(it["row"]), text)
             self.db.conn.commit()
         for v in vids:
             if hasattr(self, "watch_video"):               # 一个一个看：一下子补进来好几条时，同时看会把机器占满
@@ -239,12 +241,12 @@ class PacingMixin:
 
     # ---------------- 群友自己的记录 ----------------
     def member_counts(self, uid: int) -> dict:
-        c = self.db.conn
-        one = lambda sql: int(c.execute(sql, (uid,)).fetchone()[0] or 0)      # noqa: E731
-        return {"messages": one("SELECT COUNT(*) FROM qq_group_messages WHERE user_id=? AND role='user'"),
-                "facts": one("SELECT COUNT(*) FROM qq_facts WHERE subject_id=?"),
-                "profile": bool(one("SELECT COUNT(*) FROM qq_people WHERE user_id=? AND profile!=''")),
-                "plans": one("SELECT COUNT(*) FROM qq_plans WHERE user_id=?")}
+        """她这边有他多少东西：照数据清单数（和“删他的时候会删掉多少”是同一把尺子）。"""
+        from aigroup.memory.forget import count_person
+        n = count_person(self.db, uid)
+        prof = self.db.conn.execute("SELECT COUNT(*) FROM qq_people WHERE user_id=? AND profile!=''", (uid,)).fetchone()[0]
+        return {"messages": n.get("qq_group_messages", 0), "facts": n.get("qq_facts", 0), "profile": bool(prof), "plans": n.get("qq_plans", 0),
+                "images": n.get("qq_images", 0), "files": n.get("qq_files", 0), "articles": n.get("qq_articles", 0)}
 
     async def records_cmd(self, gid: int, uid: int, name: str, text: str, mid=None) -> bool:
         """/我的记录、/删除我的记录 确认：只管发命令的这个人自己的记录。"""
@@ -256,19 +258,18 @@ class PacingMixin:
         self._record(gid, uid, name, text, mid)
         n = self.member_counts(uid)
         if my:
-            reply = (f"{name}：我这边记着你 {n['messages']} 条聊天、{n['facts']} 件关于你的事"
-                     + ("、一段画像" if n["profile"] else "") + (f"、{n['plans']} 个约定" if n["plans"] else "") + "。"
-                     "想全删就发：/删除我的记录 确认")
+            more = [f"{n[k]} {unit}" for k, unit in (("plans", "个约定"), ("images", "张图"), ("files", "个文件"), ("articles", "篇文章")) if n[k]]
+            reply = (f"{name}：我这边记着你 {n['messages']} 条聊天、{n['facts']} 件和你有关的事" + ("、一段画像" if n["profile"] else "")
+                     + "".join(f"、{x}" for x in more) + "。想要一份找管理员导出，想全删就发：/删除我的记录 确认")
         elif not de.group(1):
-            reply = "要删的话发：/删除我的记录 确认（聊天记录、画像、我记的关于你的事都会删掉，删了找不回来）"
+            reply = ("要删的话发：/删除我的记录 确认。你说过的话、发的图和文件、我记的关于你的事都会删，删了找不回来。"
+                     "删不到的有两处：别人说的话、发的图里有你的；备份（自动的过两三周清掉，另存的要管理员手动删）")
         else:
-            from aigroup.memory.forget import forget_person
-            got = await asyncio.to_thread(forget_person, self.db, uid)
-            for attr in ("_tmap", "_hx_cache"):
-                if isinstance(getattr(self, attr, None), dict):
-                    getattr(self, attr).clear()
-            log.info("群 %s：%s 让她删掉自己的记录：%s", gid, name, got)
-            reply = f"删好了，{name}：关于你的聊天记录、画像和记的事都删了（{got.get('qq_group_messages', 0)} 条聊天）"
+            got = await self.erase_member(uid)
+            log.info("群 %s：有人让她删掉自己的记录", gid)
+            # 这句回话自己也会记进聊天记录：不写他的名字
+            reply = (f"删好了：你说过的 {got.get('qq_group_messages', 0)} 条话、发的图和文件、我记的关于你的事都没了。"
+                     "还剩两处：别人说的话、发的图里有你的；备份里的，自动备份过两三周清掉，另存的要管理员手动删")
         from aigroup.onebot import text_seg
         try:
             sid = await self.ob.send_group(gid, [text_seg(reply)], _control=True)

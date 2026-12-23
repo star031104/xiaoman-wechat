@@ -5,6 +5,7 @@
 - 擦边过了的再问一次：门控刚过阈值一点点（p − 阈值 < 0.1）、又没人叫她时，问一下便宜模型（When2Speak：大模型倾向说得太早）。
 - 人卡：在聊的这个人——多熟、在意什么、别碰什么、能不能调侃、今天状态、是不是刚回来、跟他怎么说话管用——合成一张 ≤120 字的卡，
   代替原来分散的“今天的状态 / 谁刚回来 / 相处经验 / 相处说明书”四段。
+- 熟悉度（4.2）：和她说得越多越熟，很久没来往慢慢淡；分五档，写进“群里的人”。
 - 四条硬底线集中成一个检查：隐私（别碰清单）、身份一致（公开是 AI、没有线下生活时不编线下）、不说幕后、安全（对方难受时不损他）。
 """
 from __future__ import annotations
@@ -13,8 +14,32 @@ import asyncio
 import logging
 import re
 import time
+from datetime import datetime, timedelta
 
 log = logging.getLogger("aigroup.group")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS qq_closeness (
+    user_id INTEGER PRIMARY KEY,
+    score REAL NOT NULL DEFAULT 0,
+    updated TEXT NOT NULL DEFAULT ''
+);
+"""
+
+# 熟悉度：分数 → 档位，和每一档该怎么相处（写进“群里的人”）
+TIERS = [(0, "刚认识"), (8, "混熟了"), (20, "挺熟"), (40, "很熟"), (70, "老朋友")]
+TIER_HINT = ("（熟悉度怎么相处：刚认识→客气点、多问两句；混熟了→可以开点小玩笑；挺熟→可以互损接梗；"
+             "很熟→随便损，也会主动关心；老朋友→最随便，也最在意他）")
+OWNER_SCORE = 90.0
+
+
+def tier(score: float) -> str:
+    name = TIERS[0][1]
+    for lo, n in TIERS:
+        if score >= lo:
+            name = n
+    return name
+
 
 # 不说幕后：她自己的“后台”（小屋、标注、门控、提示词……）。群友自己聊代码、服务器不算，只抓“我的 / 关于我的”这类说法
 META = re.compile(r"门控|小屋(里|的|上)|提示词|系统提示|我的(代码|服务器|日志|后台|设定|配置|参数|权重|阈值)|"
@@ -44,7 +69,60 @@ def _loop() -> bool:
 
 
 class SocialMixin:
-    # ---------------- 九问自评记录 ----------------
+    # ---------------- 熟悉度（4.2 和每个人越来越熟；42.1 从 grow.py 挪过来）----------------
+    def closeness(self, uid: int) -> float:
+        if self.owner_id and int(uid) == self.owner_id:
+            return OWNER_SCORE
+        r = self.db.conn.execute("SELECT score FROM qq_closeness WHERE user_id=?", (int(uid),)).fetchone()
+        if r is not None:
+            return float(r["score"])
+        p = self.db.conn.execute("SELECT msgs, mentions FROM qq_people WHERE user_id=?", (int(uid),)).fetchone()
+        if not p:
+            return 0.0
+        return min(45.0, 3 * int(p["mentions"] or 0) + min(int(p["msgs"] or 0), 300) / 10)    # 没算过：按老办法估一个起点
+
+    def closeness_label(self, uid: int) -> str:
+        return tier(self.closeness(uid))
+
+    def update_closeness(self, day: datetime | None = None) -> int:
+        """每晚一次：昨天和她说过话的人熟一点（找她说话最算数，在群里一起聊也算一点）；很久没来往的慢慢淡一点。"""
+        day = day or (self.brain.now() - timedelta(days=1))
+        start = day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        end = start + 86400
+        tag = f"{day:%Y-%m-%d}"
+        rows = self.db.conn.execute(
+            "SELECT user_id, MAX(name) name, COUNT(*) n, SUM(CASE WHEN to_her=1 THEN 1 ELSE 0 END) th "
+            "FROM qq_group_messages WHERE role='user' AND ts>=? AND ts<? GROUP BY user_id", (start, end)).fetchall()
+        seen = set()
+        events = list(self.db.get("qq_close_events") or [])
+        for r in rows:
+            uid = int(r["user_id"])
+            if self.owner_id and uid == self.owner_id:
+                continue
+            seen.add(uid)
+            old = self.closeness(uid)
+            gain = min(6.0, 0.8 * int(r["th"] or 0) + 0.08 * int(r["n"] or 0))
+            new = min(100.0, old + gain * (1.0 - old / 130))           # 越熟涨得越慢
+            self._set_close(uid, new, tag)
+            if tier(new) != tier(old):
+                events.append({"ts": time.time(), "uid": uid, "name": r["name"], "from": tier(old), "to": tier(new)})
+                log.info("和 %s 的熟悉度：%s → %s", r["name"], tier(old), tier(new))
+        for r in self.db.conn.execute("SELECT user_id, score, updated FROM qq_closeness").fetchall():
+            if int(r["user_id"]) in seen or r["updated"] == tag:
+                continue
+            last = self.db.conn.execute("SELECT MAX(ts) t FROM qq_group_messages WHERE user_id=? AND role='user'",
+                                        (r["user_id"],)).fetchone()["t"] or 0
+            if time.time() - float(last) > 14 * 86400:                 # 两周没来往：每天淡一点（不会掉回刚认识以下太多）
+                self._set_close(int(r["user_id"]), max(4.0, float(r["score"]) * 0.99), tag)
+        self.db.set("qq_close_events", events[-60:] or None)
+        self.db.conn.commit()
+        return len(seen)
+
+    def _set_close(self, uid: int, score: float, tag: str):
+        self.db.conn.execute("INSERT INTO qq_closeness(user_id, score, updated) VALUES (?,?,?) "
+                             "ON CONFLICT(user_id) DO UPDATE SET score=excluded.score, updated=excluded.updated",
+                             (uid, round(score, 2), tag))
+
     # ---------------- 等等队列 ----------------
     def _pitch_outcome(self, gid: int, outcome: str, say=None):
         logk = f"qq_pitch_log_{gid}"

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import random
 import time
@@ -108,6 +109,15 @@ async def compare(db, llm, persona, old_body: str, n: int = 8, days: float = 14)
                       "why": str((d or {}).get("why") or "")[:80]})
     return {"n": len(items), **tally, "items": items, "ts": time.time(),
             "old_hash": body_hash(old_body), "new_hash": body_hash(new_body)}
+
+
+SPOT_SCHEMA = """CREATE TABLE IF NOT EXISTS qq_spot (   -- 29.0 每天抽查：你点的对错（代替攒不出样本的自动评测）
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, group_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,            -- say：发出去的话 / meme：查到的梗
+    ref INTEGER NOT NULL,          -- qq_trace.id / qq_jargon.id
+    ok INTEGER NOT NULL,           -- 1 好 / 0 不行 / 2 原本想说的那句更好
+    note TEXT NOT NULL DEFAULT '',
+    UNIQUE(kind, ref))"""
 
 
 class EvalMixin:
@@ -287,3 +297,79 @@ class EvalMixin:
             return {}
         return {**{x: v for x, v in d.items() if x not in (key, "answers")}, key: (d.get(key) or [])[:k]}
 
+    # ---------------- 每天抽查（29.0；42.1 从 meme.py 挪过来）----------------
+    def spot_items(self, gid: int, n_say: int = 5, n_meme: int = 3) -> dict:
+        """29.0 小屋“每天抽查”：最近两天她说过的几句（想说的 / 发出的，带前一句群友的话）、查到的几个梗，没点过的随机抽。"""
+        now = time.time()
+        rows = self.db.conn.execute(
+            "SELECT id, ts, plan, sent FROM qq_trace WHERE group_id=? AND outcome='say' AND ts>? AND id NOT IN "
+            "(SELECT ref FROM qq_spot WHERE kind='say') ORDER BY RANDOM() LIMIT ?", (gid, now - 2 * 86400, n_say)).fetchall()
+        says = []
+        for r in rows:
+            try:
+                plan = json.loads(r["plan"] or "{}")
+                sent = json.loads(r["sent"] or "[]")
+            except ValueError:
+                continue
+            if not sent:
+                continue
+            prev = self.db.conn.execute("SELECT name, content FROM qq_group_messages WHERE group_id=? AND role='user' AND ts<=? "
+                                        "ORDER BY id DESC LIMIT 2", (gid, float(r["ts"]))).fetchall()
+            says.append({"ref": r["id"], "ts": r["ts"], "before": [f"{p['name']}：{str(p['content'] or '')[:80]}" for p in reversed(prev)],
+                         "planned": " / ".join(plan.get("say") or []), "sent": " / ".join(map(str, sent))})
+        memes = [{"ref": r["id"], "term": r["term"], "meaning": r["meaning"], "src": r["src"]} for r in self.db.conn.execute(
+            "SELECT id, term, meaning, src FROM qq_jargon WHERE group_id=? AND src IN ('web', 'web-weekly') AND meaning!='' AND id NOT IN "
+            "(SELECT ref FROM qq_spot WHERE kind='meme') ORDER BY RANDOM() LIMIT ?", (gid, n_meme)).fetchall()]
+        st = {k: {"n": n, "ok": ok} for k, n, ok in self.db.conn.execute(
+            "SELECT kind, COUNT(*), SUM(ok=1) FROM qq_spot WHERE group_id=? AND ts>? GROUP BY kind", (gid, now - 7 * 86400)).fetchall()}
+        better = self.db.conn.execute("SELECT COUNT(*) FROM qq_spot WHERE group_id=? AND kind='say' AND ok=2 AND ts>?",
+                                      (gid, now - 7 * 86400)).fetchone()[0]
+        return {"says": says, "memes": memes, "stats": st, "planned_better": better}
+
+    def spot_answer(self, gid: int, kind: str, ref: int, ok: int, note: str = "") -> bool:
+        if kind not in ("say", "meme") or ok not in (0, 1, 2):
+            return False
+        self.db.conn.execute("INSERT OR REPLACE INTO qq_spot(ts, group_id, kind, ref, ok, note) VALUES (?,?,?,?,?,?)",
+                             (time.time(), gid, kind, int(ref), int(ok), str(note or "")[:200]))
+        if kind == "meme" and ok == 0:              # 梗的意思不对：先不带给她，七天后可以再查
+            self.learner.clear_meaning(gid, int(ref))
+        self.db.conn.commit()
+        return True
+
+    def spot_autotune(self, gid: int) -> list[str]:
+        """30.0 拿一周的抽查结果自动调两个开关（写进这个群的设置，小屋里能看到“已调”，你随时能改回去）：
+        - 查到的梗你点“不对”的超过三成（≥5 条）：读懂时把握要求提到 0.85；少于一成又回到 0.7
+        - 发出去的话你点“原本那句更好”的超过四成（≥10 条）：统一自检先只记录不拦（shadow）；少于一成五又打开
+        一周最多调一次。返回调了什么。"""
+        if not self.gk(gid).get("spot_autotune", True) or not hasattr(self, "gover"):
+            return []
+        key = f"spot_tune_{gid}"
+        if time.time() - float((self.db.get(key) or {}).get("ts", 0) or 0) < 6.5 * 86400:
+            return []
+        d = self.spot_items(gid, 0, 0)["stats"]
+        say, meme = d.get("say") or {}, d.get("meme") or {}
+        better = int(self.db.conn.execute("SELECT COUNT(*) FROM qq_spot WHERE group_id=? AND kind='say' AND ok=2 AND ts>?",
+                                          (gid, time.time() - 7 * 86400)).fetchone()[0])
+        over = dict(self.gover.get(gid) or {})
+        done = []
+        mn, mok = int(meme.get("n") or 0), int(meme.get("ok") or 0)
+        if mn >= 5:
+            bad = 1 - mok / mn
+            want = 0.85 if bad > 0.3 else (0.7 if bad < 0.1 else None)
+            if want is not None and float(self.gk(gid).get("meme_sure", 0.7)) != want:
+                over["meme_sure"] = want
+                done.append(f"梗的意思错 {bad:.0%} → 读懂把握要求 {want}")
+        sn = int(say.get("n") or 0)
+        if sn >= 10:
+            r = better / sn
+            want = "shadow" if r > 0.4 else ("on" if r < 0.15 else None)
+            if want and str(self.gk(gid).get("check_critic", "on")) != want:
+                over["check_critic"] = want
+                done.append(f"“原本那句更好” {r:.0%} → 统一自检 {want}")
+        self.db.set(key, {"ts": time.time(), "done": done})
+        if done:
+            from aigroup.chat.settings import group_key
+            self.gover[gid] = over
+            self.db.set(group_key(gid), over)
+            log.info("群 %s 按抽查自动调了：%s", gid, "；".join(done))
+        return done

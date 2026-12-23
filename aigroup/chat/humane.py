@@ -53,15 +53,6 @@ OPEN_Q = _OpenQ()
 
 class HumaneMixin:
     # ================= 19.1 搭话：别人在接她的话 =================
-    def names_of(self, gid: int, uid: int) -> list[str]:
-        """这个人在群里的名字、外号、称呼（她点名时会用的）。"""
-        out = [str(self.names(gid).get(str(uid)) or "")]
-        p = self.person(int(uid), gid) or {}
-        out += [str(a) for a in p.get("aliases") or []]
-        call = str((p.get("profile") or {}).get("称呼") or "")
-        out += [w for w in re.split(r"[；;，,/、（()）\s]+|大家都这么叫|外号", call) if w]
-        return [w.strip("“”\"' ") for w in dict.fromkeys(out) if len(w.strip("“”\"' ")) >= 2]
-
     def bid_from(self, gid: int, uid: int, text: str, *, at_other: bool = False, reply_other: bool = False,
                  now: float | None = None) -> str:
         """这句是不是在接她的话（“搭话”）：

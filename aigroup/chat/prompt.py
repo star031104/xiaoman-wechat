@@ -13,7 +13,7 @@ from datetime import datetime
 from aigroup.chat.plan import KINDS, lenient_json, strip_label
 from aigroup.core.config import chan_name
 from aigroup.core import rollout
-from aigroup.core.safety import SPOTLIGHT_NOTE, clean_member_text, quote_member
+from aigroup.core.safety import SPOTLIGHT_NOTE
 from aigroup.memory.people import profile_line
 
 log = logging.getLogger("aigroup.group")
@@ -175,45 +175,6 @@ def slim_recall(found: dict, now: float | None = None, days: float = 14, k: int 
 class PromptMixin:
     """GroupChat 里和提示词有关的部分。"""
 
-    def _rows(self, gid: int, n: int):
-        return list(reversed(self.db.conn.execute(
-            "SELECT * FROM qq_group_messages WHERE group_id=? ORDER BY id DESC LIMIT ?", (gid, n)).fetchall()))
-
-    def _rows_chunked(self, gid: int, n: int, chunk: int):
-        """25.0 分块滑窗（B 站《大肥鱼的权利与能力清单》里“滑动硬截断伤缓存”那条）：
-        以前每来一条消息，带给模型的 30 条就整体往后挪一格，聊天记录这段的开头每轮都变，缓存命不中。
-        现在从一个“锚点”开始带，每满 chunk 条才把锚点往后挪一次：实际带 n ~ n+chunk-1 条，相邻几轮开头不变。"""
-        total = int(self.db.conn.execute("SELECT COUNT(*) c FROM qq_group_messages WHERE group_id=?", (gid,)).fetchone()["c"])
-        if total <= n:
-            return self._rows(gid, n)
-        start = ((total - n) // chunk) * chunk
-        return list(self.db.conn.execute("SELECT * FROM qq_group_messages WHERE group_id=? ORDER BY id LIMIT ? OFFSET ?",
-                                         (gid, total - start, start)).fetchall())
-
-    def _speaker_labels(self, gid: int, rows) -> dict[int, str]:
-        """25.0 聊天记录每一行写“称呼（群名片）”：以前只写群名片，她嘴里叫的是称呼，
-        两边对不上，10-26 把 A 说的“正常体温”安到了 B 头上。不叫名字的群不写称呼。"""
-        if not self.gk(gid).get("speaker_call", True) or not hasattr(self, "call_name"):
-            return {}
-        try:
-            if hasattr(self, "names_off") and self.names_off(gid):
-                return {}
-        except Exception:  # noqa: BLE001
-            return {}
-        from aigroup.core.safety import clean_name
-        out: dict[int, str] = {}
-        for r in rows:
-            uid = int(r["user_id"] or 0)
-            if r["role"] != "user" or uid <= 0 or uid in out:
-                continue
-            name = clean_name(r["name"])
-            try:
-                call = self.call_name(gid, uid)
-            except Exception:  # noqa: BLE001
-                call = ""
-            out[uid] = f"{call}（{name}）" if call and call != name and call not in name else name
-        return out
-
     def _tone_bad_ids(self, gid: int, rows) -> set[int]:
         """38.4 18 点复核里打了 ≤2 分、标了八股 / 助手腔 / 交报告 / 说教的她的话（qq_human_score.msg_id）。"""
         ids = [int(r["id"]) for r in rows if r["role"] == "assistant"]
@@ -246,50 +207,12 @@ class PromptMixin:
             return (first[:15] + "……") if first else "（你回了一句）"
         return t
 
-    def transcript(self, gid: int, n: int | None = None, numbered: bool = False, quoted: bool = True) -> str:
-        """群聊记录。numbered：每条前面带编号 #1、#2……（编号 → 消息记在 self._tmap[gid]，大模型说“回 #3”时用）。
-        quoted：群友的话用 ‹ › 包起来（Spotlighting），换行等伪造记录的手段在入库时已经洗掉，这里再洗一遍老数据。"""
-        main = n is None
-        n = n or int(self.gk(gid)["context_messages"])
-        chunk = int(self.gk(gid).get("context_chunk", 15) or 0) if main else 0
-        rows = self._rows_chunked(gid, n, chunk) if chunk > 0 else self._rows(gid, n)
-        label = self._speaker_labels(gid, rows)
-        tone_bad = self._tone_bad_ids(gid, rows) if main and self.gk(gid).get("self_clean", True) else None
-        lines, prev, tmap = [], None, {}
-        now_dt = datetime.fromtimestamp(time.time(), self.cfg.tz)
-        for i, r in enumerate(rows, 1):
-            t = datetime.fromtimestamp(r["ts"], self.cfg.tz)
-            if prev and r["ts"] - prev > 3600:                     # 13.0 隔了一小时以上就写出来（以前是 3 小时）
-                gap = r["ts"] - prev
-                lines.append(f"（……过了 {int(gap / 3600)} 个多小时）" if gap >= 2 * 3600 else "（……过了一个多小时）")
-            prev = r["ts"]
-            stamp = f"{t:%H:%M}" if t.date() == now_dt.date() else f"{t:%m-%d %H:%M}"   # 不是今天的带上日期
-            if r["role"] == "assistant":
-                who, content = "你", r["content"]
-                if tone_bad is not None:
-                    content = self.self_clean(r["content"], int(r["id"]) in tone_bad)
-            else:
-                from aigroup.core.safety import clean_name
-                who = label.get(int(r["user_id"] or 0)) or clean_name(r["name"])
-                content = clean_member_text(r["content"])
-                if quoted:
-                    content = quote_member(content)
-            age = time.time() - float(r["ts"])
-            ago = (f"（{int(age / 3600)} 小时前）" if age >= 2 * 3600 and self.gk(gid).get("check_time_sense", "shadow") != "off"
-                   else "")                                       # 22.0 时间感：几个小时前的话别说成“刚才”
-            if numbered:
-                tmap[i] = {"mid": r["qq_msg_id"], "uid": r["user_id"], "name": r["name"], "role": r["role"],
-                           "last": i == len(rows), "id": r["id"], "ts": r["ts"], "content": r["content"]}
-                lines.append(f"#{i} [{stamp}] {who}：{content}{ago}")
-            else:
-                lines.append(f"[{stamp}] {who}：{content}{ago}")
-        if rows and time.time() - rows[-1]["ts"] > 30 * 60:              # 最后一条已经是一阵子以前的了：别说成“刚才”
-            ago = time.time() - rows[-1]["ts"]
-            lines.append(f"（最后这条是 {int(ago / 3600)} 个多小时以前的了）" if ago >= 3600
-                         else f"（最后这条是 {int(ago / 60)} 分钟以前的了）")
-        if numbered:
-            self._tmap[gid] = tmap
-        return "\n".join(lines)
+    def own_lines(self, gid: int, rows) -> dict[int, str]:
+        """38.4 拼聊天记录时，她自己以前的话给模型看成什么样（chat/common.transcript 来问）：{消息 id: 换成这样}。"""
+        if not self.gk(gid).get("self_clean", True):
+            return {}
+        bad = self._tone_bad_ids(gid, rows)
+        return {int(r["id"]): self.self_clean(r["content"], int(r["id"]) in bad) for r in rows if r["role"] == "assistant"}
 
     def self_notes(self, gid: int) -> str:
         """她在这个群说过的自己的事；再加上在别的群说过的（人是同一个，自己的事要前后一致）——
@@ -478,7 +401,7 @@ class PromptMixin:
                 al = f"（也叫：{'、'.join(p['aliases'])}）" if p.get("aliases") else ""
                 out.append(f"- {p['name']}{al}：{gist}（{p['familiarity']}）")
         if out and hasattr(self, "closeness_label"):
-            from aigroup.chat.grow import TIER_HINT
+            from aigroup.chat.social import TIER_HINT
             out.insert(0, TIER_HINT)
         if any("也叫：" in x for x in out):
             out.insert(0, "（“也叫”后面是大家对这个人的别的叫法——真名、外号；群里说到这些名字，说的就是这个人）")
@@ -491,16 +414,6 @@ class PromptMixin:
         if cap and sum(len(x) + 1 for x in out) > cap and self._allow(f"roster_over_{gid}", 1):
             log.warning("群 %s：“群里的人”只剩详细画像也超了预算（roster_chars=%d）：调小 profile_detail 或调大 roster_chars", gid, cap)
         return "\n".join(out)
-
-    async def group_name(self, gid: int) -> str:
-        st = self._st(gid)
-        if not st.name:
-            try:
-                info = await self.ob.call("get_group_info", group_id=gid)
-                st.name = str(info.get("group_name") or "")
-            except Exception:  # noqa: BLE001
-                st.name = ""
-        return st.name or str(gid)
 
     def recall_block(self, gid: int, query: str, focus: list | None = None) -> str:
         if not self.gk(gid).get("memory_recall", True) or not query.strip():

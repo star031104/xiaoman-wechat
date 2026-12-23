@@ -10,11 +10,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import time
 from datetime import datetime, timedelta
 
+log = logging.getLogger("aigroup.group")
 LEN_BINS = (5, 10, 20, 40)
 FUNC = {
     "我": re.compile(r"我"), "你": re.compile(r"你"), "他": re.compile(r"[他她它]"),
@@ -129,6 +131,12 @@ def run_daily(gc, day: datetime | None = None) -> list[dict]:
         out.append(m)
     hist = hist[-60 * max(1, len(gc.groups)):]
     gc.db.set("metrics_daily", hist)
+    from aigroup.eval import usage
+    for gid in sorted(gc.groups):                          # 42.1 功能台账：每项功能今天为止用过几次
+        try:
+            usage.update(gc.db, gid, gc.cfg.tz)
+        except Exception as e:  # noqa: BLE001
+            log.info("群 %s 功能台账没数成：%s", gid, e)
     base = gc.db.get("metrics_baseline") or {}
     for gid in sorted(gc.groups):
         mine = [h for h in hist if h.get("gid") == gid][-7:]

@@ -6,7 +6,7 @@ from conftest import FRIEND, GROUP, _gc, _msg, _run
 
 
 def test_knowledge_store_and_recall(cfg, brain):
-    from aigroup.net.knowledge import Knowledge
+    from aigroup.memory.knowledge import Knowledge
     k = Knowledge(brain.db)
     kid = k.add(GROUP, "禁忌岛", ["七日世界", "禁忌岛"], "七日世界的新剧本，10月22日上线，海岛 PVE")
     assert kid and k.add(GROUP, "禁忌岛", ["禁忌岛"], "更新过的说法") == kid          # 同一话题覆盖，不重复

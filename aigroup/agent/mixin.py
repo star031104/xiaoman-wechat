@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 from aigroup.agent import prompts as P
 from aigroup.agent.loop import tool_loop
 from aigroup.core import rollout
-from aigroup.core.safety import clean_external
+from aigroup.core.safety import clean_external, material
 
 log = logging.getLogger("aigroup.agent")
 tlog = logging.getLogger("aigroup.trace")
@@ -59,10 +59,11 @@ def format_results(results: list[dict], engine: str) -> str:
         site = r.get("site") or (site_name(host) if host else "")
         auth = r.get("authority")
         # DeepSeek 的 authority 是按整个网站打的（同站每页一样、软文站也可能高），只当“这个网站一般靠不靠谱”的参考
-        cred = f' 网站权威="{["很低", "低", "一般", "高", "很高"][auth]}"' if isinstance(auth, int) and 0 <= auth <= 4 else ""
-        dup = ' 同源="是"' if i in same else ""
-        out.append(f'<资料 来源="{site or host or "未知"}" 日期="{_date_key(r) or "无"}"{cred}{dup}>\n'
-                   f'{clean_external(r.get("title", ""), 200)}\n{clean_external(r.get("snippet", ""))}\n链接：{r.get("url", "")}\n</资料>')
+        more = {"网站权威": ["很低", "低", "一般", "高", "很高"][auth]} if isinstance(auth, int) and 0 <= auth <= 4 else {}
+        if i in same:
+            more["同源"] = "是"
+        out.append(material(f'{str(r.get("title") or "")[:200]}\n{r.get("snippet") or ""}\n链接：{r.get("url", "")}',
+                            来源=site or host or "未知", 日期=_date_key(r) or "无", **more))
     tail = "" if engine in ("Tavily", "DeepSeek", "缓存") else (
         f"\n（这次用的是{engine}，结果没有发布日期：别把它们当成“最近”的事，需要日期就 read_url 打开看）")
     return "\n".join(out) + tail
@@ -403,7 +404,7 @@ def brief_block(goal: str, d: dict, fresh: bool = True, asked: bool = False) -> 
     lines.append(P.BRIEF_HOWTO)
     if asked and fresh and (d.get("answer_points") or d.get("premise")):
         lines.append(P.BRIEF_ASKED)               # 40.0 被叫去查的：查到的要说出来，别缩成一句评语
-    return "\n".join(lines)
+    return clean_external("\n".join(lines))       # 42.1 模型会照抄网页上的字：拿给她看之前再洗一道
 
 
 _ANCHOR_STOP = {"vs", "bo", "bo1", "bo3", "bo5"}
@@ -663,7 +664,7 @@ class AgentMixin:
             elif name == "reminder_list":
                 acts.append(self.remind_list(gid))
             elif name == "reminder_cancel":
-                acts.append(self.remind_cancel(gid, args))
+                acts.append(self.remind_cancel(gid, args, int(asker["user_id"] or 0)))      # 42.1 只有设的人、本人和管理员能取消
         if researches and reports and mentioned:
             # 41.0 追问补查：他追问的是认真查过的那件事，路由又要再查一点 → 报告也给她（没给的话补上），
             # 补查的题目里写明“报告里有的不用再查”——以前这种追问只拿到新查的那一小块，报告里现成的答不上

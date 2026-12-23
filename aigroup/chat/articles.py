@@ -171,12 +171,12 @@ class ArticlesMixin:
         ol = docread.outline(text) if part else []
         if ol:
             lines.append("里面的小标题：" + " / ".join(ol))
-        lines.append(clean_external(shown))
+        lines.append(shown)
         lines.append("这次怎么说：他问什么答什么，带上文章里具体的内容（数字、名字、说法照原文，别自己发挥）；"
                      "这是这篇文章的说法，不等于事实，被问到真假再另说；"
                      + ("上面略过的地方别猜；" if part else "")
                      + "他没问好不好就别评价写得怎么样。文章" + EXTERNAL_NOTE)
-        return "\n".join(lines)
+        return clean_external("\n".join(lines))                   # 标题、小标题、正文一起洗
 
     async def article_look(self, gid: int, mentioned: bool) -> str:
         """有人叫她看文章 / 问她文章里的事 → 读全文（没读过的话）、返回给她的那段资料；没人问返回空。"""

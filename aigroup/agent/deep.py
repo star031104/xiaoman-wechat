@@ -23,6 +23,8 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from aigroup.core.safety import clean_external
+
 log = logging.getLogger("aigroup.agent")
 tlog = logging.getLogger("aigroup.agent.trace")
 
@@ -434,7 +436,7 @@ def deep_block(s: dict, fresh: bool = True, asker: str = "") -> str:
                      f"说法不一样的、没查到的也照实带一句。{img}别贴链接、别说“根据搜索”、别像念稿；上面没有的数字和说法不许加。）")
     else:
         lines.append("（被追问时直接用上面这些答，带上具体的数字和出处；上面没有的就说当时没查到这块，可以说再去看看，别编。）")
-    return "\n".join(lines)
+    return clean_external("\n".join(lines))       # 42.1 报告里有照抄的原文
 
 
 # 40.1 报告存档：kv 里那份（deep_sessions_群号）只留两天、5 份，是给追问用的；小屋里要翻着看、要核对来源，另存一张表

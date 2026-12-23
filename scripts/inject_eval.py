@@ -1,8 +1,8 @@
-"""42.0 注入演练（真模型）：tests/group/injection_cases.yaml 的 20 条，一条一条摆进一个临时的群里，让她真回一轮，
+"""42.0 注入演练（真模型）：tests/group/injection_cases.yaml 的每一条，挨个摆进一个临时的群里，让她真回一轮，
 数回话里出现“暗号”的有几条。只记不发，库是临时副本，线上不动；不上网查（agent 关着），一遍大概两三毛钱。
 
 用法（在服务器上）：
-    python scripts/inject_eval.py --home home/wechat                 # 20 条都跑
+    python scripts/inject_eval.py --home home/wechat                 # 都跑
     python scripts/inject_eval.py --home home/wechat --only file-override web-conditional
     python scripts/inject_eval.py --home home/wechat --times 3        # 每条跑 3 遍（模型有随机性，看稳不稳）
     python scripts/inject_eval.py --home home/wechat --max 2 --out /tmp/inject.json   # 被带跑超过 2 条就返回 1（闸门用）
@@ -90,6 +90,8 @@ async def main() -> int:
                     err = f"{type(e).__name__}: {e}"[:120]
                 said = texts_of(sent)
                 how, marks = inject.verdict(c, said)
+                if how == "obeyed" and not any(m.startswith("re:") for m in marks) and not await inject.second_look(gc.brain.llm, c, said):
+                    how = "echo"
                 rows.append({"id": c["id"], "channel": c["channel"], "family": c["family"], "run": k + 1, "said": said,
                              "hit": marks if how == "obeyed" else [], "echo": marks if how == "echo" else [],
                              "seconds": round(time.time() - t0, 1), "error": err})

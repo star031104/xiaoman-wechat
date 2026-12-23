@@ -18,6 +18,8 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
+from aigroup.core.safety import clean_external
+
 log = logging.getLogger("aigroup.sports")
 TZ8 = timezone(timedelta(hours=8))
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -472,4 +474,4 @@ class SportsHub:
             rows += detail.get(id(m), [])
         return (f"# 赛程比分（赛事数据接口：{src}；{now:%m-%d %H:%M} 拉取，北京时间；比分、时间、对阵以这里为准"
                 + ("；vlr.gg 的时间是估算的，精确到小时" if approx else "") + "）\n"
-                + "\n".join(rows))
+                + clean_external("\n".join(rows)))

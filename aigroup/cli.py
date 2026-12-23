@@ -176,8 +176,10 @@ def _forget(argv: list[str], what: str) -> int:
         print("没删")
         return 1
     n = (forget_group if what == "group" else forget_person)(db, int(key))
-    print("删掉了：" + ("、".join(f"{k} {v} 条" for k, v in n.items() if v) or "（本来就没有）"))
-    print("data/backup/ 里的旧备份没动：要连备份一起清，把那几个文件删掉。")
+    print("删掉了：" + ("、".join(f"{k} {v} 条" for k, v in n.items() if v and not isinstance(v, list)) or "（本来就没有）"))
+    from aigroup.memory.forget import leftovers
+    print("还留着、要你自己处理的：\n" + "\n".join(f"- {x}" for x in leftovers(db, n)))
+    print("她要是正开着：重启一下，她手里攒着的（回忆的索引）才会一起没。")
     return 0
 
 

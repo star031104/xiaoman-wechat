@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+KEEP_EXPORTS = 30
 sys.path.insert(0, str(ROOT))
 
 
@@ -86,6 +87,9 @@ def main():
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         out.with_suffix(".txt").write_text(R.render_text(data), encoding="utf-8")
+        for old in sorted(out.parent.glob("export-*.json"))[:-KEEP_EXPORTS]:      # 42.1 里面是群里的原话，用完就没用了：只留最近这么多次
+            old.with_suffix(".txt").unlink(missing_ok=True)
+            old.unlink()
         print(json.dumps({"file": str(out), "text": str(out.with_suffix(".txt")), "from_id": data["from_id"], "to_id": data["to_id"], "messages": len(data["messages"]),
                           "facts": len(data["facts"]), "more": data["more"]}, ensure_ascii=False))
     elif a.cmd == "apply":

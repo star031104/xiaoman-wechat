@@ -1,4 +1,4 @@
-"""GroupChat 的 34 个 Mixin 按“她怎么过一天”分成 7 层（35.0 起；37.0 把按版本号起名的六个文件改成按功能起名）。
+"""GroupChat 的 Mixin 按“她怎么过一天”分成 7 层，外加一个底座（35.0 起；37.0 把按版本号起名的六个文件改成按功能起名）。
 
   看到   Senses     收消息、补历史、看图看视频听语音、点开链接、刷到的东西、被叫到才打开的文件（ingest、feed、vision、files）
   时机   Timing     攒一批 → 读局面 → 算该不该说 → 冷场冒泡、等等再说、说多了收着
@@ -8,6 +8,7 @@
   关系   Social     群友画像、熟悉度、关系网、像人指标（people、social、insight、humane）
   记忆   Recall     整理印象 / 记的事、带出处的摘要、说话风格、“刚才聊了啥”（digest、episodes、style、recap）
   工具   Tools      联网查资料、研究员、看效果、每周评测、影子对比、运维体检（net、agent、feedback、eval、shadow、ops）
+  底座   Common     读最近的聊天记录、认称呼、记一条消息（common，42.1）：谁都能叫，它不叫别人
 
 37.0 改名对照（只改名字，方法一个没动）：v33 → character、v35 → pacing、v352 → restraint、v36 → room、
 v362 → followups、v363 → empathy；对应的测试 test_v330 / v350 / v352 / v36 / v362 / v363 / v364 / v366 →
@@ -22,6 +23,7 @@ from aigroup.agent.mixin import AgentMixin
 from aigroup.chat.character import CharacterMixin
 from aigroup.chat.checks import ChecksMixin
 from aigroup.chat.choose import ChooseMixin
+from aigroup.chat.common import CommonMixin
 from aigroup.chat.empathy import EmpathyMixin
 from aigroup.chat.feed import FeedMixin
 from aigroup.chat.feedback import FeedbackMixin
@@ -84,6 +86,10 @@ class Recall(DigestMixin, EpisodesMixin, StyleMixin, RecapMixin):
 
 class Tools(NetMixin, AgentMixin, DeepMixin, FeedbackMixin, EvalMixin, ShadowMixin, OpsMixin):
     """工具：联网（net）、研究员（agent）、看效果（feedback）、每周评测（eval）、换模型前的影子对比（shadow）和运维体检（ops）（39.0）。"""
+
+
+class Common(CommonMixin):
+    """底座：读最近的聊天记录、认称呼、记一条消息（common，42.1）。不算一层：每一层都用它。"""
 
 
 LAYERS = (Senses, Timing, Voice, Identity, Social, Recall, Tools)

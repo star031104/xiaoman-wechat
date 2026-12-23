@@ -22,6 +22,7 @@ import time
 from difflib import SequenceMatcher
 
 from aigroup.core.config import chan_name
+from aigroup.core.safety import clean_external
 from aigroup.core.store import ensure_columns
 
 log = logging.getLogger("aigroup.learn")
@@ -212,6 +213,45 @@ class Learner:
         self.db.conn.commit()
         return n
 
+    # ---------------- 别处来改 ----------------
+    def save_meaning(self, gid: int, term: str, meaning: str, src: str, example: str = "", is_meme: bool = True):
+        """查来的梗（26.0）：记下意思；没查清的也记一笔空的，免得反复查。"""
+        now = time.time()
+        row = self.db.conn.execute("SELECT id FROM qq_jargon WHERE group_id=? AND term=?", (gid, term)).fetchone()
+        flag = 2 if (meaning and is_meme) else (0 if meaning else -1)
+        if row:
+            self.db.conn.execute("UPDATE qq_jargon SET meaning=?, src=?, is_jargon=CASE WHEN ?=-1 THEN is_jargon ELSE ? END, "
+                                 "updated=? WHERE id=?", (meaning, src, flag, flag, now, row["id"]))
+        else:
+            ex = json.dumps([example[:80]] if example else [], ensure_ascii=False)
+            self.db.conn.execute("INSERT INTO qq_jargon(group_id, term, count, meaning, examples, is_jargon, src, created, updated) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?)", (gid, term, 1, meaning, ex, flag, src, now, now))
+        self.db.conn.commit()
+
+    def clear_meaning(self, gid: int, jid: int):
+        """抽查说这个梗的意思不对：先不带给她，七天后可以再查。"""
+        self.db.conn.execute("UPDATE qq_jargon SET meaning='', src='web-none', updated=? WHERE id=? AND group_id=?",
+                             (time.time(), int(jid), gid))
+        self.db.conn.commit()
+
+    EDITABLE = {"expression": ("qq_expressions", ("situation", "style")), "jargon": ("qq_jargon", ("meaning",))}
+
+    def remove(self, kind: str, rid: int):
+        self.db.conn.execute(f"DELETE FROM {self.EDITABLE[kind][0]} WHERE id=?", (int(rid),))
+        self.db.conn.commit()
+
+    def edit(self, kind: str, rid: int, status: str = "", **fields):
+        """小屋里 用 / 不用 / 改字。两条改成一模一样的会抛 IntegrityError。"""
+        table, names = self.EDITABLE[kind]
+        sets = {k: v for k, v in fields.items() if k in names}
+        if status:
+            sets["status"] = status
+        if kind == "jargon" and status == "ok":
+            sets["is_jargon"] = 1
+        self.db.conn.execute(f"UPDATE {table} SET {', '.join(f'{k}=?' for k in sets)}, updated=? WHERE id=?",
+                             (*sets.values(), time.time(), int(rid)))
+        self.db.conn.commit()
+
     # ---------------- 用 ----------------
     def expressions_for(self, gid: int, k_top: int = 3, k_rand: int = 3) -> list[dict]:
         rows = [dict(r) for r in self.db.conn.execute(
@@ -290,7 +330,7 @@ class Learner:
         jg = self.jargon_in(gid, recent_text)
         if not jg:
             return ""
-        return ("# 群里的黑话和网络梗（下面的意思是猜的或者查的，仅供理解聊天，不一定对）\n"
-                + "\n".join(f"- {j['term']}：{j['meaning']}" + (
-                    "（不同人用法不一样：" + "；".join(f"{k}用它指{v}" for k, v in j["by"].items()) + "，按在聊的人的意思理解）"
-                    if j.get("by") else "") for j in jg))
+        return clean_external("# 群里的黑话和网络梗（下面的意思是猜的或者查的，仅供理解聊天，不一定对）\n"
+                              + "\n".join(f"- {j['term']}：{j['meaning']}" + (
+                                  "（不同人用法不一样：" + "；".join(f"{k}用它指{v}" for k, v in j["by"].items()) + "，按在聊的人的意思理解）"
+                                  if j.get("by") else "") for j in jg))

@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 import time
 
+from aigroup.core.safety import clean_external
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS qq_ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,7 +153,7 @@ class Ledger:
                          f"有效到 {datetime.fromtimestamp(r['valid_to'], tz):%m-%d %H:%M}）")
         if not lines:
             return ""
-        return "# 你之前查到过的（还有效；数字照这个说，过了有效期的别当真）\n" + "\n".join(lines)
+        return clean_external("# 你之前查到过的（还有效；数字照这个说，过了有效期的别当真）\n" + "\n".join(lines))
 
     def entries(self, gid: int | None = None, limit: int = 100) -> list[dict]:
         q = "SELECT * FROM qq_ledger" + (" WHERE group_id=?" if gid is not None else "") + " ORDER BY id DESC LIMIT ?"

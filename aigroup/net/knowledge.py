@@ -12,31 +12,14 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import time
 
-from aigroup.core.safety import clean_external
-from aigroup.memory.lore import key_hit
+from aigroup.core import chatlog
+from aigroup.core.safety import clean_external, clean_member_text, outside_list
 
 log = logging.getLogger("aigroup.net")
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS qq_knowledge (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id INTEGER NOT NULL,
-    topic TEXT NOT NULL,
-    keys TEXT NOT NULL DEFAULT '[]',
-    summary TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'search',
-    query TEXT NOT NULL DEFAULT '',
-    ts REAL NOT NULL,
-    hits INTEGER NOT NULL DEFAULT 0,
-    last_used REAL NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS qq_knowledge_g ON qq_knowledge(group_id, ts);
-"""
 
 # 看起来是在问一件“可以查到”的事（先用它粗筛，真要不要查再让后台模型判断）
 ASK_RE = re.compile(r"(是什么|是啥|啥是|什么是|是谁|谁是|什么意思|啥意思|讲了什么|讲的什么|讲什么|讲啥|说的是什么|"
@@ -80,104 +63,6 @@ REFLECT_PROMPT = """你是%s。下面是你这一周在群里的经历。用第�
 
 你这一周在群里说过的话（节选）：
 %s"""
-
-
-class Knowledge:
-    def __init__(self, db):
-        self.db = db
-        db.conn.executescript(SCHEMA)
-        db.conn.commit()
-
-    def add(self, gid: int, topic: str, keys: list[str], summary: str, source: str = "search", query: str = "") -> int:
-        topic, summary = (topic or "").strip()[:20], (summary or "").strip()[:160]
-        keys = [k.strip()[:16] for k in keys or [] if isinstance(k, str) and 2 <= len(k.strip()) <= 16][:6]
-        if not topic or not summary:
-            return 0
-        if topic not in keys:
-            keys.insert(0, topic)
-        row = self.db.conn.execute("SELECT id FROM qq_knowledge WHERE group_id=? AND topic=?", (gid, topic)).fetchone()
-        now = time.time()
-        if row:                                        # 同一个话题：用新的覆盖（新闻、版本这类会变）
-            self.db.conn.execute("UPDATE qq_knowledge SET keys=?, summary=?, source=?, query=?, ts=? WHERE id=?",
-                                 (json.dumps(keys, ensure_ascii=False), summary, source, query, now, row["id"]))
-            kid = row["id"]
-        else:
-            kid = self.db.conn.execute(
-                "INSERT INTO qq_knowledge(group_id, topic, keys, summary, source, query, ts) VALUES (?,?,?,?,?,?,?)",
-                (gid, topic, json.dumps(keys, ensure_ascii=False), summary, source, query, now)).lastrowid
-        self.db.conn.commit()
-        return int(kid)
-
-    def entries(self, gid: int, limit: int = 200) -> list[dict]:
-        rows = self.db.conn.execute("SELECT * FROM qq_knowledge WHERE group_id=? ORDER BY ts DESC LIMIT ?",
-                                    (gid, limit)).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            try:
-                d["keys"] = json.loads(d["keys"] or "[]")
-            except ValueError:
-                d["keys"] = []
-            out.append(d)
-        return out
-
-    def update(self, kid: int, summary: str | None = None, topic: str | None = None, keys: list | None = None,
-               source: str | None = None):
-        """改一条（小屋里改、被群友纠正了改）。"""
-        sets, args = [], []
-        if summary is not None:
-            sets.append("summary=?")
-            args.append(str(summary).strip()[:160])
-        if topic is not None and str(topic).strip():
-            sets.append("topic=?")
-            args.append(str(topic).strip()[:20])
-        if keys is not None:
-            ks = [k.strip()[:16] for k in keys if isinstance(k, str) and 2 <= len(k.strip()) <= 16][:6]
-            sets.append("keys=?")
-            args.append(json.dumps(ks, ensure_ascii=False))
-        if source:
-            sets.append("source=?")
-            args.append(source)
-        if not sets:
-            return
-        sets.append("ts=?")
-        args.append(time.time())
-        self.db.conn.execute(f"UPDATE qq_knowledge SET {', '.join(sets)} WHERE id=?", (*args, int(kid)))
-        self.db.conn.commit()
-
-    def delete(self, kid: int):
-        self.db.conn.execute("DELETE FROM qq_knowledge WHERE id=?", (int(kid),))
-        self.db.conn.commit()
-
-    def recall(self, gid: int, text: str, k: int = 3) -> list[dict]:
-        """最近聊天里提到了哪些她知道的事（关键词命中），最多 k 条；命中算一次“用到”。"""
-        if not text:
-            return []
-        hits = [e for e in self.entries(gid) if any(key_hit(x, text) for x in e["keys"])]
-        hits.sort(key=lambda e: (-sum(1 for x in e["keys"] if key_hit(x, text)), -e["ts"]))
-        now = time.time()
-        for e in hits[:k]:
-            if now - float(e["last_used"] or 0) > 600:
-                self.db.conn.execute("UPDATE qq_knowledge SET hits=hits+1, last_used=? WHERE id=?", (now, e["id"]))
-        self.db.conn.commit()
-        return hits[:k]
-
-    def prompt_block(self, gid: int, text: str) -> str:
-        es = self.recall(gid, text)
-        if not es:
-            return ""
-        return "# 你知道的（之前看过、了解过的；聊到了就自然地用，别背出来）\n" + "\n".join(
-            f"- {e['topic']}：{e['summary']}" for e in es)
-
-    def interests_block(self, gid: int, n: int = 6) -> str:
-        """她最近常想起来的东西：变成她的谈资和兴趣（人物慢慢长出来的那一部分）。"""
-        rows = self.db.conn.execute(
-            "SELECT topic, summary FROM qq_knowledge WHERE group_id=? ORDER BY (hits * 2 + (ts > ?)) DESC, ts DESC LIMIT ?",
-            (gid, time.time() - 7 * 86400, n)).fetchall()
-        if not rows:
-            return ""
-        return ("# 你最近在了解、感兴趣的东西（你的谈资，可以偶尔主动聊起，也会影响你的口味）\n"
-                + "、".join(r["topic"] for r in rows))
 
 
 WATCH_MAX = 600.0           # 39.1 看一个视频最多花这么多秒（每一步自己都有时限，这是最后一道）
@@ -228,7 +113,7 @@ class NetMixin:
         if not self.g.get("read_links", True) or getattr(self, "links", None) is None:
             return ""
         try:
-            return await self.links.enrich(text, links)
+            return clean_member_text(await self.links.enrich(text, links), 900)      # 42.1 要写进群友那条消息里的：和他打的字洗得一样
         except Exception as e:  # noqa: BLE001
             log.info("读链接出错：%s", e)
             return ""
@@ -270,7 +155,7 @@ class NetMixin:
         """把搜到的整理成一条“知道的事”存起来。"""
         if getattr(self, "knowledge", None) is None:
             return
-        body = "\n".join(f"- {r['title']}：{r['snippet']}" for r in results[:5])
+        body = outside_list(results, 5)
         try:
             raw = await self.brain.llm.chat([{"role": "user", "content": LEARN_PROMPT % (query, body)}],
                                             role="helper", json_mode=True, max_tokens=200, temperature=0.2,
@@ -358,7 +243,7 @@ class NetMixin:
         text = old[:k] + new + old[k + len(VIDEO_PENDING):]
         if len(text) > 500:                                      # 一条消息最多存 500 字：先把简介去掉，免得结尾被截掉
             text = re.sub(r"，简介：[^\]]*?(?=，你点开)", "", text)
-        self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (text[:500], row["id"]))
+        chatlog.rewrite(self.db, row["id"], text)
         self.db.conn.commit()
         return True
 
@@ -376,7 +261,7 @@ class NetMixin:
             if r["qq_msg_id"] in busy:
                 continue
             new = str(r["content"]).replace(VIDEO_PENDING, "你点开没看成（中途断了），只看到了标题和简介，没看过视频本身")
-            self.db.conn.execute("UPDATE qq_group_messages SET content=? WHERE id=?", (new[:500], r["id"]))
+            chatlog.rewrite(self.db, r["id"], new)
             n += 1
         if n:
             self.db.conn.commit()
@@ -472,7 +357,7 @@ class NetMixin:
         out = "# 群里最近分享的视频（你点开看过了）\n" + "\n".join(
             (f"{v['who']}发的：" if v.get("who") else "") + v["block"] for v in vids[-2:])
         det = self.video_detail(vids, query) if query else ""
-        return out + ("\n\n" + det if det else "")
+        return clean_external(out + ("\n\n" + det if det else ""))          # 标题、简介、弹幕、画面上的字都是外面来的
 
     def _video_hit(self, vids: list, query: str) -> dict | None:
         asks = bool(re.search(r"视频|那段|那里|片段|分钟|开头|结尾|最后|后面|前面|画面|镜头|UP|up主|博主|弹幕|讲了|说了|\d{1,2}[:：]\d{2}", query))

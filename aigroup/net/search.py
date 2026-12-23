@@ -17,6 +17,8 @@ import time
 
 import httpx
 
+from aigroup.core.safety import clean_external, outside_list
+
 log = logging.getLogger("aigroup.search")
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -25,7 +27,8 @@ TAG = re.compile(r"<[^>]+>")
 
 
 def _clean(s: str) -> str:
-    return re.sub(r"\s+", " ", html.unescape(TAG.sub("", s or ""))).strip()
+    """搜索结果里的标题、摘要：去网页标签、压成一行，再过一道清洗——网页里写成 &lt;/资料&gt; 的，还原以后就是假标签。"""
+    return re.sub(r"\s+", " ", clean_external(html.unescape(TAG.sub("", s or "")))).strip()
 
 
 ENGINES = (  # 名字, 首页, 搜索地址, 参数名
@@ -431,6 +434,5 @@ class WebSearch:
     def block(query: str, results: list[dict], k: int = 4) -> str:
         if not results:
             return ""
-        lines = [f"- {r['title']}：{r['snippet']}" for r in results[:k] if r.get("snippet") or r.get("title")]
         return (f"# 你刚在手机上搜了一下「{query}」，看到这些（自然地用，像你自己知道 / 刚看到的；别说“根据搜索结果”，"
-                f"别贴链接，别像百科一样整段念；搜到的对不上就别硬说）\n" + "\n".join(lines))
+                f"别贴链接，别像百科一样整段念；搜到的对不上就别硬说）\n" + outside_list(results, k))

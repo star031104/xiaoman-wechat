@@ -16,6 +16,8 @@ import random
 import re
 import time
 
+from aigroup.core.safety import clean_external
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS qq_lore (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,6 +81,23 @@ class Lore:
                                             int(cooldown), float(prob), source, now, now))
         self.db.conn.commit()
         return int(cur.lastrowid)
+
+    def set_status(self, lid: int, status: str):
+        self.db.conn.execute("UPDATE qq_lore SET status=? WHERE id=?", (status, int(lid)))
+        self.db.conn.commit()
+
+    def remove(self, lid: int):
+        """删一条，留下指纹：每晚自动加梗时不会再加回来（24.0）。"""
+        r = self.db.conn.execute("SELECT group_id, keys, content FROM qq_lore WHERE id=?", (int(lid),)).fetchone()
+        if r:
+            from aigroup.memory.facts import remember_forgotten
+            try:
+                keys = json.loads(r["keys"] or "[]")
+            except ValueError:
+                keys = []
+            remember_forgotten(self.db, int(r["group_id"]), "lore", r["content"], keys)
+        self.db.conn.execute("DELETE FROM qq_lore WHERE id=?", (int(lid),))
+        self.db.conn.commit()
 
     def entries(self, gid: int) -> list[dict]:
         out = []
@@ -149,8 +168,8 @@ class Lore:
         es = self.active(gid, recent_text, skip=stale)
         if not es:
             return ""
-        return ("# 群里的梗（刚聊到的，知道它是什么意思就行；刚提过的别再硬提）\n"
-                + "\n".join(f"- {'/'.join(e['keys'][:3])}：{e['content']}" for e in es))
+        return clean_external("# 群里的梗（刚聊到的，知道它是什么意思就行；刚提过的别再硬提）\n"
+                              + "\n".join(f"- {'/'.join(e['keys'][:3])}：{e['content']}" for e in es))
 
     def sync_auto(self, gid: int, jargon: list[dict], memes: list[tuple[list[str], str]]) -> int:
         n = 0

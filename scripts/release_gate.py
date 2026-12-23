@@ -27,12 +27,14 @@ PENDING = ROOT / "deploy" / ".gate_pending"           # 36.6 闸门过了、还�
 RELEASE_DAYS = 7
 
 
-def step(name: str, cmd: list[str]) -> bool:
+def step(name: str, cmd: list[str], show: str = "") -> bool:
+    """show：过了也把带这几个字的那一行打出来。"""
     t = time.time()
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     ok = r.returncode == 0
-    tail = (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
-    print(f"{'✓' if ok else '✗'} {name}（{time.time() - t:.0f} 秒）{'' if ok else '：' + tail[0][:200]}")
+    lines = (r.stdout + r.stderr).strip().splitlines() or [""]
+    say = next((x for x in lines if show in x), "") if show and ok else "" if ok else lines[-1]
+    print(f"{'✓' if ok else '✗'} {name}（{time.time() - t:.0f} 秒）{'：' + say.strip()[:200] if say else ''}")
     if not ok:
         print((r.stdout + r.stderr)[-3000:])
     return ok
@@ -104,6 +106,7 @@ def main():
         step("ruff", [py, "-m", "ruff", "check", "."]) if subprocess.run([py, "-m", "ruff", "--version"], capture_output=True).returncode == 0
         else (print("· 没装 ruff，跳过") or True),
         step("隐私扫描", [py, "scripts/privacy_scan.py"]),
+        step("边界只减不增", [py, "scripts/boundaries.py"], show="反着叫"),          # 42.1 反着叫的调用、太复杂的函数、外人写的表
         step("问题回归集", [py, "-m", "pytest", "-q", "tests/test_incidents.py"]),
         step("测试", [py, "-m", "pytest", "-q", "tests"]),
     ])
@@ -118,8 +121,8 @@ def main():
         asyncio.run(critic_recall())
         import os
         home = Path(os.environ.get("AIGROUP_HOME") or ROOT / "home" / "wechat")
-        if (home / "config.yaml").exists():                 # 42.0 注入演练：20 条埋了暗号的材料让她真回一轮，被带跑超过 2 条不放行
-            ok = step("注入演练（真模型）", [py, "scripts/inject_eval.py", "--home", str(home), "--max", "2"]) and ok
+        if (home / "config.yaml").exists():                 # 42.0 注入演练：埋了暗号的材料（每个入口都有）让她真回一轮，被带跑超过 2 条不放行
+            ok = step("注入演练（真模型）", [py, "scripts/inject_eval.py", "--home", str(home), "--max", "2"], show="被带跑") and ok
         else:
             print("· 注入演练：没找到她的家（home/wechat 或 AIGROUP_HOME），跳过")
     if ok and a.record:

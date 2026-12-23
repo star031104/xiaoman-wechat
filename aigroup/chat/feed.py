@@ -23,6 +23,8 @@ import math
 import re
 import time
 
+from aigroup.core.safety import clean_external
+
 log = logging.getLogger("aigroup.group")
 REST_AFTER = 2               # 41.0 一个话题连着几次没人接就先放一放
 REST_DAYS = 7                # 放几天
@@ -263,8 +265,8 @@ class FeedMixin:
         rows = self.headlines_rows(gid, n)
         if not rows:
             return ""
-        return ("# 你今天刷到的（真看到的标题，你只看了标题；群里正好聊到相关的可以顺口提一句，没聊到别硬提，标题以外的细节别编）\n"
-                + "\n".join(f"- （{r['when']}{'，' + r['site'] if r['site'] else ''}）{r['title']}" for r in rows))
+        return clean_external("# 你今天刷到的（真看到的标题，你只看了标题；群里正好聊到相关的可以顺口提一句，没聊到别硬提，标题以外的细节别编）\n"
+                              + "\n".join(f"- （{r['when']}{'，' + r['site'] if r['site'] else ''}）{' '.join(r['title'].split())}" for r in rows))
 
     async def feed_refresh(self, gid: int, k: int | None = None) -> int:
         self._feed_init()

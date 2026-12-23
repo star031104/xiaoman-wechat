@@ -354,8 +354,12 @@ body:not(.admin) .side .adm-gt{display:none}
   input.input,textarea{max-width:100%}
   .tools{flex-wrap:wrap;gap:6px}
   #p-llm table td,#p-llm table th{white-space:nowrap}
+  #useTbl{display:table}                                          /* 42.1 功能台账：手机上“怎么触发”收到名字下面 */
+  #useTbl .how,#useTbl .tot{display:none} #useTbl .how2{display:block}
+  #useTbl th,#useTbl td{padding-left:4px;padding-right:4px}
 }
 .groups .gcard{background:var(--surface-2);box-shadow:none}
+@media (min-width:561px){#useTbl .how2{display:none}}
 .qcard{scroll-margin-top:90px}
 #p-learn .grid>.card.qcard{grid-column:span 12}
 .herpart{min-width:0}
@@ -747,6 +751,11 @@ body.on-home .alerts{display:none}
       <div class="card-h"><h3><span data-i="bars"></span>最近 7 天</h3><span class="sp"></span><span class="hint">她的占比超过 25% 标黄；花费和缓存是所有群一起算的</span></div>
       <div class="card-b tblwrap"><table class="cmp" id="trend"></table></div>
     </div>
+    <div class="card c12" id="useCard">
+      <div class="card-h"><h3><span data-i="route"></span>功能台账</h3><span class="sp"></span><span class="hint">每项功能在群里真用过几次；没动静的排在前面</span></div>
+      <div class="card-b"><div class="small mb" id="useSay"></div><div class="tblwrap scrollbox"><table class="cmp" id="useTbl"></table></div>
+        <div class="small muted mt">照库里留下的痕迹数的，每晚记一次。没动静的不删，也不再往里加东西；想试就照“怎么触发”在群里来一下。</div></div>
+    </div>
     <div class="card c12" id="humaneCard">
       <div class="card-h"><h3><span data-i="heart"></span>像不像人（这一周）</h3><span class="sp"></span><span class="hint">该说没说 = 你判“该接”的里她没接的比例；不该说却说 = 你判“不该插”的里她说了的比例（“可接可不接”不算）；搭话 = 别人接她的话</span></div>
       <div class="card-b"><div class="hm" id="humane"></div></div>
@@ -974,7 +983,12 @@ function showQ(q){if(!$(q))q="labCard";QSEL=q;document.querySelectorAll("#qseg b
   document.querySelectorAll("#p-learn .qcard").forEach(c=>c.classList.toggle("qoff",c.id!==q))}
 document.querySelectorAll("#qseg button").forEach(b=>b.onclick=()=>showQ(b.dataset.q));
 function loadLearnQ(){showQ(QSEL);loadAudit();loadLearn().then(()=>loadTodo(true)).catch(()=>{})}
-async function loadData(){await loadState();loadLearn();loadEval()}
+async function loadData(){await loadState();loadLearn();loadEval();loadUsage()}
+async function loadUsage(){if(!S||!S.groups||!S.groups.length)return;const g=LSEL||S.groups[0].id;let u;
+  try{u=await api(`/api/usage?gid=${g}`)}catch(e){$("useTbl").innerHTML='<tr><td class="muted">没取到</td></tr>';return}
+  const rank={"两周没动静":0,"没人用过":1,"刚上线":2,"刚开始记":3,"在用":4},cls={"两周没动静":"warm","没人用过":"wait"};
+  const rows=[...u.rows].sort((a,b)=>rank[a.state]-rank[b.state]||b.recent-a.recent);$("useSay").textContent=u.say;
+  $("useTbl").innerHTML='<tr><th>功能</th><th class="how">怎么触发</th><th class="num">近两周</th><th class="num tot">一共</th><th class="num">最近一次</th></tr>'+rows.map(r=>`<tr><td>${esc(r.name)}${r.state==="在用"?"":` <span class="tag ${cls[r.state]||""}">${esc(r.state)}</span>`}<div class="meta how2">${esc(r.how)}</div>${r.note?`<div class="meta">${esc(r.note)}</div>`:""}</td><td class="muted how">${esc(r.how)}</td><td class="num">${r.recent||"—"}</td><td class="num tot">${r.total||"—"}</td><td class="num">${r.last?esc(r.last.slice(5)):"—"}</td></tr>`).join("")}
 $("refresh").onclick=()=>{menu(false);go(cur)};
 document.addEventListener("click",e=>{const t=e.target.closest("[data-go]");if(t){e.preventDefault();if(t.dataset.q)QSEL=t.dataset.q;go(t.dataset.go,t.dataset.to)}});
 $("brand").onclick=e=>{e.preventDefault();go("home")};
@@ -1404,6 +1418,7 @@ const HINTS={"印象":"一句话总结这个人","称呼":"大家 / 她平时怎
 async function openPerson(uid,gsel){
   let x;try{x=await api("/api/person?uid="+uid)}catch(e){toast("没找到这个人");return}
   const same=DP&&DP.user_id===uid;DP=x;const per=x.per||[],has=g=>per.some(q=>String(q.gid)===String(g));
+  document.querySelectorAll("#drawer .df").forEach(b=>b.hidden=false);
   if(gsel!=null&&has(gsel))DG=String(gsel);
   else if(!same||!has(DG))DG=per.length?String([...per].sort((a,b)=>(b.last_seen||0)-(a.last_seen||0))[0].gid):null;
   const G=per.find(g=>String(g.gid)===DG)||null,pr=G?G.profile:(x.profile||{});
@@ -1454,7 +1469,10 @@ $("dRefresh").onclick=async()=>{if(!DP)return;const b=$("dRefresh");b.disabled=t
   b.disabled=false;b.textContent="让她重新整理"};
 $("dExport").onclick=e=>{if(!DP){e.preventDefault();return}$("dExport").href=`api/person/export?uid=${DP.user_id}`};
 $("dErase").onclick=async()=>{if(!DP||!confirm(`彻底删掉「${DP.name}」的所有记录？聊天记录、画像、她记的关于他的事、约定都会删，删了找不回来。`))return;
-  try{const r=await api("/api/person/erase",{uid:DP.user_id,confirm:true});toast(r.ok?r.message:r.error);if(r.ok){closeDrawer();await loadPeople()}}catch(e){toast("出错了："+e.message)}};
+  try{const r=await api("/api/person/erase",{uid:DP.user_id,confirm:true});if(!r.ok){toast(r.error);return}erased(r);await loadPeople()}catch(e){toast("出错了："+e.message)}};
+/* 42.1 删完不直接关：这台机器删不到的地方列给他看 */
+function erased(r){DP=null;document.querySelectorAll("#drawer .df").forEach(b=>b.hidden=true);$("dAva").textContent="✓";$("dName").textContent="删完了";$("dSub").textContent="";
+  $("dBody").innerHTML=`<p>${esc(r.message)}</p><div class="sec-t">这些地方可能还有他，要你自己看着办</div><ul class="rows">${(r.left||[]).map(x=>`<li><div class="grow">${esc(x)}</div></li>`).join("")}</ul>`}
 $("dForget").onclick=async()=>{const one=!!DP&&(DP.per||[]).length>1;if(!DP||!confirm(`清空她${one?`在「${gname(DG)}」里`:""}对「${DP.name}」的画像？（聊天记录不会删）`))return;
   try{const r=await api("/api/person/forget",{uid:DP.user_id,gid:one?DG:null});toast(r.message);await loadPeople();openPerson(DP.user_id)}catch(e){toast("出错了："+e.message)}};
 

@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 PLAIN = ["/", "/tokens.css", "/api/state", "/api/today", "/api/insight", "/api/weekview", "/api/agent", "/api/turns", "/api/yearly",
          "/api/deep", "/api/humane", "/api/messages", "/api/people", "/api/her", "/api/settings", "/api/logs", "/api/llm",
          "/api/llm/health", "/api/learned", "/api/glossary", "/api/gate", "/api/rules", "/api/checks", "/api/ledger", "/api/feed",
-         "/api/life", "/api/eval", "/api/blind", "/api/spot"]
+         "/api/life", "/api/eval", "/api/blind", "/api/spot", "/api/usage"]
 # 要带参数、或者每打一次会翻到下一条的：这里不打
 NEEDS = ["/avatar/{kind}", "/api/yearly/image", "/api/deep/report", "/api/deep/image", "/api/person", "/api/person/export",
          "/api/person/versions", "/api/sticker", "/api/audit/next", "/api/pairs/next", "/api/label/next", "/api/calib/next",

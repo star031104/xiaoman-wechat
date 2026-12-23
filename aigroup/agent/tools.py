@@ -19,7 +19,7 @@ import operator
 import re
 from urllib.parse import urlparse
 
-from aigroup.core.safety import clean_external
+from aigroup.core.safety import clean_external, material
 
 log = logging.getLogger("aigroup.agent")
 
@@ -385,8 +385,8 @@ class Toolbox:
         if "/" not in p["title"]:
             more += (f"\n（近期比赛、成绩在子页面：read_url {p['url']}/Results 或 {p['url']}/Matches；"
                      f"实时比分、数据看 vlr.gg / hltv.org）")
-        return (f'<资料 来源="Liquipedia（CC-BY-SA）" 日期="无">\n{p["title"]}（{p["url"]}）\n{body}\n</资料>{more}'
-                + (f"\n（别的条目：{others}）" if others else ""))
+        return (material(f'{p["title"]}（{p["url"]}）\n{body}', 来源="Liquipedia（CC-BY-SA）", 日期="无") + more
+                + (f"\n（别的条目：{clean_external(others)}）" if others else ""))
 
     async def t_weather(self, a: dict) -> str:
         w = self.where
@@ -406,12 +406,11 @@ class Toolbox:
             return "（天气没查到，过会儿再试）"
         t, m = wx["today"], wx["tomorrow"]
         if wx.get("stale"):               # 41.0 这次没查到新的，用的是早先查到的：照实写是几小时前的，不报“现在”的温度
-            return (f'<资料 来源="Open-Meteo" 日期="今天（{wx.get("age_h", "几")} 小时前查的，刚才没查到新的）">\n'
-                    f'{city}（{g.get("admin", "")}）：今天 {t["text"]} {t["min"]}~{t["max"]}°C，降水概率 {t["rain"]}%，风 {t["wind"]} km/h；'
-                    f"明天 {m['text']} {m['min']}~{m['max']}°C，降水概率 {m['rain']}%\n</资料>")
-        return (f'<资料 来源="Open-Meteo" 日期="今天">\n{city}（{g.get("admin", "")}）：现在 {wx["now"]}；'
-                f"今天 {t['text']} {t['min']}~{t['max']}°C，降水概率 {t['rain']}%，风 {t['wind']} km/h；"
-                f"明天 {m['text']} {m['min']}~{m['max']}°C，降水概率 {m['rain']}%\n</资料>")
+            when, now = f"今天（{wx.get('age_h', '几')} 小时前查的，刚才没查到新的）", ""
+        else:
+            when, now = "今天", f"现在 {wx['now']}；"
+        return material(f'{city}（{g.get("admin", "")}）：{now}今天 {t["text"]} {t["min"]}~{t["max"]}°C，降水概率 {t["rain"]}%，风 {t["wind"]} km/h；'
+                        f"明天 {m['text']} {m['min']}~{m['max']}°C，降水概率 {m['rain']}%", 来源="Open-Meteo", 日期=when)
 
     async def t_forum(self, a: dict) -> str:
         from aigroup.net.forums import NAMES, SOURCES, format_posts, format_thread
@@ -462,9 +461,10 @@ def format_read(info: dict, url: str, offset: int = 0, find: str = "", links: bo
     if info.get("note"):
         tail += f"\n{info['note']}"
     host = (urlparse(info.get("url") or url).hostname or "").lower()
-    head = f'<资料 来源="{info.get("site") or host}" 日期="{info.get("date") or "无"}" 读法="{info.get("via", "")}">\n'
-    out = head + f"{clean_external(info.get('title', ''), 200)}\n{clean_external(body)}\n</资料>{tail}"
+    out = material(f"{str(info.get('title') or '')[:200]}\n{body}", 来源=info.get("site") or host, 日期=info.get("date") or "无",
+                   读法=info.get("via", "")) + tail
     if links and info.get("links"):
-        out += "\n页面上的链接：\n" + "\n".join(f"[{i}] {x['text']} → {x['url']}" for i, x in enumerate(info["links"][:30], 1))
+        out += "\n页面上的链接：\n" + clean_external("\n".join(f"[{i}] {' '.join(str(x['text']).split())} → {x['url']}"
+                                                          for i, x in enumerate(info["links"][:30], 1)))
     return out
 

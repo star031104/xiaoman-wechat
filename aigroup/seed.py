@@ -25,7 +25,6 @@
 """
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 
@@ -57,6 +56,7 @@ def apply(seed: dict, db, ids, chat_of_name, now: float | None = None) -> dict:
     from aigroup.memory.lore import Lore
     from aigroup.memory.people import PEOPLE_COLUMNS
     from aigroup.memory.people import SCHEMA as PEOPLE_SCHEMA
+    from aigroup.memory.people import write_profile
     now = now or time.time()
     db.conn.executescript(PEOPLE_SCHEMA)
     ensure_columns(db.conn, "qq_people", PEOPLE_COLUMNS)
@@ -95,12 +95,7 @@ def apply(seed: dict, db, ids, chat_of_name, now: float | None = None) -> dict:
                                 ("、".join(dict.fromkeys(str(a).strip() for a in al if str(a).strip())), uid))
             prof = _clean_profile(p.get("profile") or {})
             if prof:
-                js, note = json.dumps(prof, ensure_ascii=False), str(prof.get("印象") or "")[:80]
-                db.conn.execute(
-                    "INSERT INTO qq_profiles(user_id, group_id, profile, note, since_update, updated) VALUES (?,?,?,?,0,?) "
-                    "ON CONFLICT(user_id, group_id) DO UPDATE SET profile=excluded.profile, note=excluded.note, "
-                    "updated=excluded.updated", (uid, gid, js, note, now))
-                db.conn.execute("UPDATE qq_people SET profile=?, note=?, updated=? WHERE user_id=?", (js, note, now, uid))
+                write_profile(db, uid, [gid], prof, now)
             st["people"] += 1
         db.set(f"qq_seeded_{gid}", sorted(seeded))
     db.conn.commit()

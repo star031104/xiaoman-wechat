@@ -16,7 +16,8 @@ import re
 import time
 from datetime import datetime, timedelta
 
-from aigroup.core.safety import looks_like_order
+from aigroup.chat.social import tier
+from aigroup.core.safety import clean_external, looks_like_order, outside_list
 
 log = logging.getLogger("aigroup.group")
 # 33.0 看比赛、熬夜看球、开黑这种娱乐：不记成要事后追问的约定（11-02 复盘：19 次追问里 11 次是比赛，换来“催命鬼”“我求你”）
@@ -24,11 +25,6 @@ FUN_RX = re.compile(r"看.{0,6}(比赛|球|直播|赛|KPL|LPL|S1\d)|熬夜看|�
                     r"(IG|BLG|AG|T1|KPL|LPL|LCK|VCT|S1\d|瓦|王者|LOL).{0,6}(打|vs|VS|对|比赛|赛)")
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS qq_closeness (
-    user_id INTEGER PRIMARY KEY,
-    score REAL NOT NULL DEFAULT 0,
-    updated TEXT NOT NULL DEFAULT ''
-);
 CREATE TABLE IF NOT EXISTS qq_plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     group_id INTEGER NOT NULL,
@@ -44,12 +40,6 @@ CREATE TABLE IF NOT EXISTS qq_plans (
 );
 CREATE INDEX IF NOT EXISTS qq_plans_g ON qq_plans(group_id, status, due);
 """
-
-# 熟悉度：分数 → 档位，和每一档该怎么相处（写进“群里的人”）
-TIERS = [(0, "刚认识"), (8, "混熟了"), (20, "挺熟"), (40, "很熟"), (70, "老朋友")]
-TIER_HINT = ("（熟悉度怎么相处：刚认识→客气点、多问两句；混熟了→可以开点小玩笑；挺熟→可以互损接梗；"
-             "很熟→随便损，也会主动关心；老朋友→最随便，也最在意他）")
-OWNER_SCORE = 90.0
 
 CORRECT_RE = re.compile(r"(不对|错了|不是这样|不是的|搞错|记错|说错|其实是|应该是|明明是|早就|不是吧|瞎说|乱说|胡说|你记反了)")
 
@@ -188,20 +178,13 @@ def share_age(j: dict, res: list[dict], today: datetime, fresh: int) -> int | No
     return age if age <= fresh else None
 
 
-def tier(score: float) -> str:
-    name = TIERS[0][1]
-    for lo, n in TIERS:
-        if score >= lo:
-            name = n
-    return name
-
-
 # 19.0 提醒：tool = 有人当面让她到点提醒（到点就发，不受活跃时段 / 每天次数限制）；digest = 整理时从聊天里看出来的约定
 PLAN_COLUMNS = {"source": "TEXT NOT NULL DEFAULT 'digest'",
                 "tries": "INTEGER NOT NULL DEFAULT 0",
                 "next_try": "REAL NOT NULL DEFAULT 0",
                 "repeat": "TEXT NOT NULL DEFAULT ''",
-                "asker": "TEXT NOT NULL DEFAULT ''"}
+                "asker": "TEXT NOT NULL DEFAULT ''",
+                "asker_uid": "INTEGER"}                    # 42.1 谁让设的（编号）：只有他、被提醒的人和管理员能取消
 REPEATS = ("daily", "weekday", "weekly")
 
 
@@ -239,60 +222,6 @@ class GrowMixin:
         from aigroup.core.store import ensure_columns
         ensure_columns(self.db.conn, "qq_plans", PLAN_COLUMNS)
         self.db.conn.commit()
-
-    # ================= 熟悉度 =================
-    def closeness(self, uid: int) -> float:
-        if self.owner_id and int(uid) == self.owner_id:
-            return OWNER_SCORE
-        r = self.db.conn.execute("SELECT score FROM qq_closeness WHERE user_id=?", (int(uid),)).fetchone()
-        if r is not None:
-            return float(r["score"])
-        p = self.db.conn.execute("SELECT msgs, mentions FROM qq_people WHERE user_id=?", (int(uid),)).fetchone()
-        if not p:
-            return 0.0
-        return min(45.0, 3 * int(p["mentions"] or 0) + min(int(p["msgs"] or 0), 300) / 10)    # 没算过：按老办法估一个起点
-
-    def closeness_label(self, uid: int) -> str:
-        return tier(self.closeness(uid))
-
-    def update_closeness(self, day: datetime | None = None) -> int:
-        """每晚一次：昨天和她说过话的人熟一点（找她说话最算数，在群里一起聊也算一点）；很久没来往的慢慢淡一点。"""
-        day = day or (self.brain.now() - timedelta(days=1))
-        start = day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        end = start + 86400
-        tag = f"{day:%Y-%m-%d}"
-        rows = self.db.conn.execute(
-            "SELECT user_id, MAX(name) name, COUNT(*) n, SUM(CASE WHEN to_her=1 THEN 1 ELSE 0 END) th "
-            "FROM qq_group_messages WHERE role='user' AND ts>=? AND ts<? GROUP BY user_id", (start, end)).fetchall()
-        seen = set()
-        events = list(self.db.get("qq_close_events") or [])
-        for r in rows:
-            uid = int(r["user_id"])
-            if self.owner_id and uid == self.owner_id:
-                continue
-            seen.add(uid)
-            old = self.closeness(uid)
-            gain = min(6.0, 0.8 * int(r["th"] or 0) + 0.08 * int(r["n"] or 0))
-            new = min(100.0, old + gain * (1.0 - old / 130))           # 越熟涨得越慢
-            self._set_close(uid, new, tag)
-            if tier(new) != tier(old):
-                events.append({"ts": time.time(), "uid": uid, "name": r["name"], "from": tier(old), "to": tier(new)})
-                log.info("和 %s 的熟悉度：%s → %s", r["name"], tier(old), tier(new))
-        for r in self.db.conn.execute("SELECT user_id, score, updated FROM qq_closeness").fetchall():
-            if int(r["user_id"]) in seen or r["updated"] == tag:
-                continue
-            last = self.db.conn.execute("SELECT MAX(ts) t FROM qq_group_messages WHERE user_id=? AND role='user'",
-                                        (r["user_id"],)).fetchone()["t"] or 0
-            if time.time() - float(last) > 14 * 86400:                 # 两周没来往：每天淡一点（不会掉回刚认识以下太多）
-                self._set_close(int(r["user_id"]), max(4.0, float(r["score"]) * 0.99), tag)
-        self.db.set("qq_close_events", events[-60:] or None)
-        self.db.conn.commit()
-        return len(seen)
-
-    def _set_close(self, uid: int, score: float, tag: str):
-        self.db.conn.execute("INSERT INTO qq_closeness(user_id, score, updated) VALUES (?,?,?) "
-                             "ON CONFLICT(user_id) DO UPDATE SET score=excluded.score, updated=excluded.updated",
-                             (uid, round(score, 2), tag))
 
     # ================= 说出口的喜好 =================
     def prefs(self) -> dict:
@@ -492,9 +421,9 @@ class GrowMixin:
             if abs(float(r["due"]) - ts) < 600 and (r["what"] in what or what in r["what"]):
                 return f"这个提醒之前已经记过了（编号 {r['id']}，{datetime.fromtimestamp(float(r['due']), self.cfg.tz):%m-%d %H:%M}）"
         pid = self.db.conn.execute(
-            "INSERT INTO qq_plans(group_id, user_id, who, what, due, all_day, kind, created, source, repeat, asker) "
-            "VALUES (?,?,?,?,?,0,'remind',?,'tool',?,?)",
-            (gid, uid, who, what, ts, time.time(), rep, asker_name or "")).lastrowid
+            "INSERT INTO qq_plans(group_id, user_id, who, what, due, all_day, kind, created, source, repeat, asker, asker_uid) "
+            "VALUES (?,?,?,?,?,0,'remind',?,'tool',?,?,?)",
+            (gid, uid, who, what, ts, time.time(), rep, asker_name or "", int(asker_uid or 0) or None)).lastrowid
         self.db.conn.commit()
         rtxt = {"daily": "，每天", "weekday": "，工作日每天", "weekly": "，每周"}.get(rep, "")
         log.info("群 %s：记下提醒 #%s %s 叫%s「%s」%s", gid, pid, f"{due:%m-%d %H:%M}", who, what, rtxt)
@@ -509,27 +438,34 @@ class GrowMixin:
             when = datetime.fromtimestamp(float(p["due"]), self.cfg.tz)
             kind = "提醒" if p["kind"] == "remind" else "过后问"
             out.append(f"#{p['id']} {when:%m-%d %H:%M} {kind}{p['who'] or '大家'}「{p['what']}」"
-                       f"{'（' + p['repeat'] + '）' if p.get('repeat') else ''}")
+                       f"{'（' + p['repeat'] + '）' if p.get('repeat') else ''}"
+                       f"{'（' + p['asker'] + '设的）' if p.get('asker') and p['asker'] != p['who'] else ''}")
         return "待提醒的：" + "；".join(out)
 
-    def remind_cancel(self, gid: int, args: dict) -> str:
-        pid = args.get("id")
-        row = None
-        if pid not in (None, ""):
-            try:
-                row = self.db.conn.execute("SELECT * FROM qq_plans WHERE id=? AND group_id=? AND status='open'",
-                                           (int(pid), gid)).fetchone()
-            except (TypeError, ValueError):
-                row = None
-        if row is None and str(args.get("what") or "").strip():
-            w = str(args["what"]).strip()
-            for r in self.db.conn.execute("SELECT * FROM qq_plans WHERE group_id=? AND status='open' ORDER BY due",
-                                          (gid,)).fetchall():
-                if w in r["what"] or r["what"] in w or len(set(w) & set(r["what"])) >= min(3, len(r["what"])):
-                    row = r
-                    break
-        if row is None:
+    def _may_cancel(self, gid: int, p: dict, uid: int) -> bool:
+        """42.1 谁能取消一条提醒：设的人、被提醒的本人、管理员（AstrBot 的定时任务也是这个规矩：都能看，只有建的人和管理员能删）。
+        从聊天里整理出来的、说的是大家的事，没有谁“设”过：谁说不办了都算。"""
+        if self.is_admin(gid, uid) or (uid and uid in (int(p.get("asker_uid") or 0), int(p["user_id"] or 0))):
+            return True
+        if p["source"] != "tool":
+            return not int(p["user_id"] or 0)
+        return not p.get("asker_uid") and bool(p["asker"]) and p["asker"] in self.names_of(gid, uid)      # 以前设的只记了名字
+
+    def remind_cancel(self, gid: int, args: dict, uid: int) -> str:
+        """uid：谁说要取消的。几条都对得上时，先挑他有权取消的那条。"""
+        rows = [dict(r) for r in self.db.conn.execute("SELECT * FROM qq_plans WHERE group_id=? AND status='open' ORDER BY due", (gid,))]
+        pid, w = str(args.get("id") or "").strip().lstrip("#"), str(args.get("what") or "").strip()
+        hit = [r for r in rows if str(r["id"]) == pid]
+        if not hit and w:
+            hit = [r for r in rows if w in r["what"] or r["what"] in w or len(set(w) & set(r["what"])) >= min(3, len(r["what"]))]
+        if not hit:
             return "没找到要取消的提醒（可以先看一下有哪些）"
+        row = next((r for r in hit if self._may_cancel(gid, r, int(uid or 0))), None)
+        if row is None:
+            r = hit[0]
+            whose = f"是{r['asker']}让你设的" if r["asker"] else f"是{r['who']}自己的事" if r["who"] else "是别人让你设的"
+            log.info("群 %s：有人要取消别人的提醒 #%s，没取消", gid, r["id"])
+            return f"没取消：#{r['id']}「{r['what']}」{whose}，只有设的人、被提醒的本人和管理员能取消。照实告诉他，别说成已经取消了"
         self.set_plan(int(row["id"]), "cancelled")
         log.info("群 %s：取消了提醒 #%s「%s」", gid, row["id"], row["what"])
         return f"取消了提醒 #{row['id']}「{row['what']}」"
@@ -579,9 +515,9 @@ class GrowMixin:
         while nxt < time.time():
             nxt = next_due(nxt, str(p["repeat"]), self.cfg.tz)
         self.db.conn.execute(
-            "INSERT INTO qq_plans(group_id, user_id, who, what, due, all_day, kind, created, source, repeat, asker) "
-            "VALUES (?,?,?,?,?,0,'remind',?,'tool',?,?)",
-            (p["group_id"], p["user_id"], p["who"], p["what"], nxt, time.time(), p["repeat"], p.get("asker") or ""))
+            "INSERT INTO qq_plans(group_id, user_id, who, what, due, all_day, kind, created, source, repeat, asker, asker_uid) "
+            "VALUES (?,?,?,?,?,0,'remind',?,'tool',?,?,?)",
+            (p["group_id"], p["user_id"], p["who"], p["what"], nxt, time.time(), p["repeat"], p.get("asker") or "", p.get("asker_uid")))
         self.db.conn.commit()
 
     async def _fire_tool_reminder(self, gid: int, st, p: dict) -> bool:
@@ -977,8 +913,7 @@ class GrowMixin:
         if not res:
             return False
         known = "\n".join(f"- {e['topic']}：{e['summary']}" for e in (kn.entries(gid, 30) if kn else []))[:1200] or "（没有）"
-        found = "\n".join(f"- {r['title']}：{r['snippet']}" + (f"（发布：{r['date']}）" if r.get("date") else "")
-                          for r in res[:5])
+        found = outside_list(res, 5, dates=True)
         try:
             j = await self.brain.llm.json([{"role": "user", "content": SHARE_JUDGE % (p.name, tstr, known, q, found)}],
                                           default={}, role="helper")
@@ -1008,8 +943,8 @@ class GrowMixin:
         if kn is not None and j.get("summary"):
             kn.add(gid, topic, [topic, *re.split(r"\s+", q)[:3]], str(j["summary"]), "share", q)
         when = ("今天的事" if age == 0 else "昨天的事" if age == 1 else f"{age} 天前（{j.get('when')}）的事")
-        src = str(j.get("source_title") or "").strip()[:80]
-        why = (f"你刚在手机上刷到：{j['gist']}（{when}" + (f"；原标题「{src}」" if src else "") + "）。"
+        src, gist = (" ".join(clean_external(str(j.get(x) or "")).split())[:80] for x in ("source_title", "gist"))      # 模型照抄的原文：也洗一道
+        why = (f"你刚在手机上刷到：{gist}（{when}" + (f"；原标题「{src}」" if src else "") + "）。"
                "觉得群里的人会感兴趣，随手分享一句（像朋友在群里说“诶你们看到没……”），可以带一句自己的看法。"
                f"这是{when}：别说成“刚刚”“开打了”这种正在发生的口气，除非就是今天的事。"
                "只说原文写着的，主语、称号、术语照原文用，别换成意思不一样的说法（比如把队伍的成绩说成像某个选手的称号），拿不准的就别提；"

@@ -29,47 +29,31 @@ import time
 from collections import ChainMap
 
 from aigroup.chat.feedback import SCHEMA as EFFECT_SCHEMA
+from aigroup.chat.feedback import prune_effects
 from aigroup.chat.gate import GateLog, active_weights
 from aigroup.chat.mood import Mood
 from aigroup.chat.plan import NAME_TAIL
+from aigroup.chat.social import SCHEMA as CLOSENESS_SCHEMA
 from aigroup.chat.settings import DEAD_KNOBS, DEFAULTS, GLOBAL_ONLY, KNOBS, group_key
-from aigroup.chat.layers import Identity, Recall, Senses, Social, Timing, Tools, Voice
+from aigroup.chat.layers import Common, Identity, Recall, Senses, Social, Timing, Tools, Voice
 from aigroup.chat.state import GroupState
 from aigroup.chat.trace import Tracer
+from aigroup.core import chatlog
 from aigroup.core.store import ensure_columns
+from aigroup.eval.weekly import SPOT_SCHEMA
 from aigroup.memory.style import SCHEMA as STYLE_SCHEMA
 from aigroup.memory.facts import Memory
 from aigroup.memory.learn import Learner
 from aigroup.memory.lore import Lore
 from aigroup.memory.people import PEOPLE_COLUMNS
 from aigroup.memory.people import SCHEMA as PEOPLE_SCHEMA
+from aigroup.memory.people import split_by_group
 from aigroup.memory.stickers import Stickers
 
 log = logging.getLogger("aigroup.group")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS qq_group_messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts REAL NOT NULL,
-    group_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    name TEXT NOT NULL DEFAULT '',
-    role TEXT NOT NULL,              -- user（群友，包括他）/ assistant（她）
-    content TEXT NOT NULL,
-    qq_msg_id INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_qq_group_messages ON qq_group_messages(group_id, id);
-CREATE INDEX IF NOT EXISTS idx_qq_msg_user ON qq_group_messages(user_id, group_id);
-CREATE INDEX IF NOT EXISTS idx_qq_msg_qqid ON qq_group_messages(group_id, qq_msg_id);
-CREATE INDEX IF NOT EXISTS idx_qq_msg_ts ON qq_group_messages(ts);
-CREATE INDEX IF NOT EXISTS idx_qq_msg_gts ON qq_group_messages(group_id, ts);
-CREATE INDEX IF NOT EXISTS idx_qq_msg_grole ON qq_group_messages(group_id, role, id);
-"""
-MSG_COLUMNS = {"to_her": "INTEGER NOT NULL DEFAULT 0",   # 这条是在叫她（@、回复她、叫名字、戳）
-               "reply_to": "INTEGER"}                    # 引用了哪条消息（QQ 消息 id）
 
-
-class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools):    # 35.0 分层见 aigroup/chat/layers.py
+class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools, Common):    # 35.0 分层见 aigroup/chat/layers.py
     """她在群里的一切：收消息 → 判断要不要说 → 说 → 看效果；空闲时冒泡、整理记忆。
 
     这个类只负责把各部分装起来、放共用的小工具；具体的活在各个 Mixin 里（见文件开头的说明）。
@@ -107,9 +91,9 @@ class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools):    # 35
             if isinstance(o, dict):
                 self.gover[gid] = {k: v for k, v in o.items() if k in KNOBS and k not in GLOBAL_ONLY}
         self.state: dict[int, GroupState] = {}
-        self.db.conn.executescript(SCHEMA + PEOPLE_SCHEMA + EFFECT_SCHEMA + STYLE_SCHEMA)
+        chatlog.setup(self.db.conn)
+        self.db.conn.executescript(PEOPLE_SCHEMA + EFFECT_SCHEMA + STYLE_SCHEMA + CLOSENESS_SCHEMA + SPOT_SCHEMA)
         ensure_columns(self.db.conn, "qq_people", PEOPLE_COLUMNS)
-        ensure_columns(self.db.conn, "qq_group_messages", MSG_COLUMNS)
         self.db.conn.commit()
         self._migrate_20()
         self.gate = GateLog(self.db)
@@ -122,7 +106,7 @@ class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools):    # 35
         self.tracer = Tracer(self.db)
         self.lore = Lore(self.db) if self.g.get("lore", True) else None
         self.mood = Mood(self.db, cfg.tz) if self.g.get("mood", True) else None
-        from aigroup.net.knowledge import Knowledge
+        from aigroup.memory.knowledge import Knowledge
         from aigroup.net.links import LinkReader
         from aigroup.net.search import WebSearch
         self.links = LinkReader(cfg, brain)                 # 读群友发的链接
@@ -167,17 +151,7 @@ class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools):    # 35
     def _migrate_20(self):
         if self.db.get("migr_20"):
             return
-        # 画像按群分开：老的全局画像复制到这个人说过话的每个群
-        rows = self.db.conn.execute("SELECT q.user_id, m.group_id, COUNT(*) n, MAX(m.ts) last FROM qq_people q "
-                                    "JOIN qq_group_messages m ON m.user_id=q.user_id AND m.role='user' "
-                                    "GROUP BY q.user_id, m.group_id").fetchall()
-        for r in rows:
-            q = self.db.conn.execute("SELECT profile, note, since_update FROM qq_people WHERE user_id=?",
-                                     (r["user_id"],)).fetchone()
-            self.db.conn.execute(
-                "INSERT OR IGNORE INTO qq_profiles(user_id, group_id, profile, note, msgs, since_update, last_seen) "
-                "VALUES (?,?,?,?,?,?,?)", (r["user_id"], r["group_id"], q["profile"] or "", q["note"] or "", r["n"],
-                                           q["since_update"] or 0, r["last"]))
+        split_by_group(self.db)                                  # 画像按群分开
         old_self = self.db.get("qq_self_notes")                   # 她自己的事：也按群分开
         if old_self:
             for gid in self.groups:
@@ -201,12 +175,11 @@ class GroupChat(Senses, Timing, Voice, Identity, Social, Recall, Tools):    # 35
                 m = re.search(r"(\d{4}-\d{2}-\d{2})", k)
                 if m and _dt.strptime(m.group(1), "%Y-%m-%d").timestamp() < cutoff:
                     self.db.conn.execute("DELETE FROM kv WHERE k=?", (k,))
-            self.db.conn.execute("DELETE FROM qq_reply_effect WHERE ts<?", (time.time() - 180 * 86400,))
+            prune_effects(self.db)
             keep = int(self.g.get("keep_days", 0) or 0)
             if keep > 0:                                        # 13.0 原始消息只留这么多天（事实和画像不受影响）
-                old = time.time() - keep * 86400
-                self.db.conn.execute("DELETE FROM qq_embed WHERE msg_id IN (SELECT id FROM qq_group_messages WHERE ts<?)", (old,))
-                n_old = self.db.conn.execute("DELETE FROM qq_group_messages WHERE ts<?", (old,)).rowcount
+                from aigroup.memory.forget import drop_old
+                n_old = drop_old(self.db, time.time() - keep * 86400)
                 if n_old:
                     log.info("清掉了 %d 条 %d 天以前的群消息", n_old, keep)
             n_img = self.db.conn.execute("SELECT COUNT(*) FROM kv WHERE k LIKE 'qq_img_%'").fetchone()[0]
