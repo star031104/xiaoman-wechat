@@ -211,7 +211,7 @@ details.raw pre{white-space:pre-wrap;font:var(--fs-sm)/1.85 var(--font);border-l
 .hm{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:26px 36px} .hm .stat .v,.gate3 .stat .v{font-size:32px;white-space:normal;overflow-wrap:anywhere}
 .gate3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 36px}
 .minis{display:grid;grid-template-columns:repeat(auto-fill,minmax(142px,1fr));gap:22px 28px}
-.minis>div{min-width:0} .minis b{display:block;font:600 22px/1.35 var(--song);overflow-wrap:anywhere} .minis span{font-size:var(--fs-micro);color:var(--ink-3);display:block;line-height:1.5}
+.minis>div{min-width:0} .minis b{display:block;font:600 22px/1.35 var(--song);overflow-wrap:anywhere} .minis span{font-size:var(--fs-micro);color:var(--ink-3);display:block;line-height:1.5;overflow-wrap:anywhere}
 
 /* ============ 列表、表格 ============ */
 .rows{list-style:none;margin:0;padding:0}

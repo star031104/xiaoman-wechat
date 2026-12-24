@@ -44,7 +44,7 @@ mark{background:rgba(255,200,120,.32);color:inherit;border-radius:3px;padding:0 
 #homeMore{padding-top:46px}
 .part+.part{margin-top:92px} .part2{margin-top:64px}
 .part h2,.part2 h2{font-weight:600;font-size:32px;letter-spacing:.04em;line-height:1.35} .part-h{display:flex;align-items:center;gap:20px} .part-h .sp{flex:1} .sub{margin:6px 0 0;color:var(--ink-2)}
-.tl{position:relative;height:calc(148px + 70px*var(--rows,1));margin:26px 0 34px}
+.tl{position:relative;height:218px;margin:26px 0 34px}
 .tl .ln{position:absolute;left:0;right:0;top:84px;height:1px;background:linear-gradient(90deg,transparent,var(--line-2) 4%,var(--line-2) 96%,transparent)}
 .lamp{position:absolute;top:84px;width:0;height:0}
 .lamp::before{content:"";position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:#FFE2AE;box-shadow:0 0 calc(10px + 34px*var(--n)) calc(2px + 9px*var(--n)) rgba(255,180,84,calc(.28 + .5*var(--n)));transform:scale(calc(.45 + .75*var(--n)))}
@@ -52,7 +52,7 @@ mark{background:rgba(255,200,120,.32);color:inherit;border-radius:3px;padding:0 
 .tl .sp{position:absolute;top:26px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:#fff;box-shadow:0 0 10px 3px rgba(255,214,140,.9)}
 .tl .sp::after{content:"";position:absolute;left:2px;top:5px;width:1px;height:46px;background:linear-gradient(rgba(255,214,140,.8),rgba(255,214,140,.05))}
 .tl .now{position:absolute;top:-6px;transform:translateX(-50%);font:600 15px/1 var(--song);color:var(--accent)}
-.tl p{position:absolute;margin:0;top:calc(146px + 70px*var(--row,0));font-size:14px;line-height:1.55;color:var(--ink-2)} .tl p time{display:block;font:600 16px/1.5 var(--song);color:var(--ink)} .tl p.on,.tl p.on time{color:var(--accent)} .tl p.past{color:var(--ink-3)} .tl p.past time{color:var(--ink-3)}
+.tl p{position:absolute;margin:0;top:146px;font-size:14px;line-height:1.55;color:var(--ink-2)} .tl p time{display:block;font:600 16px/1.5 var(--song);color:var(--ink)} .tl p.on,.tl p.on time{color:var(--accent)} .tl p.past{color:var(--ink-3)} .tl p.past time{color:var(--ink-3)}
 .two{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:64px clamp(40px,7vw,110px);align-items:start}
 .big{font:300 120px/1.1 var(--song);letter-spacing:-.02em;display:flex;align-items:baseline;gap:22px;margin:6px 0 14px -5px;flex-wrap:wrap} .big small{font:400 15px/1.5 var(--font);letter-spacing:0;color:var(--ink-2)}
 .qs{list-style:none;margin:0;padding:0} .qs li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 24px;padding:15px 0;border-top:1px solid var(--line);overflow-wrap:anywhere} .qs q{quotes:none;text-wrap:balance;font:600 19px/1.6 var(--song)} .qs b{grid-column:2;grid-row:1/span 2;align-self:center;font:600 24px/1 var(--song);color:var(--accent)}
@@ -169,7 +169,8 @@ mark{background:rgba(255,200,120,.32);color:inherit;border-radius:3px;padding:0 
   .inp{gap:12px;flex-wrap:wrap} .inp .input{flex:1 1 200px} .inp .txt{order:3;min-height:34px;font-size:14.5px} .inp .btn{padding:0 20px}
   .ptools .seg{gap:0 15px} .pcard{padding:18px 0 16px} .pcard .nmt{font-size:24px} .pcard .ft{flex-wrap:wrap;gap:4px 18px} .pcard .kvs{flex:1 1 100%} .pcard .kvs.e{display:none} .pcard .pn{flex:1}
   .herhead{grid-template-columns:minmax(0,1fr);gap:18px;min-height:0;margin-bottom:22px} .moon{order:-1;width:min(62vw,270px);margin:10px auto 4px} .hername{font-size:92px} .hername.plain{font-size:52px} .hermood{font-size:22px;margin-top:14px} .wrap>.subnav{margin-bottom:22px} .tabs1 button{font-size:16px}
-  .todo{padding:80px 18px 24px;min-height:calc(100svh - 58px)} .qseg{gap:0 16px} body[data-q=audit][data-page=learn] #veil::before{background:linear-gradient(0deg,rgba(5,9,26,.94) 0,rgba(5,9,26,.88) 50%,rgba(5,9,26,.16) 74%,rgba(5,9,26,.5) 100%)} #auditCard{max-width:none;justify-content:flex-end;padding-top:25vh} .tcard dl{margin:4px 0 10px} .tcard dl div{font-size:15px;line-height:1.65} .tcard h1{font-size:calc(clamp(26px,6.6vw,38px)*var(--k))} .rv{margin-top:8px} .rv span{margin-top:6px} .rv em{font-size:19px} .pick{gap:8px;margin-top:18px} .pick button{padding:0 17px 0 14px;min-height:50px;font-size:16px;gap:9px} .left{margin-top:14px}
+  .todo{padding:80px 18px 0;min-height:calc(100svh - 58px)} .todo .subnav{margin:0 -18px 6px;padding:0 18px;overflow-x:auto;scrollbar-width:none} .todo .subnav::-webkit-scrollbar{display:none} .qseg{gap:0 16px;flex-wrap:nowrap;white-space:nowrap;padding-right:18px}
+  body[data-q=audit][data-page=learn] #veil::before{background:linear-gradient(0deg,rgba(5,9,26,.94) 0,rgba(5,9,26,.88) calc(var(--tt,50%)*.7),rgba(5,9,26,.74) var(--tt,50%),rgba(5,9,26,.16) calc(var(--tt,50%) + 22%),rgba(5,9,26,.5) 100%)} #auditCard{max-width:none;justify-content:flex-end;padding:0 0 14px} .tcard dl{margin:4px 0 10px} .tcard dl div{font-size:15px;line-height:1.65} .tcard h1{font-size:calc(clamp(26px,6.6vw,38px)*var(--k))} .rv{margin-top:8px} .rv span{margin-top:6px} .rv em{font-size:19px} .pick{gap:8px;margin:8px -18px 0;padding:12px 18px 10px;position:sticky;bottom:calc(56px + env(safe-area-inset-bottom));background:linear-gradient(rgba(5,9,26,0),rgba(5,9,26,.9) 30%,rgba(5,9,26,.9) 82%,rgba(5,9,26,0))} .pick button{padding:0 17px 0 14px;min-height:50px;font-size:16px;gap:9px} .left{margin-top:14px}
   .ringpg{min-height:0;height:auto;padding:84px 0 8px} .ringtxt{position:static;width:auto;padding:0 var(--px)} .ringtxt h1{font-size:30px} .ringtxt .sub{font-size:14.5px;line-height:1.75;margin-top:6px} .rtip{margin-top:12px;padding-top:12px;font-size:16px} .rtip b{font-size:21px} .ring{position:static;display:block;width:100%;height:min(108vw,560px)}
   .pf{grid-template-columns:minmax(0,1fr)} .pf .full{grid-column:span 1} .drawer .minis{grid-template-columns:repeat(2,minmax(0,1fr))} .drawer .df.dpriv>.meta:last-child{display:none}
   .setpg{padding-top:20px} .kgroup .sec-t{font-size:21px;margin-top:34px} .logbox{height:60vh;padding:14px} input.input,textarea.input,select.input{max-width:100%} .wkbar:nth-last-child(n+9){display:none!important}
@@ -747,7 +748,7 @@ function showHer(h){HERSEG=h;document.querySelectorAll("#herSeg button").forEach
 document.querySelectorAll("#herSeg button").forEach(b=>b.onclick=()=>showHer(b.dataset.h));
 function loadHerAll(){loadLife();showHer(HERSEG)}
 /* 待办：一次只看一件 */
-function showQ(q){if(!$(q))q="labCard";QSEL=q;document.querySelectorAll("#qseg button").forEach(b=>b.classList.toggle("on",b.dataset.q===q));
+function showQ(q){if(!$(q))q="labCard";QSEL=q;document.querySelectorAll("#qseg button").forEach(b=>{b.classList.toggle("on",b.dataset.q===q);if(b.dataset.q===q&&innerWidth<=760&&b.offsetWidth)b.scrollIntoView({inline:"center",block:"nearest"})});
   document.querySelectorAll("#p-learn .qcard").forEach(c=>c.classList.toggle("qoff",c.id!==q));document.body.dataset.q=q==="auditCard"?"audit":""}
 document.querySelectorAll("#qseg button").forEach(b=>b.onclick=()=>showQ(b.dataset.q));
 function loadLearnQ(){showQ(QSEL);loadAudit();loadLearn().then(()=>loadTodo(true)).catch(()=>{})}
@@ -816,7 +817,7 @@ async function loadState(){
   try{S=await api("/api/state")}catch(e){$("sub").textContent="连不上：服务没在运行？";$("st").className="st off";return}
   const p=S.persona,name=p.name||"小屋";document.title=`${name} · 小屋`;try{localStorage.setItem("xwname",name)}catch(e){}
   $("name").textContent=name;$("brand").classList.toggle("plain",![...name].every(c=>BRUSH.includes(c)));
-  const CHN=S.channel==="wechat"?"微信":"QQ",W=S.wechat||{},off=!S.qq.ready||(S.channel==="wechat"&&W.not_logged_in),act=noTime(S.activity);
+  const CHN=S.channel==="wechat"?"微信":"QQ",W=S.wechat||{},off=!S.qq.ready||(S.channel==="wechat"&&W.not_logged_in),act=[...noTime(S.activity).split(/[，。；,;]/)[0]].slice(0,20).join("");      // 正在干嘛只取第一截
   $("st").className="st"+(off?" off":S.quiet?" sleep":"");
   $("sub").textContent=off?(W.not_logged_in?CHN+"掉登录了":CHN+"没接上"):S.quiet?"睡着了":"在线，"+(act?(/^[在去和跟给把想要准正]/.test(act)?act:"在"+act):S.busy?"在忙":"在群里待着");
   if(Tree){Tree.awake(!off&&!S.quiet);paintTerm(Tree.i,Math.round(Tree.i)%24)}
@@ -834,7 +835,7 @@ function paintPills(CHN,W){const p=[],ok=[],add=(t,tip)=>p.push(`<div class="not
   if(W.stats){if(W.stats.send_fail)add(`这小时有 <b>${W.stats.send_fail}</b> 条没发出去`,W.last_error);ok.push(["这小时发了",`${W.hour_sends||0} / ${W.max_per_hour||"?"}`])}
   if(W.missing_keys&&W.missing_keys.length)add(`有 ${W.missing_keys.length} 个库没拿到密钥`,"python run.py wxkeys --deep");
   $("pills").innerHTML=p.join("");
-  if(S.qq.ready)ok.unshift([`${CHN} 账号`,`${S.qq.nick||CHN} ${S.qq.self_id||""}`]);if(S.quiet_hours)ok.push(["免打扰",S.quiet_hours]);if(S.active_hours)ok.push(["冒泡时段",S.active_hours]);ok.push(["已运行",dur(S.uptime)]);
+  if(S.qq.ready)ok.unshift([`${CHN}账号 ${S.qq.self_id||""}`.trim(),S.qq.nick||CHN]);if(S.quiet_hours)ok.push(["免打扰",S.quiet_hours]);if(S.active_hours)ok.push(["冒泡时段",S.active_hours]);ok.push(["已运行",dur(S.uptime)]);
   const k=S.kpi;$("kpiMore").innerHTML=[["认识的人",`${k.people}`],["有画像",`${k.profiled}`+(multi()&&k.both_groups?` · ${k.both_groups} 个在不止一个群`:"")],["大模型调用",`${k.llm_calls}`+(k.llm_limited?` · 限流 ${k.llm_limited}`:"")],...ok]
     .map(([a,b])=>`<div><b>${esc(b)}</b><span>${esc(a)}</span></div>`).join("")}
 /* 她最近说的一句：跳过表情包和图片；按标点分成一小截一小截，换行落在标点后面；太长就缩小字号，不去碰上面的节气 */
@@ -849,15 +850,18 @@ function paintSaid(){const L=S.recent_her||[],r=L.find(x=>isTalk(talkOf(x.conten
   SAIDTS=r.ts;if(Tree)Tree.gust(1.6);$("say").classList.add("out");setTimeout(()=>{put();$("say").classList.remove("out")},380)}      // 她又说了一句：起一阵风，换上新的
 function fitSaid(){const h=$("saidText"),t=$("termDay"),say=$("say");if(cur!=="home"||!h.offsetHeight)return;
   const n=h.textContent.length;for(const k of [1,.86,.74,.64,.56].filter(k=>n>60?k<.7:n>36?k<.8:1)){h.style.setProperty("--k",k);if(say.getBoundingClientRect().top>=t.getBoundingClientRect().bottom+(innerWidth>760?14:90))break}}
-addEventListener("resize",()=>{fitSaid();if(S)paintDay()});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>fitSaid());
+addEventListener("resize",()=>{fitSaid();if(S)paintDay()});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{fitSaid();if(S)paintDay()});
 /* 她的一天：一条横线，亮的灯是群里有人说话，小点是她开口的时候，下面是她自己排的安排 */
 function paintDay(){if(!S)return;const H=(S.hours||{}).all||[],her=(S.her_at||[]).map(m=>m/60),L=planLines(S.plan).filter(x=>x.a),d=new Date(),now=d.getHours()+d.getMinutes()/60;
   const first=Math.min(...H.map((n,h)=>n?h:24),...L.map(x=>mins(x.a)/60),7.5,now),t0=Math.max(0,Math.floor(first*2)/2-.25),t1=24,W=Math.max(1,$("dayLine").clientWidth),X=h=>(h-t0)/(t1-t0)*100,mx=Math.max(1,...H),wide=innerWidth>760;
-  const ends=[],plan=L.map(x=>{const a=mins(x.a)/60,b=mins(x.b)/60,left=X(a)/100*W;let row=ends.findIndex(e=>left>=e);if(row<0)row=ends.length<3?ends.push(0)-1:ends.indexOf(Math.min(...ends));const w=Math.min(168,W-left);ends[row]=left+w+14;
-    return `<p class="${now>=a&&now<b?"on":now>=b&&b>a?"past":""}" style="left:${X(a).toFixed(2)}%;--row:${row};max-width:${Math.max(110,w)|0}px"><time>${esc(x.a)}</time>${esc(x.t)}</p>`});
-  $("dayLine").style.setProperty("--rows",Math.max(1,ends.length));
+  const ends=[],it=L.map(x=>({x,a:mins(x.a)/60,b:mins(x.b)/60})).map(o=>({...o,left:X(o.a)/100*W}));
+  it.forEach(o=>{let r=ends.findIndex(e=>o.left>=e);if(r<0)r=ends.length<3?ends.push(0)-1:ends.indexOf(Math.min(...ends));o.row=r;ends[r]=o.left+Math.min(168,W-o.left)+14});
+  const plan=it.map((o,i)=>{const nx=it.slice(i+1).find(z=>z.row===o.row),w=Math.min(290,(nx?nx.left-26:W)-o.left);      // 同一排里，到下一件之前的地方都能用
+    return `<p class="${now>=o.a&&now<o.b?"on":now>=o.b&&o.b>o.a?"past":""}" data-r="${o.row}" style="left:${X(o.a).toFixed(2)}%;max-width:${Math.max(110,w)|0}px"><time>${esc(o.x.a)}</time>${esc(o.x.t)}</p>`});
   $("dayLine").innerHTML=`<div class="ln"></div>${H.map((n,h)=>n?`<i class="lamp" style="left:${X(h+.5).toFixed(2)}%;--n:${(n/mx).toFixed(2)}" title="${h} 点，${n} 句"></i>`:"").join("")}${her.map(h=>`<b class="sp" style="left:${X(h).toFixed(2)}%"></b>`).join("")}`+
     `<span class="now" style="left:${Math.min(98,Math.max(2,X(now))).toFixed(2)}%">${pad(d.getHours())}:${pad(d.getMinutes())}</span>${plan.join("")||'<p style="left:0">今天干嘛我还没想好，过几分钟就排好</p>'}`;
+  const T=$("dayLine");T.style.height="";if(wide&&T.clientWidth>1){const P=[...T.querySelectorAll("p[data-r]")],h=[];P.forEach(p=>{const r=+p.dataset.r;h[r]=Math.max(h[r]||0,p.offsetHeight)});      // 一排有几行字就留多高，下一排接着排
+    let y=146;const top=h.map(v=>{const t=y;y+=v+20;return t});P.forEach(p=>{p.style.top=top[+p.dataset.r]+"px"});if(h.length)T.style.height=y+6+"px"}
   $("daySub").textContent=H.some(Boolean)?"亮的灯是群里有人说话，小点是她开口的时候":"今天群里还没人说话"}
 function paintKpis(){const k=S.kpi,DY=S.days||[],yd=DY.length>1?DY[DY.length-2]:null,D2=DY.slice(-14);
   const vs=(now,old,u)=>old==null?"":now>old?`比昨天多 ${now-old} ${u}`:now<old?`比昨天少 ${old-now} ${u}`:"和昨天一样多";
@@ -1877,10 +1881,13 @@ function whenOf(w){const m=/^(\d\d)-(\d\d) (\d\d:\d\d)$/.exec(w||"");if(!m)retur
 function paintAudit(){const st=AST,x=AQ[0],box=$("auditBox"),done=st.done_week||0,quota=st.quota||30;$("auditPick").hidden=!x;
   $("auditStat").textContent=st.n?`一共看过 ${st.n} 句，你和复核一致 ${Math.round(100*st.agree)}%${st.high?`，打高了 ${st.high} 句`:""}${st.low?`，打低了 ${st.low} 句`:""}。`:"";
   if(Tree)Tree.lamps(!ALEFT&&done?Tree.LAMPS:done);
-  if(!x){box.innerHTML=done?`<h1 class="song">一树的灯都亮了</h1><p class="rv">${done>=quota?"这周的 30 句都看完了，周一再来。":"最近 7 天打过分的都看过了，过几天再来。"}</p>`:'<h1 class="song">还没有要看的</h1><p class="rv">她说的话每天傍晚复核打一次分，打过分的才会出现在这里。</p>';$("auditLeft").innerHTML="";return}
+  if(!x){box.innerHTML=done?`<h1 class="song">一树的灯都亮了</h1><p class="rv">${done>=quota?"这周的 30 句都看完了，周一再来。":"最近 7 天打过分的都看过了，过几天再来。"}</p>`:'<h1 class="song">还没有要看的</h1><p class="rv">她说的话每天傍晚复核打一次分，打过分的才会出现在这里。</p>';$("auditLeft").innerHTML="";veilTo();return}
   const L=x.said.length;box.innerHTML=`<p class="when">${esc(whenOf(x.when))}</p><dl>${x.context.map(ctxLine).join("")}</dl><h1 class="song" style="--k:${L>70?.5:L>44?.6:L>28?.74:L>18?.88:1}">${phrase(talkOf(x.said)||x.said)}</h1>
     <p class="rv">复核打了 <b class="${x.score>3?"ok":""}">${x.score}</b> 分${x.tags?"，"+esc(x.tags):""}${x.better?`<span>它觉得这样说更好：</span><em class="song">${esc(x.better)}</em>`:""}</p>`;
-  $("auditLeft").innerHTML=`还有 <b>${ALEFT}</b> 盏没亮`}
+  $("auditLeft").innerHTML=`还有 <b>${ALEFT}</b> 盏没亮`;veilTo()}
+/* 手机上字压在树上：暗下来的那一片到字的上沿为止，树露多少看字有多少 */
+function veilTo(){const b=$("auditBox");if(cur==="learn"&&b.offsetHeight)document.body.style.setProperty("--tt",Math.round(Math.max(30,Math.min(88,(1-(b.getBoundingClientRect().top+scrollY)/innerHeight)*100)))+"%")}
+addEventListener("resize",veilTo);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(veilTo);
 async function judge(v){const x=AQ[0];if(!x||ABUSY)return;ABUSY=true;const box=$("auditBox");
   try{const r=await api("/api/audit/answer",{gid:LSEL||S.groups[0].id,trace:x.trace,verdict:v});AST=r.stats||AST;ALEFT=Math.max(0,ALEFT-1);AQ.shift();if(TODO){TODO.audit=ALEFT;TODO.done=AST.done_week||0;paintTodo()}
     box.classList.add("out");await new Promise(k=>setTimeout(k,360));if(AQ.length||!ALEFT)paintAudit();else await loadAudit();box.classList.remove("out")}
@@ -1893,7 +1900,9 @@ document.addEventListener("keydown",e=>{if(cur!=="learn"||QSEL!=="auditCard"||e.
 let RG=null,RHOV=-1,RGEO=null,RRAF=0,RIN=0;
 async function loadRings(anim){if(!S||!S.groups.length)return;const all=HSEL==="all";
   let d;try{d=await api("/api/rings"+(all?"":`?gid=${HSEL}`))}catch(e){$("ringTip").textContent="没取到";return}
-  RG=d.days;RHOV=-1;const top=RG.reduce((a,b)=>b.msgs>a.msgs?b:a,RG[0]);
+  RG=d.days;RHOV=-1;const hs=(a,b)=>{const s=Math.sin(a*127.1+b*311.7)*43758.5453;return s-Math.floor(s)};
+  RG.forEach((x,k)=>{x.at=x.dots.map(([m],i)=>{let n=0;for(let j=i-1;j>=0&&m-x.dots[j][0]<=3;j--)n++;for(let j=i+1;j<x.dots.length&&x.dots[j][0]-m<=3;j++)n++;      // 前后三分钟里有多少句：越挤散得越开，最多差十来分钟
+    return [m+(hs(i,k)+hs(i+.3,k+9)-1)*Math.min(11,.8+n*.15),.14+.72*hs(i+.5,k+31)]})});const top=RG.reduce((a,b)=>b.msgs>a.msgs?b:a,RG[0]);
   $("ring").setAttribute("aria-label",`最近 ${RG.length} 天每天的消息，画成树的年轮。最厚的一圈是 ${top.day}，${top.msgs} 句。左右键一天一天看`);
   $("wbseg").hidden=!multi();if(multi())mkSeg($("wbseg"),[["all","全部群"],...S.groups.map(g=>[String(g.id),g.name,g.today])],HSEL,v=>{HSEL=v;if(v!=="all")GSEL=+v;paintCharts();loadToday();loadRings()});
   ringTip();if(anim&&!matchMedia("(prefers-reduced-motion:reduce)").matches){RIN=performance.now();ringRun()}else{RIN=0;drawRing(1)}}
@@ -1914,7 +1923,7 @@ function drawRing(g){const cv=$("ring");if(!RG||cur!=="data"||!cv.clientWidth)re
   for(let d=0;d<N&&d<M;d++){const a0=r[d],a1=r[d+1],hot=RHOV===d||(RHOV<0&&d===N-1),n=Math.max(2,Math.round((a1-a0)/3.4));
     if(hot){c.beginPath();for(const [R,dir] of [[a1,1],[a0,-1]])for(let i=0;i<=120;i++){const a=dir*i/120*TAU,k=R*wob(a);c[i?"lineTo":"moveTo"](x+Math.cos(a)*k,y+Math.sin(a)*k)}c.fillStyle="rgba(255,240,200,.55)";c.fill("evenodd")}
     for(let i=1;i<=n;i++){P(a0+(a1-a0)*i/n,1);c.strokeStyle=i===n?"rgba(92,52,28,.78)":`rgba(124,76,42,${.12+.16*i/n})`;c.lineWidth=i===n?1.35:.8;c.stroke()}
-    for(const pass of [0,1])for(const [mi,her] of RG[d].dots){if(her!==pass)continue;const a=mi/1440*TAU-Math.PI/2,rr=(a0+(a1-a0)*(.2+.6*((mi*7.3+d*.37)%1)))*wob(a);c.beginPath();
+    for(const pass of [0,1])for(let i=0;i<RG[d].dots.length;i++){const her=RG[d].dots[i][1];if(her!==pass)continue;const [am,rk]=RG[d].at[i],a=am/1440*TAU-Math.PI/2,rr=(a0+(a1-a0)*rk)*wob(a);c.beginPath();
       if(her){c.fillStyle="#C2281F";c.arc(x+Math.cos(a)*rr,y+Math.sin(a)*rr,(hot?3.6:2.7)*tiny,0,7)}else{c.fillStyle=hot?"rgba(58,30,16,.85)":"rgba(70,38,20,.52)";c.arc(x+Math.cos(a)*rr,y+Math.sin(a)*rr,(hot?2.1:1.45)*tiny,0,7)}c.fill()}}
   if(M>=N){const RR=r[N];for(const [a,l,wd] of [[-.42,.62,.016],[1.02,.40,.011],[2.55,.52,.013],[4.05,.34,.009],[5.05,.27,.008]]){const p=(k,z)=>[x+Math.cos(a+z)*RR*wob(a)*k,y+Math.sin(a+z)*RR*wob(a)*k];c.beginPath();c.moveTo(...p(1,-wd));c.quadraticCurveTo(...p(1-l*.5,.012),...p(1-l,.004));c.quadraticCurveTo(...p(1-l*.5,.022),...p(1,wd));c.closePath();c.fillStyle="rgba(78,42,20,.62)";c.fill()}
     const sh=c.createRadialGradient(x-Rm*.35,y-Rm*.42,Rm*.2,x,y,Rm*1.12);sh.addColorStop(0,"rgba(255,240,210,.20)");sh.addColorStop(.6,"rgba(255,240,210,0)");sh.addColorStop(1,"rgba(60,26,8,.42)");P(RR*1.03);c.fillStyle=sh;c.fill()}
