@@ -1,4 +1,4 @@
-"""17.0 小屋 B 版：共用的 tokens.css、立绘 / 头像路由、只读的关系网和相处经验、性格开关还是 <label>。"""
+"""小屋共用的 tokens.css（44.0 起是「一棵树」那套）、立绘 / 头像路由、只读的关系网和相处经验、性格开关还是 <label>。"""
 import asyncio
 import re
 
@@ -25,7 +25,8 @@ def test_tokens_avatar_insight(cfg, brain):
         async with TestClient(TestServer(home.app())) as c:
             r = await c.get("/tokens.css")
             css = await r.text()
-            assert r.status == 200 and "#B54E1B" in css and 'data-tod="night"' in css
+            assert r.status == 200 and "#FFC878" in css and "[data-tone=win]" not in css      # 冬天就是默认那套（夜里）
+            assert all(f"[data-tone={t}]" in css for t in ("sp", "whe", "sum", "aut"))          # 另外几个季节第一屏各有一套字色
             assert (await c.get("/avatar/portrait")).status == 404           # 还没放图
             av.mkdir(parents=True, exist_ok=True)
             (av / "xiaoman-portrait.webp").write_bytes(b"RIFF0000WEBP")

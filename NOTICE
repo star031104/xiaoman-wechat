@@ -7,3 +7,10 @@ merging WAL frames whose salt matches the WAL header, come from:
 
   wechatauto-replica — https://github.com/Xpercent/wechatauto-replica
   Licensed under the Apache License, Version 2.0
+
+aigroup/web/ui/ ships two subsetted fonts, both under the SIL Open Font License 1.1 (https://openfontlicense.org):
+
+  Noto Serif CJK SC — (c) 2017-2023 Adobe (http://www.adobe.com/)
+  Zhi Mang Xing — Copyright 2018 The ZhiMangXing Project Authors (https://github.com/googlefonts/zhimangxing)
+
+Where the pictures in that folder come from is written in aigroup/web/ui/出处.md.

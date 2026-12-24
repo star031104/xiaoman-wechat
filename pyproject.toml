@@ -13,7 +13,7 @@ version = { attr = "aigroup.__version__" }
 include = ["aigroup*"]
 
 [tool.setuptools.package-data]
-aigroup = ["web/*.html", "web/*.css"]
+aigroup = ["web/*.html", "web/*.css", "web/ui/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

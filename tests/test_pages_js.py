@@ -6,7 +6,7 @@ import subprocess
 import pytest
 from conftest import ROOT
 
-PAGES = ["aigroup/web/page.html"]
+PAGES = [p for p in ("aigroup/web/page.html", "deploy/server/index.html") if (ROOT / p).exists()]       # 公开仓库里没有服务器首页
 
 
 @pytest.mark.parametrize("rel", PAGES)
@@ -19,3 +19,10 @@ def test_page_js_syntax(rel, tmp_path):
         f.write_text(js, encoding="utf-8")
         r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr[:500]
+
+
+def test_scene_js_syntax():
+    if not shutil.which("node"):
+        pytest.skip("没装 node")
+    r = subprocess.run(["node", "--check", str(ROOT / "aigroup/web/ui/scene.js")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[:500]

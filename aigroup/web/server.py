@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import logging
 import re
@@ -27,7 +28,11 @@ from aigroup.memory.people import MEMORY_CHARS, PROFILE_CHARS, PROFILE_KEYS, PRO
 
 log = logging.getLogger("aigroup.web")
 PAGE = Path(__file__).with_name("page.html")
-TOKENS = Path(__file__).resolve().parent / "tokens.css"          # 颜色、时段、深浅色、组件
+TOKENS = Path(__file__).resolve().parent / "tokens.css"          # 颜色、字、组件
+UI = Path(__file__).resolve().parent / "ui"                       # 44.0 背景那棵树：场景脚本、六张季节底图、宋体切片
+UI_NAME = re.compile(r"[a-z0-9_-]+\.(js|css|webp|png|woff2)")
+UI_TYPE = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".webp": "image/webp", ".png": "image/png", ".woff2": "font/woff2"}
+RING_DOTS = 520                                                   # 年轮上一天最多画几个点（再多就糊成一片了）
 AVATAR_EXT = (".webp", ".png", ".jpg", ".jpeg")
 LOCAL = ("127.0.0.1", "localhost", "[::1]", "::1")
 
@@ -67,6 +72,8 @@ class GroupHome:
         r.add_get("/api/state", self.state)
         r.add_get("/api/today", self.today)                   # 24.0 今天她做了什么、7 天趋势、后台问题、生效设置
         r.add_get("/tokens.css", self.tokens_css)
+        r.add_get("/ui/{name}", self.ui_file)                 # 44.0 场景脚本、季节底图、字体
+        r.add_get("/api/rings", self.rings)                   # 44.0 数据页的年轮：最近两周每句话落在几点几分
         r.add_get("/avatar/{kind}", self.avatar)
         r.add_get("/api/insight", self.insight)               # 17.0 只读：关系网、相处经验（每晚算好存着的）
         r.add_get("/api/weekview", self.weekview)             # 38.7 首页：她为什么没说话、她这周说得怎么样
@@ -298,6 +305,39 @@ class GroupHome:
     async def tokens_css(self, req):
         return web.Response(text=TOKENS.read_text(encoding="utf-8"), content_type="text/css",
                             headers={"Cache-Control": "no-cache"})
+
+    async def ui_file(self, req):
+        """44.0 web/ui/ 里的文件。脚本和样式每次都问一句改没改（没改回 304），图和字体让浏览器存一个月——换图就换文件名。"""
+        name = req.match_info["name"]
+        f = UI / name
+        if not UI_NAME.fullmatch(name) or not f.is_file():
+            raise web.HTTPNotFound()
+        keep = "no-cache" if f.suffix in (".js", ".css") else "max-age=2592000"
+        return web.FileResponse(f, headers={"Content-Type": UI_TYPE[f.suffix], "Cache-Control": keep})
+
+    async def rings(self, req):
+        """44.0 最近 14 天每天说了多少、每句话在一天里的第几分钟（年轮上一个点就是一句）。一天超过 RING_DOTS 句就均匀抽着画，数还是全的。"""
+        gid = self._gid(req) if req.query.get("gid") else None
+        return web.json_response({"days": await asyncio.to_thread(self._rings, gid)})
+
+    def _rings(self, gid: int | None, n: int = 14, cap: int = RING_DOTS) -> list[dict]:
+        starts = [self._day_start(i) for i in range(n - 1, -1, -1)]
+        w, a = ("", []) if gid is None else (" AND group_id=?", [gid])
+        with self.db.reader() as db:
+            rows = db.conn.execute(f"SELECT ts, role='assistant' her FROM qq_group_messages WHERE ts>=?{w} ORDER BY ts", (starts[0], *a)).fetchall()
+        days = [{"day": f"{d:%m-%d}", "wd": "一二三四五六日"[d.weekday()], "msgs": 0, "her": 0, "dots": []}
+                for d in (datetime.fromtimestamp(t, self.cfg.tz) for t in starts)]
+        for r in rows:
+            x, d = days[bisect.bisect_right(starts, r["ts"]) - 1], datetime.fromtimestamp(r["ts"], self.cfg.tz)
+            x["msgs"] += 1
+            x["her"] += r["her"]
+            x["dots"].append([d.hour * 60 + d.minute, r["her"]])
+        for x in days:
+            if len(x["dots"]) > cap:                       # 她说的一句不少，群友的均匀抽
+                her, oth = [p for p in x["dots"] if p[1]], [p for p in x["dots"] if not p[1]]
+                keep = min(len(oth), max(1, cap - len(her)))
+                x["dots"] = her + [oth[k * len(oth) // keep] for k in range(keep)]
+        return days
 
     async def avatar(self, req):
         """小满的立绘 / 头像：data/avatar/ 里的图（也是画她自己用的参考图）。"""
@@ -762,8 +802,8 @@ class GroupHome:
                                         "AND ts>=? AND role='user'", (gid, t0))[0]["n"] or 0,
                 "own_knobs": sorted(gc.gover.get(gid) or {}),
             })
-        # 今天每个小时：群里说了多少 / 她说了多少
-        hours_all, hours_her = [0] * 24, [0] * 24
+        # 今天每个小时：群里说了多少 / 她说了多少；44.0 她今天每次开口是几点几分（首页那条横线上的小点）
+        hours_all, hours_her, her_at = [0] * 24, [0] * 24, []
         hours_by = {g: {"all": [0] * 24, "her": [0] * 24} for g in gc.groups}
         for r in self._q("SELECT ts, role, group_id FROM qq_group_messages WHERE ts>=?", (t0,)):
             h = self._hour(r["ts"])
@@ -773,6 +813,7 @@ class GroupHome:
                 hb["all"][h] += 1
             if r["role"] == "assistant":
                 hours_her[h] += 1
+                her_at.append(h * 60 + datetime.fromtimestamp(r["ts"], self.cfg.tz).minute)
                 if hb:
                     hb["her"][h] += 1
         # 最近 14 天
@@ -796,6 +837,10 @@ class GroupHome:
                        "GROUP BY user_id HAVING COUNT(DISTINCT group_id)>1)")[0]["n"] or 0
         recent_her = [dict(r) for r in self._q(
             "SELECT group_id, content, ts FROM qq_group_messages WHERE role='assistant' ORDER BY id DESC LIMIT 6")]
+        for r in recent_her:                                  # 44.0 首页写“对谁说的”：她这一轮在接谁
+            to = self._q("SELECT p.name FROM qq_reply_effect e JOIN qq_people p ON p.user_id=e.target_uid WHERE e.group_id=? "
+                         "AND e.ts BETWEEN ? AND ? ORDER BY ABS(e.ts-?) LIMIT 1", (r["group_id"], r["ts"] - 90, r["ts"] + 90, r["ts"]))
+            r["to"] = to[0]["name"] if to else ""
         llm_today = b.llm.stats() if hasattr(b.llm, "stats") else {}
         eff = gc.effect_stats(self._day_start(6))
         p, pfile = self._persona_now()
@@ -823,7 +868,7 @@ class GroupHome:
                     "llm_calls": llm_today.get("calls", 0), "llm_ok": llm_today.get("ok", 0),
                     "llm_limited": llm_today.get("limited", 0),
                     "effect_rate": eff["rate"], "effect_n": eff["n"], "effect_cold": eff["cold"]},
-            "recent_her": recent_her,
+            "recent_her": recent_her, "her_at": sorted(her_at)[-120:],
         })
 
     # ---------------- 24.0 今天她做了什么 ----------------

@@ -18,7 +18,7 @@ from aigroup.eval import usage
 from aigroup.eval import yearly as yearly_mod
 from aigroup.web.server import GroupHome
 
-READERS = {"_usage", "_yearly", "_yearly_png"}                       # 只读：自己另开连接
+READERS = {"_usage", "_yearly", "_yearly_png", "_rings"}                       # 只读：自己另开连接
 WRITERS = {                                                          # 要写库、又用大家那个连接的：这些表启动时就建好了，不会有“表还没建”这种错
     "refit": "每晚一次：读几千条标注算发言门槛，最后写两格 kv",
     "refresh_presence": "每晚一次：最近几天的事重新算当时谁在",
@@ -106,7 +106,7 @@ def test_every_job_off_the_main_thread_is_known():
     assert got.pop("backup", "") == "aigroup/app.py"                 # 备份：Store.backup 自己另开两个连接
     assert set(got) == READERS | set(WRITERS), f"多了 / 少了：{set(got) ^ (READERS | set(WRITERS))}。只读的走 db.reader()；要写的想清楚再登记"
     src = (ROOT / "aigroup/web/server.py").read_text(encoding="utf-8")
-    for name in ("_usage", "_yearly"):
+    for name in ("_usage", "_yearly", "_rings"):
         body = src.split(f"def {name}(", 1)[1].split("\n    def ", 1)[0].split("\n    async def ", 1)[0]
         assert "self.db.reader()" in body, name
 

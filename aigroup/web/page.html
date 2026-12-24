@@ -3,447 +3,250 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0A0F24">
 <title>群聊小屋</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230E1740'/%3E%3Cpath d='M14.4 17h3.2l1.6 9h-6.4z' fill='%23A8703F'/%3E%3Cg fill='%23E4E8FF'%3E%3Ccircle cx='16' cy='10.5' r='6.8'/%3E%3Ccircle cx='9.6' cy='14' r='4.9'/%3E%3Ccircle cx='22.4' cy='14' r='4.9'/%3E%3C/g%3E%3Crect x='18.6' y='20.4' width='6' height='5.6' rx='1' fill='%23FFC878'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="ui/song.css">
 <link rel="stylesheet" href="tokens.css">
 <style>
-/* 18.0「小屋」：颜色、字号、圆角、按钮、卡片都在 tokens.css（和有希的小屋共用）。
-   这里只有群小屋独有的几块排法，也只用 tokens 里的变量。 */
-.bw-brand .ava{font-size:13px}
-.ava img,.pa img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
-.pa{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;font-size:var(--fs-meta);font-weight:700;position:relative;overflow:hidden}
-.rows .ava::after{display:none}
-.said-b{min-width:0}
+/* 44.0「一棵树」：颜色、字、按钮、列表这些共用的在 tokens.css，这里只有每一页自己的排法 */
+.page{display:none} .page.on{display:block;animation:pg .5s ease both} @keyframes pg{from{opacity:0}to{opacity:1}}
+.wrap{padding:118px var(--px) 0} .pmore,.setpg{padding:0 var(--px)} .foot{margin:0;padding:76px var(--px) 64px}
+.notes{position:absolute;z-index:8;right:var(--px);top:88px;width:min(430px,calc(100vw - 40px));display:grid;grid-template-columns:minmax(0,1fr);gap:10px;justify-items:stretch;overflow-wrap:anywhere} .alerts{display:grid;grid-template-columns:minmax(0,1fr);gap:10px} .alerts:empty{display:none}
+.pdot{width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none;animation:pdot 2s ease-in-out infinite} @keyframes pdot{50%{opacity:.35}}
+mark{background:rgba(255,200,120,.32);color:inherit;border-radius:3px;padding:0 2px}
+.partnote{margin:34px 0 0;max-width:92ch;line-height:1.75}
 
-/* ---------- 首页：工作台 ---------- */
-.home-h{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap;margin-bottom:var(--sp-4)}
-.home-h h2{margin:0;font-size:var(--fs-t2);font-weight:700;display:flex;align-items:center;gap:10px}
-.home-h .sp{flex:1}
-.wb-pills{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-4)}
-.wb-pills:empty{display:none}
-details.more.nums{margin-top:var(--sp-3);border-top:0;padding-top:0}
-details.more.nums .minis{margin-top:var(--sp-3)}
-.groups{display:flex;flex-direction:column;gap:var(--sp-3)}
-.groups.multi{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
-.gcard{border-radius:var(--r);padding:14px 16px;background:var(--surface-2);display:flex;flex-direction:column;gap:10px;box-shadow:inset 0 0 0 1px var(--line)}
-.gcard .h{display:flex;gap:12px;align-items:center}
-.gava{width:40px;height:40px;border-radius:var(--r);display:grid;place-items:center;color:#fff;font-weight:700;flex:none}
-.gcard .nm{font-weight:700}
-.gcard .id{font-size:var(--fs-micro);color:var(--ink-3);font-family:var(--mono)}
-.gstats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
-.gstats div{background:var(--surface);border-radius:var(--r-sm);padding:6px 4px;text-align:center;box-shadow:inset 0 0 0 1px var(--line)}
-.gstats b{display:block;font-size:var(--fs-t3);font-variant-numeric:tabular-nums}
-.gstats span{font-size:var(--fs-micro);color:var(--ink-3)}
-.glast{font-size:var(--fs-meta);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gcard .f{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.cmp{width:100%;border-collapse:collapse;font-size:var(--fs-meta)}
-.cmp th,.cmp td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
-.cmp tr:first-child th{font-size:var(--fs-micro);letter-spacing:.04em;color:var(--ink-3);border-bottom-color:var(--line-2)}
-.cmp tr:not(:first-child):hover>*{background:color-mix(in srgb,var(--accent-soft) 50%,transparent)}
-.cmp tr:last-child>*{border-bottom:0}
-/* 35.0 表格里的数据条 */
-.db{position:relative;display:inline-flex;align-items:center;justify-content:flex-end;gap:6px}
-.db::before{content:"";height:6px;border-radius:3px;width:calc(var(--p,0) * 36px + 2px);background:var(--c,var(--s1));opacity:.85;order:-1;flex:none;margin-right:auto}
-.db.soft::before{opacity:.35}
-.cmp th{color:var(--ink-3);font-weight:500;white-space:nowrap}
-.cmp td.win{color:var(--ink);font-weight:700}
-.cmp td small{color:var(--ink-3);font-weight:400}
-.gdots{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
-.gdots i{width:8px;height:8px;border-radius:50%;display:inline-block}
-#recentHer li:nth-child(n+6){display:none}
-/* 24.0 今天她做了什么 / 后台提醒 */
-.alerts:empty{display:none}
-.alerts .notice{flex-wrap:wrap;line-height:1.6}
-.alerts .notice b{font-weight:650}
-.alerts .notice .muted{color:inherit;opacity:.75}
-.notice.dry{background:var(--accent-soft);color:var(--accent-ink)}
-.td-sub{margin-top:var(--sp-3);font-size:var(--fs-sm);color:var(--ink-2);line-height:1.7}
-.td-sub .tag{margin:2px 4px 2px 0}
-.td-acts{margin-top:var(--sp-3)}
-.td-acts li .meta{white-space:nowrap}
-.cmp td.hi{color:var(--warn);font-weight:700}
-.cmp td.num,.cmp th.num{text-align:right;font-variant-numeric:tabular-nums}
-.eff>summary{list-style:none}.eff>summary::-webkit-details-marker{display:none}
-.eff>summary h3::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-left:4px;color:var(--ink-3)}
-.eff:not([open])>summary{padding-bottom:var(--pad)}
-.eff[open]>summary h3::after{transform:rotate(45deg)}
-.eff-h{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}
-.eff-h .sp{flex:1}
-.eff-v{font-family:var(--mono);font-size:var(--fs-micro);word-break:break-all}
+/* ---------- 今天：第一屏 ---------- */
+.first{position:relative;height:100vh;height:100svh;min-height:570px}
+.term{position:absolute;left:calc(var(--px) - 10px);top:clamp(86px,12vh,118px);pointer-events:none}
+.term h2{font-weight:900;font-size:clamp(60px,min(11.6vw,calc(28vh - 76px)),190px);line-height:1.02;width:1.04em;word-break:break-all}
+.term p{font:600 16px/1.6 var(--font);margin:14px 0 0 10px;color:var(--ink-2)}
+.say{position:absolute;left:var(--px);bottom:clamp(100px,17vh,164px);max-width:min(clamp(364px,33vw,600px),calc(100vw - 2*var(--px)))}
+.say h1{--k:1;font-size:max(19px,calc(clamp(26px,min(3vw,5.2vh),44px)*var(--k)));line-height:1.36;font-weight:600;letter-spacing:.035em;margin-left:-.04em;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.say h1 span{display:inline-block;max-width:100%}
+.say>p{font-size:15px;color:var(--ink-2);margin:8px 0 18px}
+.say h1,.say>p{transition:opacity .38s ease,transform .38s ease} .say.out :is(h1,p){opacity:0;transform:translateY(8px)}
+.act{display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap}
+.ask{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap} .ask .input{flex:1 1 230px;min-height:46px;border-radius:23px;color:#FBF6EC;background:rgba(9,14,38,.74);border-color:rgba(251,246,236,.4);text-shadow:none} .ask .input::placeholder{color:rgba(251,246,236,.78)}
+.lampnote{position:absolute;right:var(--px);bottom:clamp(112px,15vh,142px);font-size:16px;color:var(--ink-2);text-decoration:none;display:flex;align-items:baseline;gap:2px;padding:10px 0}
+.lampnote b{font:600 40px/1 var(--song);color:var(--accent);margin-right:8px} .lampnote b:empty{display:none} .lampnote:hover{color:var(--ink)}
+.year{position:absolute;left:var(--px);right:var(--px);bottom:18px;height:62px;cursor:ew-resize;touch-action:none;outline-offset:8px}
+.tk{position:absolute;inset:0;display:grid;grid-template-columns:repeat(24,1fr)}
+.tk i{position:relative;font-style:normal;text-align:center;font-size:13px;color:var(--ink-2);padding-top:30px;white-space:nowrap}
+.tk i::before{content:"";position:absolute;left:50%;top:13px;width:1px;height:9px;background:currentColor;opacity:.7} .tk i:nth-child(6n+1)::before{height:15px;top:7px}
+.tk::before{content:"";position:absolute;left:0;right:0;top:22px;height:1px;background:var(--line-2)}
+.tk .on{color:var(--ink);font-weight:700} .tk .td span{border-bottom:2px solid var(--accent);padding-bottom:3px}
+.kn{position:absolute;left:var(--p,50%);top:22px;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 5px rgba(255,255,255,.22),0 0 22px rgba(255,190,100,.7)}
 
-/* ---------- 她的日子 ---------- */
-.lifep{white-space:pre-wrap;line-height:1.85}
-.weeks{list-style:none;margin:0;padding:0}
-.weeks li{padding:10px 0;border-top:1px dashed var(--line-2)} .weeks li:first-child{border-top:0}
-.weeks .w{font:600 var(--fs-micro) var(--font);color:var(--accent-ink);margin-bottom:2px}
-.pref{display:inline-flex;align-items:center;gap:6px;padding:5px 6px 5px 12px;border-radius:var(--r-pill);background:var(--tint-2);font-size:var(--fs-sm)}
-.pref b{font-weight:600} .pref button{border:0;background:none;color:var(--ink-3);cursor:pointer;padding:0 6px;font-size:var(--fs-body);line-height:1}
-.pref button:hover{color:var(--bad)}
-.sched{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-5)}
-.sched h4{margin:0 0 var(--sp-2);font-size:var(--fs-sm);color:var(--ink-2);display:flex;align-items:center;gap:6px}
-.sched h4 svg{color:var(--accent)}
-@media (max-width:1000px){.sched{grid-template-columns:minmax(0,1fr)}}
-.bdlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:var(--sp-2);margin-top:var(--sp-3)}
-.bd{display:flex;align-items:center;gap:8px;border-radius:var(--r-sm);padding:6px 8px;background:var(--surface-2)}
-.bd span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-meta)}
-.bd input{width:76px;min-height:30px;padding:0 8px;font-size:var(--fs-meta)}
-.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--sp-3)}
-.kcard{border-radius:var(--r);padding:12px 14px;background:var(--surface-2);display:flex;flex-direction:column;gap:6px;min-width:0}
-.kcard .kt{line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.kcard p{margin:0;color:var(--ink-2);font-size:var(--fs-meta);line-height:1.6;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
-.kcard .kf{display:flex;gap:6px;align-items:center;margin-top:auto} .kcard .kf .sp{flex:1}
-.kcard .kf .small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .kcard .kf .tag,.kcard .kf .btn{flex:none}
-.kcard .kf .btn{height:24px;padding:0 8px}
-.kgrid .empty{grid-column:1/-1}
-.scrollbox{max-height:460px;overflow:auto;scrollbar-width:thin}
+/* ---------- 今天：往下 ---------- */
+#homeMore{padding-top:46px}
+.part+.part{margin-top:92px} .part2{margin-top:64px}
+.part h2,.part2 h2{font-weight:600;font-size:32px;letter-spacing:.04em;line-height:1.35} .part-h{display:flex;align-items:center;gap:20px} .part-h .sp{flex:1} .sub{margin:6px 0 0;color:var(--ink-2)}
+.tl{position:relative;height:calc(148px + 70px*var(--rows,1));margin:26px 0 34px}
+.tl .ln{position:absolute;left:0;right:0;top:84px;height:1px;background:linear-gradient(90deg,transparent,var(--line-2) 4%,var(--line-2) 96%,transparent)}
+.lamp{position:absolute;top:84px;width:0;height:0}
+.lamp::before{content:"";position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:#FFE2AE;box-shadow:0 0 calc(10px + 34px*var(--n)) calc(2px + 9px*var(--n)) rgba(255,180,84,calc(.28 + .5*var(--n)));transform:scale(calc(.45 + .75*var(--n)))}
+.lamp::after{content:"";position:absolute;left:-2px;top:8px;width:4px;height:calc(16px + 44px*var(--n));background:linear-gradient(rgba(255,190,100,.5),rgba(255,190,100,0));filter:blur(1px)}
+.tl .sp{position:absolute;top:26px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:#fff;box-shadow:0 0 10px 3px rgba(255,214,140,.9)}
+.tl .sp::after{content:"";position:absolute;left:2px;top:5px;width:1px;height:46px;background:linear-gradient(rgba(255,214,140,.8),rgba(255,214,140,.05))}
+.tl .now{position:absolute;top:-6px;transform:translateX(-50%);font:600 15px/1 var(--song);color:var(--accent)}
+.tl p{position:absolute;margin:0;top:calc(146px + 70px*var(--row,0));font-size:14px;line-height:1.55;color:var(--ink-2)} .tl p time{display:block;font:600 16px/1.5 var(--song);color:var(--ink)} .tl p.on,.tl p.on time{color:var(--accent)} .tl p.past{color:var(--ink-3)} .tl p.past time{color:var(--ink-3)}
+.two{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:64px clamp(40px,7vw,110px);align-items:start}
+.big{font:300 120px/1.1 var(--song);letter-spacing:-.02em;display:flex;align-items:baseline;gap:22px;margin:6px 0 14px -5px;flex-wrap:wrap} .big small{font:400 15px/1.5 var(--font);letter-spacing:0;color:var(--ink-2)}
+.qs{list-style:none;margin:0;padding:0} .qs li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 24px;padding:15px 0;border-top:1px solid var(--line);overflow-wrap:anywhere} .qs q{quotes:none;text-wrap:balance;font:600 19px/1.6 var(--song)} .qs b{grid-column:2;grid-row:1/span 2;align-self:center;font:600 24px/1 var(--song);color:var(--accent)}
+.qs s{font-size:14px;color:var(--ink-2);text-decoration-color:var(--bad)} .qs .bad b{color:var(--bad)}
+.why{list-style:none;margin:20px 0 0;padding:0} .why li{display:grid;grid-template-columns:8.6em minmax(0,1fr) auto;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line)} .why em{display:flex;flex-wrap:wrap;gap:8px 10px} .why i{width:8px;height:8px;border-radius:50%;background:rgba(214,208,232,.42)}
+.why .l i{background:#FFF2D0;box-shadow:0 0 12px 4px rgba(255,190,96,.8)} .why b{font:600 20px/1 var(--song)} .why .l{color:var(--accent)}
+.said3{list-style:none;margin:16px 0 0;padding:0} .said3 li{padding:13px 0;border-top:1px solid var(--line)} .said3 time{display:block;font-size:13.5px;color:var(--ink-3)} .said3 span{font:600 18px/1.6 var(--song);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.fine{list-style:none;margin:8px 0 0;padding:0;font-size:var(--fs-sm);color:var(--ink-2);line-height:1.75} .fine li{padding:6px 0} .fine b{color:var(--ink);font-weight:650}
+.groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:8px 56px;margin-top:14px}
+.gcard{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;text-align:left;border:0;border-top:1px solid var(--line);background:none;padding:16px 0;cursor:pointer;color:var(--ink-2);min-width:0} .gcard .nm{font:600 23px/1.4 var(--song);color:var(--ink);transition:color .2s} .gcard:hover .nm{color:var(--accent)} .gcard .glast b{color:var(--moon);font-weight:600;margin-right:6px} .gcard .tag{font-family:var(--font);vertical-align:middle}
+
+/* ---------- 群聊：左边一列聊天，右边留给树 ---------- */
+.chatpg{height:100vh;height:100svh;min-height:520px;display:flex;flex-direction:column;padding:100px var(--px) 26px;max-width:calc(840px + var(--px));text-shadow:0 0 3px rgba(5,9,26,.8),0 1px 14px rgba(3,5,18,.85)}
+@media (min-width:761px) and (min-aspect-ratio:51/50){body[data-page=chat] #veil::before{background:linear-gradient(180deg,rgba(5,9,26,.55) 0,rgba(5,9,26,0) 120px),linear-gradient(84deg,rgba(5,9,26,.90) 0,rgba(5,9,26,.78) 34%,rgba(5,9,26,0) 68%)}}
+.chathead h1{font-weight:600;font-size:32px;letter-spacing:.04em;line-height:1.3} .chathead .sub{margin:2px 0 0} .chathead #muteNote{color:var(--warn);margin:6px 0 0}
+.chatbar{display:flex;align-items:center;gap:4px 22px;flex-wrap:wrap;margin-top:10px} .chatbar .search{flex:0 1 220px} .chatbar .search .input{min-height:38px} .chatbar .search svg{top:11px} .chatbar .txt{min-height:38px;font-weight:600;font-size:14.5px}
+.stopbox{position:relative} .stopbox .menu{top:calc(100% + 6px);left:0} .stopbox .mh{padding:6px 12px 4px;font-size:var(--fs-micro);color:var(--ink-3)}
+.stop-on{display:inline-flex;align-items:center;gap:9px;min-height:36px;padding:0 5px 0 13px;border-radius:var(--r-pill);background:var(--warn-soft);color:var(--warn);font-size:var(--fs-meta);font-weight:600;white-space:nowrap} .stop-on .btn{min-height:28px} .stop-on .s-short{display:none}
+.logwrap{position:relative;flex:1;min-height:0;margin:14px 0 6px}
+.log{list-style:none;margin:0;height:100%;overflow:auto;padding:22px 8px 20px 0;scrollbar-width:thin;outline-offset:-2px;-webkit-mask-image:linear-gradient(transparent 0,#000 26px,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(transparent 0,#000 26px,#000 calc(100% - 20px),transparent)}
+.log li{display:grid;grid-template-columns:48px 82px minmax(0,1fr);gap:0 14px;align-items:baseline;padding:6px 0;font-size:17px;line-height:1.65} .log li.cont{padding-top:0}
+.log time{font:400 14px/1 var(--song);color:var(--ink-3)} .log b{font-size:14px;font-weight:700;color:var(--moon);overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .log b .me{font:400 12px/1 var(--font);color:var(--ink-3);margin-left:5px} .log span{white-space:pre-wrap;overflow-wrap:anywhere}
+.log .her{padding:10px 0} .log .her.cont{padding-top:0} .log .her b{color:var(--accent)} .log .her>span{font:600 22px/1.5 var(--song);color:#FFE3B0}
+.log .sys{color:var(--ink-2);font-size:.9em} .log .at{color:var(--moon);font-weight:600} .log .her .at{color:inherit}
+.log .daysep{display:block;text-align:left;padding:18px 0 8px;font:600 15px/1.5 var(--song);color:var(--ink-3)} .log .morerow{display:block;padding:0 0 10px} .log .empty{display:block;font-size:15px}
+.log .new{animation:new .6s ease both} @keyframes new{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.newmsg{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);min-height:36px} .newmsg:active{transform:translate(-50%,1px)}
+.typing{font-size:14px;color:var(--ink-2);padding:0 0 8px}
+.inp{display:flex;align-items:flex-end;gap:18px} .inp .input{flex:1;min-width:0;height:50px;min-height:50px;max-height:130px;resize:none;border-radius:25px;padding:12px 22px;font-size:16px;line-height:1.5} .inp .btn{min-height:50px;border-radius:25px}
+
+/* ---------- 群友：两栏名录 ---------- */
+.ptools{margin-bottom:10px}
+.ppl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 clamp(40px,5vw,88px)} .ppl .empty{grid-column:1/-1}
+.pcard{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;align-content:start;text-align:left;border:0;border-top:1px solid var(--line);background:none;padding:22px 0 20px;cursor:pointer;color:var(--ink);min-width:0;font:inherit}
+.pcard .nm{display:flex;align-items:baseline;gap:12px;min-width:0} .pcard .nmt{font:600 27px/1.35 var(--song);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .2s} .pcard:hover .nmt{color:var(--accent)} .pcard .tag{transform:translateY(-3px);flex:none} .pcard time{margin-left:auto;font-size:14px;color:var(--ink-3);white-space:nowrap}
+.pcard .imp{font-size:17px;line-height:1.6;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden} .pcard .imp.none{color:var(--ink-3)}
+.pcard .ft{display:flex;align-items:flex-end;gap:22px;font-size:14px;color:var(--ink-3)} .pcard .kvs{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .pcard .kvs i{font-style:normal;color:var(--moon);margin-right:9px} .pcard .pn{white-space:nowrap}
+.spark{display:flex;gap:2px;align-items:flex-end;height:22px;width:118px;flex:none} .spark i{flex:1;background:var(--accent);opacity:.85;border-radius:1px} .spark i.z{background:var(--surface-3);opacity:1}
+.relcard{margin-top:76px} .rel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px clamp(40px,5vw,88px)}
+.relpair{display:grid;grid-template-columns:minmax(0,1fr) 120px;align-items:center;gap:18px;padding:12px 0;border-top:1px solid var(--line)} .relpair:first-child{border-top:0} .relpair b,.exp b{font:600 18px/1.5 var(--song)}
+.exp{padding:12px 0;border-top:1px solid var(--line)} .exp:first-child{border-top:0} .exp ul{margin:4px 0 0;padding:0;list-style:none;color:var(--ink-2)} .exp li{padding:1px 0} .exp.fold li:nth-child(n+3){display:none}
+.pf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px} .pf .full{grid-column:span 2} .pck{float:right;display:inline-flex!important;gap:4px} .pck .btn{height:24px!important;min-height:24px}
+.drawer .minis{margin-bottom:22px;grid-template-columns:repeat(4,minmax(0,1fr))} .dtabs{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin-bottom:18px} .field.spec{margin-bottom:16px} .field.spec ul{margin:0;padding:0;list-style:none} .field.spec li{padding:2px 0} .lt{font-weight:400;color:var(--ink-3)} .field label span{color:var(--ink-3)}
+.said-list{list-style:none;margin:0;padding:0} .said-list li{padding:9px 0;border-top:1px solid var(--line);display:flex;gap:14px;font-size:var(--fs-sm);overflow-wrap:anywhere} .said-list li:first-child{border-top:0} .said-list .t{font:400 14px/1.7 var(--song);color:var(--ink-3);white-space:nowrap}
 
 /* ---------- 她 ---------- */
-.persona-h{display:flex;gap:var(--sp-4);align-items:center;margin-bottom:var(--sp-4)}
-.persona-h .ava{width:60px;height:60px;font-size:24px}
-.persona-h .nm{font-size:var(--fs-t2);font-weight:700}
+.herhead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:30px clamp(30px,6vw,110px);align-items:center;min-height:min(56vh,520px);margin-bottom:30px;text-shadow:0 1px 14px rgba(3,5,18,.6)}
+.hername{font:400 clamp(96px,min(12vw,20vh),168px)/1.08 "Tree Brush",var(--song);letter-spacing:.02em} .hername.plain{font:900 clamp(52px,min(7vw,13vh),104px)/1.2 var(--song);letter-spacing:.04em}
+.herhead .sub{font-size:17px;margin-top:10px} .hermood{font-size:26px;font-weight:600;line-height:1.5;margin:26px 0 0} .hercp{margin:8px 0 0;color:var(--ink-2)}
+.moon{margin:0 2vw 0 0;width:min(46vh,30vw,430px);aspect-ratio:1;border-radius:50%;overflow:hidden;box-shadow:0 0 0 1px rgba(255,248,228,.55),0 0 60px 10px rgba(255,236,190,.34),0 0 190px 50px rgba(255,226,170,.20);background:#141E47} .moon img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 16%}
+.tabs1 button{font-size:17px} .herpart{min-width:0} .wrap>.subnav{margin-bottom:34px}
+.lifep{white-space:pre-wrap;line-height:1.95;font-size:16px;max-width:68ch} .weeks{list-style:none;margin:0;padding:0} .weeks li{padding:12px 0;border-top:1px solid var(--line)} .weeks .w{font:600 16px/1.6 var(--song);color:var(--accent-ink)}
+.pref{display:inline-flex;align-items:center;gap:8px;padding:5px 6px 5px 14px;border-radius:var(--r-pill);background:var(--surface-2);font-size:var(--fs-sm);max-width:100%} .pref b{font-weight:650;color:var(--accent-ink)} .pref button{border:0;background:none;color:var(--ink-3);cursor:pointer;padding:0 8px;font-size:17px;line-height:1} .pref button:hover{color:var(--bad)}
+.sched{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px clamp(30px,4vw,64px)} .bdlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px 22px;margin-top:12px} .bd{display:flex;align-items:center;gap:10px} .bd span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .bd input{width:86px;min-height:34px;padding:0 12px}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:26px clamp(28px,3.4vw,54px);max-height:620px;overflow:auto;scrollbar-width:thin;padding-right:8px} .kcard{min-width:0;display:flex;flex-direction:column;gap:5px} .kcard .kt{font:600 18px/1.5 var(--song)} .kcard p{margin:0;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.7;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden} .kcard .kf{display:flex;gap:8px;align-items:center;flex-wrap:wrap} .kcard .kf .sp{flex:1} .kcard .btn{min-height:28px;padding:0 9px}
+.persona-h{margin-bottom:16px} .persona-h .nm{font:600 27px/1.4 var(--song)} .paper{margin-bottom:26px} .paper .d{color:var(--ink-3);font-size:14px} .paper .d b{font:600 19px/1.5 var(--song);color:var(--ink);margin-right:10px}
+.paper .tl,ul.tl{list-style:none;margin:6px 0 0;padding:0;height:auto} ul.tl li{display:grid;grid-template-columns:116px minmax(0,1fr);gap:14px;padding:8px 0;border-top:1px solid var(--line)} ul.tl .t{font:400 15px/1.7 var(--song);color:var(--ink-2)} ul.tl .now{position:static;transform:none;font:inherit;color:var(--accent)} ul.tl .now .t{color:inherit} ul.tl .past{color:var(--ink-3)}
+.ftemp-head{margin:2px 0 14px} .tbar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden} .tbar i{display:block;min-width:3px;background:var(--c)} .tlegend{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px;font-size:var(--fs-meta);color:var(--ink-2)} .tlegend span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap} .tlegend span::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c)} .tlegend b{color:var(--ink)} .ftemp-note{margin-top:6px;font-size:var(--fs-micro);color:var(--ink-3)}
+:root{--t0:#FFC878;--t1:#D9A873;--t2:#8C9BD6;--t3:rgba(251,246,236,.34)} .tm{display:inline-flex;align-items:center;gap:7px;white-space:nowrap} .tm .cells{display:inline-flex;gap:3px} .tm .cells i{width:5px;height:5px;border-radius:50%;background:var(--surface-3)} .tm .cells i.on{background:var(--c)} .tmore{padding-top:10px}
+#exList,#jgList,#loreList,#knowList,#dailyList,#factList{max-height:600px;overflow:auto;overscroll-behavior:contain;padding-right:10px;scrollbar-width:thin} .lrow-acts{display:flex;gap:6px;align-items:center;flex:none} #factMore button{margin-left:-12px}
+.stks{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:24px;max-height:640px;overflow:auto;scrollbar-width:thin} .stk{display:flex;flex-direction:column;gap:7px;align-items:flex-start} .stk img{max-width:100%;height:96px;object-fit:contain;border-radius:10px}
+.pn2{font:600 18px/1.5 var(--song);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .grow .num{flex:none;white-space:nowrap} #lfPlans .adm-only{display:flex;gap:4px;flex:none}
 
-/* ---------- 工作台：群聊 ---------- */
-.chatwrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--gap);align-items:start}
-@media (max-width:1100px){.chatwrap{grid-template-columns:minmax(0,1fr)}}
-.chatcard{overflow:hidden;display:flex;flex-direction:column}
-.chat{display:flex;flex-direction:column;gap:4px;height:64vh;min-height:320px;overflow:auto;padding:14px 16px;scrollbar-width:thin}
-.daysep{align-self:center;font-size:var(--fs-micro);color:var(--ink-3);background:var(--surface-2);border-radius:var(--r-pill);padding:2px 12px;margin:10px 0 6px}
-.m{display:flex;gap:9px;max-width:82%;align-items:flex-start;margin-top:6px}
-.m.cont{margin-top:0} .m.cont .pa{visibility:hidden;height:0}
-.m .body{display:flex;flex-direction:column;gap:2px;min-width:0}
-.m .who{font-size:var(--fs-micro);color:var(--ink-3);padding:0 4px;display:flex;gap:6px;align-items:center}
-.m .who b{color:var(--ink-2);font-weight:600}
-.m .b{padding:8px 12px;border-radius:4px 16px 16px 16px;background:var(--surface-2);white-space:pre-wrap;word-break:break-word;line-height:1.6}
-.m.her{align-self:flex-end;flex-direction:row-reverse}
-.m.her .body{align-items:flex-end}
-.m.her .b{background:var(--accent);color:#fff;border-radius:16px 4px 16px 16px}
-.m.owner .b{background:var(--tint-4)}
-.m .b .at{color:var(--accent-ink);font-weight:600} .m.her .b .at{color:var(--on-solid);text-decoration:underline}
-.m .b .sys{color:var(--ink-3);font-size:var(--fs-meta)}
-.m.her .b .sys{color:var(--on-solid);opacity:.85}
-.m .tm{font-size:var(--fs-micro);color:var(--ink-3);padding:0 4px}
-mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
-.composer{display:flex;gap:var(--sp-2);padding:12px 16px;border-top:1px solid var(--line);align-items:flex-end}
-.composer textarea{flex:1;min-height:40px;max-height:120px}
-.typing{padding:4px 16px;font-size:var(--fs-micro);color:var(--ink-3)}
-.newmsg{position:absolute;right:18px;bottom:78px;box-shadow:var(--shadow-lg)}
-.chatcard{position:relative}
-.panels{display:flex;flex-direction:column;gap:var(--sp-3)}
-.panels details.card>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:16px 18px;font-weight:700}
-.panels details.card>summary::-webkit-details-marker{display:none}
-.panels details.card>summary svg{color:var(--accent)}
-.panels details.card>summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid var(--ink-3);border-bottom:2px solid var(--ink-3);transform:rotate(45deg);transition:transform .15s}
-.panels details[open].card>summary::after{transform:rotate(-135deg)}
-.panels details.card>.card-b{padding-top:0}
-.chatbar{display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:center;margin-bottom:var(--sp-4)}
-/* 32.1 叫停：开关和叫停放一组，窄屏整组换到下一行 */
-.chatctl{display:flex;gap:var(--sp-3);align-items:center;flex:none}
-.stopbox{position:relative}
-.stopbox .menu{top:calc(100% + 6px);min-width:196px}
-.stopbox .menu .mh{padding:6px 12px 4px;font-size:var(--fs-micro);color:var(--ink-3)}
-.stopbtn{display:inline-flex;align-items:center;gap:6px}
-.stop-on{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:0 4px 0 12px;border-radius:var(--r-pill);background:var(--warn-soft);color:var(--warn);font-size:var(--fs-meta);font-weight:600;white-space:nowrap}
-.stop-on .btn{min-height:28px}
-.pdot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none;animation:pdot 2s ease-in-out infinite}
-@keyframes pdot{50%{opacity:.3}}
-@media (prefers-reduced-motion:reduce){.pdot{animation:none}}
-.alerts .notice.stopn{display:grid;grid-template-columns:auto 1fr auto;align-items:center;column-gap:10px}
-.alerts .notice.stopn .btn{white-space:nowrap}
-.alerts .notice.stopn>.pdot{align-self:start;margin-top:.55em}
-.stop-on .s-short{display:none}
-@media (max-width:640px){.chatbar .search{flex:1 1 100%}.chatctl{width:100%;flex-wrap:wrap;row-gap:8px}.chatctl .chk{white-space:nowrap}
-  .stopbox{margin-left:auto}.stopbox .menu{right:0}.stop-on .s-long{display:none}.stop-on .s-short{display:inline}
-  .alerts .notice.stopn{grid-template-columns:auto 1fr;row-gap:8px}.alerts .notice.stopn .btn{grid-column:2;justify-self:start}}
-/* 32.1 记忆体温 */
-.ftemp-head{margin:2px 0 14px}
-.tbar{display:flex;gap:2px;height:10px;border-radius:var(--r-pill);overflow:hidden;background:var(--surface-2)}
-.tbar i{display:block;height:100%;min-width:3px;background:var(--c)}
-.tlegend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:var(--fs-meta);color:var(--ink-2)}
-.tlegend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.tlegend span::before{content:"";width:9px;height:9px;border-radius:3px;background:var(--c)}
-.tlegend b{font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
-.ftemp-note{margin-top:6px;font-size:var(--fs-micro);color:var(--ink-3);line-height:1.6}
-.ffilter{margin:0 0 6px}
-.tm{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.tm .cells{display:inline-flex;gap:2px}
-.tm .cells i{width:5px;height:10px;border-radius:2px;background:var(--line-2)}
-.tm .cells i.on{background:var(--c)}
-.tmore{display:flex;justify-content:center;padding-top:10px}
-/* 40.1 调研报告、每一轮怎么挑的 */
-.rep{margin-top:var(--sp-3);padding:var(--sp-4);border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);line-height:1.65}
-.rep h4{margin:var(--sp-4) 0 var(--sp-2);font-size:var(--fs-sm);color:var(--ink-2)}.rep h4:first-child{margin-top:0}
-.rep .verdict{padding:10px 12px;border-left:3px solid var(--accent);background:var(--accent-soft);color:var(--accent-ink);border-radius:var(--r-sm);font-weight:600}
-.rep ul,.rep ol{margin:0;padding-left:1.4em}.rep li{margin:4px 0;word-break:break-word}
-.rep .cite{font-size:var(--fs-micro);color:var(--ink-3);margin-left:6px}.rep .cite a{color:inherit;margin-right:2px}
-.rep .srcs li{font-size:var(--fs-meta)}.rep .srcs li:target{background:var(--accent-soft)}
-.cands{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-.cands>li{padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
-.cands>li.on{border-color:var(--accent-line);background:var(--accent-soft)}
-.cands>li.veto .ctext{color:var(--ink-3)}
-.cands .ctext{word-break:break-word}.cands .meta{margin-top:3px}
-.tctx{margin:6px 0;white-space:pre-line;padding-left:10px;border-left:2px solid var(--line-2)}
-#turnList .aud,#deepList .aud,.rep{overflow-wrap:anywhere;min-width:0}      /* 群里贴的长网址、一长串字母数字：在卡片里折行，别把手机上的卡片撑宽 */
-.turns{max-height:720px}
-.downbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:var(--bad);color:#fff;font-size:14px}
-.downbar b{font-weight:700}.downbar span{flex:1;min-width:180px}.downbar .btn{background:#fff;color:var(--bad);border-color:#fff}
-.whyrow{display:grid;grid-template-columns:7.5em 1fr 3em;gap:8px;align-items:center;font-size:13px;padding:3px 0}
-.whyrow i{display:block;height:8px;border-radius:4px;background:var(--grid)}.whyrow u{display:block;height:8px;border-radius:4px;background:var(--accent)}
-.whyrow b{text-align:right;font-weight:600}.whymore{margin-top:8px;font-size:13px}.whymore summary{cursor:pointer;color:var(--ink-3)}
-.weeknum{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;margin-bottom:6px}.weeknum b{font-size:22px}.weeknum span{font-size:13px;color:var(--ink-3);margin-right:10px}
-.weeksaid{list-style:none;margin:8px 0 0;padding:0}.weeksaid li{display:grid;grid-template-columns:1.6em 1fr;gap:6px;padding:4px 0;font-size:13px;border-top:1px solid var(--line)}
-.weeksaid em{font-style:normal;color:var(--bad);margin-left:6px}.weeksaid small{display:block;color:var(--ink-3)}
-.aud{padding:12px 0;border-top:1px solid var(--line)}.aud:first-child{border-top:0}.audsaid{margin:6px 0;font-size:15px}
-:root{--t0:var(--accent);--t1:color-mix(in srgb,var(--accent) 45%,var(--surface-3));--t2:var(--accent-2);--t3:var(--ink-3)}
-.chk{display:inline-flex;gap:8px;align-items:center;font-size:var(--fs-meta);color:var(--ink-2);cursor:pointer}
+/* ---------- 待办：改判一次一句，点完树上亮一盏灯 ---------- */
+.todo{padding:100px var(--px) 0;min-height:100svh;display:flex;flex-direction:column} .todo .subnav{margin-bottom:6px} .qseg button b{font:600 13px/1 var(--font);margin-left:5px;color:var(--accent)} .qseg button.zero b{display:none}
+#auditCard:not(.qoff){display:flex} #p-learn .qoff{display:none} .qcard.card{margin-top:26px;max-width:1080px}
+#auditCard{flex:1;flex-direction:column;max-width:min(640px,88vw);text-shadow:0 1px 14px rgba(3,5,18,.7);padding-bottom:26px}
+.tcard{padding-top:clamp(12px,4vh,44px);transition:opacity .35s,transform .35s} .tcard.out{opacity:0;transform:translateY(-14px)}
+.when{font-size:14px;color:var(--ink-2);margin:0} .tcard dl{margin:8px 0 clamp(14px,3.4vh,34px)} .tcard dl div{display:flex;gap:14px;font-size:16px;line-height:1.85;color:var(--ink-2)} .tcard dt{font-weight:700;color:var(--moon);white-space:nowrap;flex:none} .tcard dd{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tcard h1{--k:1;font-size:calc(clamp(28px,min(3.6vw,6vh),54px)*var(--k));line-height:1.38;font-weight:600;letter-spacing:.03em;overflow-wrap:anywhere} .tcard h1 span{display:inline-block;max-width:100%}
+.rv{margin:clamp(12px,2.6vh,24px) 0 0;color:var(--ink-2);font-size:15px} .rv b{color:var(--bad);font:600 20px/1 var(--song);margin:0 2px} .rv b.ok{color:var(--accent)} .rv span{display:block;margin-top:12px} .rv em{display:block;font-style:normal;font-weight:600;font-size:21px;line-height:1.55;color:var(--accent)}
+.pick{display:flex;gap:12px;flex-wrap:wrap;margin-top:clamp(20px,4.4vh,44px)} .pick button{display:flex;align-items:center;gap:12px;min-height:54px;padding:0 26px 0 20px;border-radius:27px;border:1px solid var(--line-2);background:rgba(8,12,32,.55);font-size:17px;font-weight:700;cursor:pointer;transition:background .2s,border-color .2s,box-shadow .2s} .pick i{width:9px;height:9px;border-radius:50%;background:rgb(var(--c));box-shadow:0 0 12px 3px rgba(var(--c),.75)} .pick button:hover{border-color:rgba(255,199,107,.9);background:rgba(16,22,52,.75);box-shadow:0 0 30px rgba(255,190,100,.25)}
+.left{margin:22px 0 0;color:var(--ink-2)} .left:empty{display:none} .left b{color:var(--accent);font:600 22px/1 var(--song)} #auditCard details{margin-top:14px} #auditCard details p{margin:6px 0 0}
+.lab-q{border-left:2px solid var(--line-2);padding:2px 0 2px 18px;color:var(--ink-2);line-height:1.85;max-height:320px;overflow:auto} .lab-item{padding:22px 0;border-top:1px solid var(--line)} .lab-item:first-child{border-top:0} .lab-item .lab-q{max-height:180px}
+.lab-did{margin:14px 0;font-size:16px} .lab-did b{font:600 20px/1.6 var(--song);color:var(--accent-ink)} .lab-help{line-height:1.8;color:var(--ink-2)} .lab-help ul{margin:6px 0;padding-left:20px} .lab-help b{color:var(--ink)} .lab-steps{margin:8px 0;padding-left:18px;border-left:2px solid var(--line);color:var(--ink-2);line-height:1.75;font-size:var(--fs-sm)}
+.lab-how{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0} .lab-how .tag{cursor:pointer;user-select:none;min-height:30px} .lab-how .tag.on{background:var(--accent);color:#2A1705;font-weight:700} .lab-acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px} .lab-acts .btn{min-height:44px} .lab-item .lab-acts .btn{min-height:38px} .btn.on{background:var(--accent);color:#2A1705}
+.lab-prog{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px 34px;margin-bottom:18px} .lab-prog .k{font-size:var(--fs-meta);color:var(--ink-2);display:flex;justify-content:space-between;margin-bottom:8px}
+.spot{border-top:1px solid var(--line)!important;padding:16px 0!important} .spot:first-child{border-top:0!important} .spot b{font:600 18px/1.6 var(--song)}
+.blind{list-style:none;margin:0;padding:0} .blind li{padding:10px 0;border-top:1px solid var(--line)} .blind li.her{color:var(--accent)} .blind li.miss{color:var(--bad)} .blind label{display:flex;gap:12px;align-items:center;cursor:pointer;font-size:16px} .blind input{width:18px;height:18px;accent-color:#FFC878}
 
-/* ---------- 工作台：群友 ---------- */
-.ppl{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:var(--sp-3);margin-top:var(--sp-3)}
-.pcard{border:0;border-radius:var(--r-lg);padding:14px;background:var(--surface);cursor:pointer;display:flex;flex-direction:column;gap:10px;transition:box-shadow .15s,transform .15s;text-align:left;box-shadow:0 0 0 1px var(--card-line),var(--shadow);font:inherit;color:inherit}
-.pcard:hover{box-shadow:var(--shadow-lg);transform:translateY(-1px)}
-.pcard .h{display:flex;gap:10px;align-items:flex-start}
-.pcard .pa{width:40px;height:40px;font-size:var(--fs-sm)}
-.pcard .nmw{flex:1;min-width:0}
-.pcard .nm{font-weight:700;line-height:1.4;display:flex;align-items:center;gap:6px;min-width:0}
-.pcard .nm .nmt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.pcard .nm .tag{flex:none}
-.pcard .uid{font-size:var(--fs-micro);color:var(--ink-3);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
-.pcard .imp{font-size:var(--fs-sm);color:var(--ink);line-height:1.6;min-height:22px}
-.pcard .imp.none{color:var(--ink-3)}
-.pcard .kv2{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:var(--fs-meta);margin:0}
-.pcard .kv2 dt{color:var(--ink-3)} .pcard .kv2 dd{margin:0;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pcard .ft{display:flex;align-items:flex-end;gap:10px;font-size:var(--fs-micro);color:var(--ink-3);margin-top:auto}
-.pcard .ft b{color:var(--ink);font-size:var(--fs-meta)}
-.spark{display:flex;gap:1px;align-items:flex-end;height:22px;flex:1}
-.spark i{flex:1;background:linear-gradient(to top,var(--s1),var(--s2));opacity:.8;border-radius:1px;min-height:1px}
-.spark i.z{background:var(--surface-3);opacity:1}
-.ppl .empty{grid-column:1/-1}
-.rel{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--sp-5)}
-.rel h4{margin:0 0 var(--sp-2);font-size:var(--fs-sm);color:var(--ink-2)}
-.relpair{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
-.relpair:first-child{border-top:0}
-.relpair .w{flex:1;min-width:0}
-.relpair .bar{width:90px;flex:none}
-.exp{padding:10px 0;border-top:1px solid var(--line)} .exp:first-child{border-top:0}
-.exp ul{margin:4px 0 0;padding-left:18px;color:var(--ink-2);font-size:var(--fs-sm)}
-.exp.fold li:nth-child(n+3){display:none}
-.exp .lk{padding:2px 0;font-size:var(--fs-micro)}
-.relstat{display:flex;gap:var(--sp-2);flex-wrap:wrap;margin-bottom:var(--sp-3)}
+/* ---------- 数据：年轮在最上面 ---------- */
+.ringpg{position:relative;height:100vh;height:100svh;min-height:560px;text-shadow:0 1px 14px rgba(3,5,18,.7)}
+.ringtxt{position:absolute;left:var(--px);top:22vh;width:min(400px,86vw);z-index:1} .ringtxt h1{font-weight:600;font-size:44px;line-height:1.3} .ringtxt .sub{margin-top:14px;font-size:16px;line-height:1.9} .ringtxt .seg{margin-top:14px}
+.rtip{margin:34px 0 0;padding-top:20px;border-top:1px solid var(--line-2);font-size:17px} .rtip b{display:block;font:600 24px/1.5 var(--song);color:var(--accent)}
+.ring{position:absolute;right:max(0px,calc(var(--px) - 38px));top:78px;width:58%;height:calc(100% - 92px);outline-offset:-6px;touch-action:pan-y}
+#p-data .pmore{padding-top:40px} .td-sub{margin-top:16px;color:var(--ink-2);font-size:var(--fs-sm);line-height:1.9} .td-sub .tag{margin:2px 6px 2px 0} .td-acts li .meta{white-space:nowrap}
+.how2{display:none} .turns{max-height:760px} .aud{padding:18px 0;border-top:1px solid var(--line);overflow-wrap:anywhere} .aud:first-child{border-top:0} .audsaid{margin:6px 0;font:600 18px/1.6 var(--song)} .tctx{margin:8px 0;white-space:pre-line;padding-left:16px;border-left:2px solid var(--line)}
+.cands{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px} .cands>li{padding-left:16px;border-left:2px solid var(--line)} .cands>li.on{border-color:var(--accent)} .cands .ctext{font-size:16px} .cands>li.on .ctext{font:600 18px/1.6 var(--song);color:var(--accent-ink)} .cands>li.veto .ctext{color:var(--ink-3)}
+.rep{margin-top:14px;padding:4px 0 4px 20px;border-left:2px solid var(--line-2);line-height:1.8;overflow-wrap:anywhere} .rep h4{margin:22px 0 6px} .rep h4:first-child{margin-top:0} .rep .verdict{font:600 20px/1.7 var(--song);color:var(--accent-ink)} .rep ul,.rep ol{margin:0;padding-left:1.4em} .rep .cite{font-size:var(--fs-micro);color:var(--ink-3);margin-left:6px} .rep .cite a{color:inherit;margin-right:2px} .rep .srcs li{font-size:var(--fs-sm)} .rep .srcs li:target{background:var(--accent-soft)}
+.eff-h{margin:0} .eff-v{font-family:var(--mono);font-size:var(--fs-micro);word-break:break-all} .wkbar>div{background:var(--accent)!important;border-radius:3px 3px 0 0!important} #agentList li{align-items:flex-start}
+.route{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:11px 0;border-top:1px solid var(--line)} .route:first-child{border-top:0} .route b{min-width:84px;font-family:var(--mono);font-size:14px} .route .arrow{color:var(--ink-3)} .steps{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 
-/* 弹层 */
-.dpriv{margin-top:var(--sp-2);flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
-.drawer-bg{position:fixed;inset:0;background:rgba(30,20,14,.32);z-index:60;opacity:0;pointer-events:none;transition:opacity .2s}
-.drawer-bg.on{opacity:1;pointer-events:auto}
-.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:var(--bg);z-index:61;transform:translateX(102%);transition:transform .22s ease;display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
-.drawer.on{transform:none}
-.drawer .dh{display:flex;gap:12px;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
-.drawer .dh .pa{width:48px;height:48px;font-size:var(--fs-t3)}
-.drawer .dh .nm{font-weight:700;font-size:var(--fs-t3)}
-.drawer .dbody{flex:1;overflow:auto;padding:16px 18px 30px}
-.drawer .df{display:flex;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
-.drawer .df .sp{flex:1}
-.drawer .df:not(.dpriv){padding-bottom:6px}
-.drawer .df.dpriv{border-top:0;padding-top:4px;align-items:center;gap:6px 8px}
-.drawer .df.dpriv>.meta:last-child{flex-basis:100%}
-@media (max-width:560px){.drawer .df.dpriv>.meta:last-child{display:none}}
-.pf{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.pf .full{grid-column:span 2}
-@media (max-width:520px){.pf{grid-template-columns:minmax(0,1fr)}.pf .full{grid-column:span 1}}
-.drawer .minis{margin-bottom:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
-@media (max-width:560px){.drawer .minis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.said-list{list-style:none;margin:0;padding:0}
-.said-list li{padding:7px 0;border-top:1px dashed var(--line-2);font-size:var(--fs-meta);display:flex;gap:10px}
-.said-list li:first-child{border-top:0}
-.said-list .t{font-family:var(--mono);font-size:var(--fs-micro);color:var(--ink-3);white-space:nowrap;padding-top:2px}
-.dtabs{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
-.sec-t{font-size:var(--fs-sm);font-weight:700;color:var(--ink-2);margin:var(--sp-5) 0 var(--sp-2)}
-.sec-t:first-child{margin-top:0}
-.field.spec{margin-bottom:14px} .field.spec ul{margin:0;padding-left:18px} .field.spec .lt{font-weight:400}
-.hm{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--sp-3)}
-.hm .stat{background:var(--surface-2);box-shadow:none}
-.blind{list-style:none;margin:0;padding:0}
-.blind li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)} .blind li:first-child{border-top:0}
-.blind li.her{background:var(--accent-soft);border-radius:var(--r-sm)} .blind li.miss{background:var(--warn-soft);border-radius:var(--r-sm)}
-.blind label{flex:1;display:flex;gap:10px;align-items:center;cursor:pointer}
-.pck{float:right;display:inline-flex;gap:4px}
-.pck .btn{min-height:22px;padding:0 8px;font-size:var(--fs-micro)}
+/* ---------- 设置 ---------- */
+#setNav+.setpg,.setpg{padding-top:34px} .kbar{display:flex;gap:10px 28px;flex-wrap:wrap;align-items:center;margin-bottom:14px} .kdir{display:flex;gap:0 20px;flex-wrap:wrap;margin-bottom:10px} .kdir button{border:0;background:none;color:var(--ink-2);min-height:34px;padding:0;cursor:pointer;font-size:14.5px} .kdir button:hover{color:var(--accent)} .kdir .n{color:var(--accent);font-weight:700;margin-left:4px} #kAll{color:var(--accent-ink);font-weight:600}
+.knobs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 clamp(40px,5vw,88px)} .kgroup{scroll-margin-top:96px} .kgroup .sec-t{font-size:23px;margin:46px 0 8px} .knob{padding:16px 0;border-top:1px solid var(--line)}
+.knob .top-l{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap} .knob .lb{font-weight:650;flex:1;min-width:8em;font-size:16px} .knob .val{font:600 22px/1.2 var(--song);color:var(--accent)} .knob .hint{font-size:var(--fs-meta);color:var(--ink-3);margin-top:4px;line-height:1.65}
+.knob.changed .lb::after{content:"调过";margin-left:10px;font-size:12.5px;font-weight:600;color:var(--accent)} .knob.off{opacity:.5} .knob .input{min-height:36px} .knob .input.wide{width:100%;flex-basis:100%} .knob .input.short{width:150px} .knob select.ksel{width:auto;min-width:150px;max-width:min(100%,320px)}
+.logbox{background:rgba(5,8,24,.72);border:1px solid var(--line);color:#E3E6EC;font:12.5px/1.7 var(--mono);border-radius:var(--r-lg);padding:18px 20px;height:68vh;overflow:auto;white-space:pre-wrap;word-break:break-all;scrollbar-width:thin} .logbox .w{color:#F2C36B} .logbox .e{color:#FF9A9A} .logbox .s{color:#8EDDB0} .logbox .d{color:#8E97BC}
+.grid>.c12.is-empty{grid-column:span 6} .grid>.c12.is-empty.wide{grid-column:span 12}
 
-/* ---------- 工作台：学到的 ---------- */
-.lab-q{border-radius:var(--r);background:var(--surface-2);padding:12px 14px;font-size:var(--fs-sm);color:var(--ink-2);line-height:1.75;max-height:300px;overflow:auto}
-.lab-did{margin:12px 0}
-.tag.warn{background:var(--warn-soft)}
-.lab-help{font-size:var(--fs-sm);color:var(--ink-2);line-height:1.7}.lab-help summary{cursor:pointer;color:var(--ink);font-weight:600}
-.lab-help ul{margin:6px 0 6px 18px;padding:0}.lab-help p{margin:6px 0}
-.lab-steps{margin:10px 0;padding:10px 14px;border-left:3px solid var(--line);font-size:var(--fs-sm);color:var(--ink-2);line-height:1.7}
-.lab-how{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.lab-how .tag{cursor:pointer;user-select:none}.lab-how .tag.on{outline:2px solid var(--accent,#c77)}
-.lab-item{border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:12px}.lab-item .lab-q{max-height:160px}
-.lab-item .lab-acts .btn{min-height:36px;padding:0 12px}.lab-item .btn.on{outline:2px solid var(--accent,#c77)}
-.lab-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.lab-acts .btn{min-height:44px;padding:0 18px;font-size:var(--fs-sm)}
-.lab-prog{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px}
-.lab-prog .k{font-size:var(--fs-meta);color:var(--ink-3);display:flex;justify-content:space-between;margin-bottom:6px}
-
-.gate3 .stat{background:var(--surface-2);box-shadow:none}
-.grid>.card.is-empty{grid-column:span 6} .grid>.card.is-empty.wide{grid-column:span 12}
-.grid>.card.is-empty .card-b{padding-top:var(--sp-2);padding-bottom:var(--sp-4)}
-@media (max-width:860px){.grid>.card.is-empty{grid-column:span 12}}
-.gate3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-3)}
-@media (max-width:560px){.gate3{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:520px){.wkbar:nth-last-child(n+9){display:none!important}}   /* 43.1 每周平均分：手机上只画最近 8 周，12 周放不下 */
-.rows li .tri{margin-left:auto}
-.rname{font-weight:600}
-#agentList li{align-items:flex-start}
-#agentList li>.tag{margin-top:2px;flex:none}
-#lfPlans .adm-only{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
-#lfPlans .adm-only .btn{height:24px;padding:0 8px}
-#exList,#jgList,#loreList,#knowList,#dailyList,#stkList,#lfKnow{max-height:560px;overflow:auto;overscroll-behavior:contain;padding-right:6px}
-.lrow-acts{display:flex;gap:6px;align-items:center;flex:none}
-.stks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--sp-3)}
-.stk{padding:10px;text-align:center;border-radius:var(--r);background:var(--surface-2);display:flex;flex-direction:column;gap:6px;align-items:center}
-.stk img{max-width:100%;height:90px;object-fit:contain}
-.fsrc{font-size:var(--fs-micro)}
-
-/* ---------- 工作台：性格开关 ---------- */
-.kbar{display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:center;margin-bottom:var(--sp-3)}
-.kdir{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:var(--sp-4)}
-.kdir button{border:0;background:var(--surface-2);color:var(--ink-2);border-radius:var(--r-pill);min-height:30px;padding:0 12px;cursor:pointer;font-size:var(--fs-meta)}
-.kdir button:hover{background:var(--accent-soft);color:var(--accent-ink)}
-.kdir button .n{color:var(--accent-ink);font-weight:700;margin-left:4px}
-.knobs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}
-@media (max-width:760px){.knobs{grid-template-columns:minmax(0,1fr)}}
-.kgroup{scroll-margin-top:16px}
-.kgroup .sec-t{margin-top:var(--sp-5)}
-.knob{padding:10px 0;border-top:1px solid var(--line)}
-.knob .top-l{display:flex;align-items:center;gap:8px}
-.knob .lb{font-weight:600;flex:1;min-width:0}
-.knob .val{font-family:var(--mono);font-size:var(--fs-meta);font-weight:700;color:var(--accent-ink);min-width:54px;text-align:right}
-.knob .hint{font-size:var(--fs-micro);color:var(--ink-3);margin-top:2px}
-.knob .base{color:var(--ink-3)}
-.knob input[type=range]{width:100%;accent-color:var(--accent);margin:6px 0 0}
-.knob.changed .lb::after{content:"已调";margin-left:8px;font-size:var(--fs-micro);font-weight:700;color:var(--accent-ink);background:var(--accent-soft);padding:1px 8px;border-radius:var(--r-pill)}
-.knob.off{opacity:.5}
-.knob .input{min-height:32px}
-.knob .top-l{flex-wrap:wrap}
-.knob .lb{min-width:8em}
-.knob .input.wide{width:100%;flex-basis:100%} .knob .input.short{width:140px}
-.knob select.ksel{height:34px;width:auto;min-width:140px;max-width:min(100%,300px)}
-.evbars{display:flex;gap:6px;align-items:flex-end;height:110px}
-.evbars>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px}
-.evbars i{display:block;width:100%;max-width:42px;background:var(--s1);border-radius:6px 6px 2px 2px}
-
-/* ---------- 工作台：大模型 / 日志 ---------- */
-.route{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line);font-size:var(--fs-meta)}
-.route:first-child{border-top:0}
-.route b{min-width:64px;font-family:var(--mono)}
-.route .arrow{color:var(--ink-3)}
-.steps{display:flex;flex-direction:column;gap:12px}
-.logbox{background:#15171C;color:#E3E6EC;font:12px/1.65 var(--mono);border-radius:var(--r);padding:12px 14px;height:64vh;overflow:auto;white-space:pre-wrap;word-break:break-all}
-.logbox .w{color:#F2C36B} .logbox .e{color:#FF9A9A} .logbox .s{color:#8EDDB0} .logbox .d{color:#9C8E82}
-.mb{margin-bottom:var(--sp-4)}
-.grow-x{flex:1;min-width:0}
-.wbmain{min-width:0}
-
-body:not(.admin) .side .adm-gt{display:none}
-.mt{margin-top:var(--sp-3)}
-/* 30.0 手机上：表格能横着滑、按钮和开关目录换行、卡片内边距收一点、输入框不撑出屏幕 */
-@media (max-width:560px){
-  table{display:block;overflow-x:auto;max-width:100%}
-  .kdir{display:flex;flex-wrap:wrap;gap:6px}
-  .spot .btn{margin:4px 4px 0 0}
-  .card-b{padding-left:12px;padding-right:12px}
-  .card-h{flex-wrap:wrap;gap:6px}
-  .card-h .hint{flex-basis:100%}
-  input.input,textarea{max-width:100%}
-  .tools{flex-wrap:wrap;gap:6px}
-  #p-llm table td,#p-llm table th{white-space:nowrap}
-  #useTbl{display:table}                                          /* 42.1 功能台账：手机上“怎么触发”收到名字下面 */
-  #useTbl .how,#useTbl .tot{display:none} #useTbl .how2{display:block}
-  #useTbl th,#useTbl td{padding-left:4px;padding-right:4px}
+/* ---------- 窄一点 / 手机 ---------- */
+@media (max-width:1100px){.ppl,.rel,.sched{grid-template-columns:minmax(0,1fr)} .knobs{grid-template-columns:minmax(0,1fr)} .chatpg{max-width:none;padding-right:min(24vw,240px)} .grid>.c12.is-empty{grid-column:span 12}}
+@media (max-width:760px){
+  body{padding-bottom:58px} body:not([data-page=home]){--nv:1} .notes{position:relative;right:auto;top:auto;width:auto;margin:0 18px;padding-top:70px} .notes:not(:has(>:not([hidden]):not(:empty))){display:none} .notes~.page .wrap{padding-top:84px}
+  .wrap{padding-top:84px} .foot{padding-top:52px;padding-bottom:40px}
+  .first{min-height:max(570px,min(400px + 38vw,690px));margin-bottom:-58px} body[data-page=home] #main>.notes{position:absolute;z-index:8;left:0;right:0;padding-top:186px}
+  .term{top:74px;left:clamp(14px,4.4vw,32px)} .term h2{font-size:clamp(76px,20vw,132px);width:auto;word-break:normal} .term p{margin:8px 0 0 7px;font-size:15px}
+  .say{bottom:214px;max-width:none;right:var(--px)} .say h1{font-size:max(18px,calc(clamp(27px,6.6vw,42px)*var(--k)))} .say>p{margin:6px 0 10px} .act{gap:2px 14px;flex-wrap:nowrap} .act .btn{padding:0 21px} .act .txt{font-size:14.5px} .ask .btn{flex:none}
+  .lampnote{left:var(--px);right:20px;bottom:144px;font-size:15px} .lampnote b{font-size:30px}
+  .year{bottom:70px;height:58px;left:clamp(14px,4vw,40px);right:clamp(14px,4vw,40px)} .tk i{font-size:0;padding-top:28px} .tk i.on{font-size:14px} .tk i span{position:relative;left:50%;transform:translateX(-50%);display:inline-block} .tk .td span{border:0}
+  #homeMore{padding-top:96px} .part+.part{margin-top:64px} .part h2,.part2 h2{font-size:27px} .two{grid-template-columns:minmax(0,1fr);gap:56px} .big{font-size:88px}
+  .tl{height:auto;margin:18px 0 40px;padding-top:128px} .tl p{position:static;max-width:none!important;display:flex;gap:14px;padding:5px 0;font-size:15px} .tl p time{flex:none} ul.tl{padding-top:0;margin:4px 0 0} ul.tl li{grid-template-columns:minmax(0,1fr);gap:0} .why li{grid-template-columns:7.4em minmax(0,1fr) auto;gap:10px} .why em{gap:6px 7px} .stats{gap:28px 22px}
+  .chatpg{height:calc(100svh - 58px);padding:72px 18px 10px} .notes:has(>:not([hidden]):not(:empty))~#p-chat .chatpg{padding-top:12px;height:calc(100svh - 160px)} .chathead h1{font-size:26px} .chatbar{gap:0 16px;margin-top:4px} .chatbar .search{flex:1 1 100%} .log li{grid-template-columns:44px minmax(0,1fr);gap:0 10px;font-size:16px} .log li b,.log li>span{grid-column:2} .log li b{line-height:1.6} .log time{grid-row:1} .log .her>span{font-size:20px} .log .cont b,.log .cont time{display:none} .stop-on .s-long{display:none} .stop-on .s-short{display:inline}
+  .inp{gap:12px;flex-wrap:wrap} .inp .input{flex:1 1 200px} .inp .txt{order:3;min-height:34px;font-size:14.5px} .inp .btn{padding:0 20px}
+  .ptools .seg{gap:0 15px} .pcard{padding:18px 0 16px} .pcard .nmt{font-size:24px} .pcard .ft{flex-wrap:wrap;gap:4px 18px} .pcard .kvs{flex:1 1 100%} .pcard .kvs.e{display:none} .pcard .pn{flex:1}
+  .herhead{grid-template-columns:minmax(0,1fr);gap:18px;min-height:0;margin-bottom:22px} .moon{order:-1;width:min(62vw,270px);margin:10px auto 4px} .hername{font-size:92px} .hername.plain{font-size:52px} .hermood{font-size:22px;margin-top:14px} .wrap>.subnav{margin-bottom:22px} .tabs1 button{font-size:16px}
+  .todo{padding:80px 18px 24px;min-height:calc(100svh - 58px)} .qseg{gap:0 16px} body[data-q=audit][data-page=learn] #veil::before{background:linear-gradient(0deg,rgba(5,9,26,.94) 0,rgba(5,9,26,.88) 50%,rgba(5,9,26,.16) 74%,rgba(5,9,26,.5) 100%)} #auditCard{max-width:none;justify-content:flex-end;padding-top:25vh} .tcard dl{margin:4px 0 10px} .tcard dl div{font-size:15px;line-height:1.65} .tcard h1{font-size:calc(clamp(26px,6.6vw,38px)*var(--k))} .rv{margin-top:8px} .rv span{margin-top:6px} .rv em{font-size:19px} .pick{gap:8px;margin-top:18px} .pick button{padding:0 17px 0 14px;min-height:50px;font-size:16px;gap:9px} .left{margin-top:14px}
+  .ringpg{min-height:0;height:auto;padding:84px 0 8px} .ringtxt{position:static;width:auto;padding:0 var(--px)} .ringtxt h1{font-size:30px} .ringtxt .sub{font-size:14.5px;line-height:1.75;margin-top:6px} .rtip{margin-top:12px;padding-top:12px;font-size:16px} .rtip b{font-size:21px} .ring{position:static;display:block;width:100%;height:min(108vw,560px)}
+  .pf{grid-template-columns:minmax(0,1fr)} .pf .full{grid-column:span 1} .drawer .minis{grid-template-columns:repeat(2,minmax(0,1fr))} .drawer .df.dpriv>.meta:last-child{display:none}
+  .setpg{padding-top:20px} .kgroup .sec-t{font-size:21px;margin-top:34px} .logbox{height:60vh;padding:14px} input.input,textarea.input,select.input{max-width:100%} .wkbar:nth-last-child(n+9){display:none!important}
+  table.dt,table.cmp{display:block;overflow-x:auto} #useTbl{display:table} #useTbl .how,#useTbl .tot{display:none} #useTbl .how2{display:block} #useTbl th,#useTbl td{padding-right:8px} .rows li{flex-wrap:wrap} .rows li .tri{margin-left:auto} .rows .grow{flex:1 1 200px}
 }
-.groups .gcard{background:var(--surface-2);box-shadow:none}
-@media (min-width:561px){#useTbl .how2{display:none}}
-.qcard{scroll-margin-top:90px}
-#p-learn .grid>.card.qcard{grid-column:span 12}
-.herpart{min-width:0}
-body.on-home .alerts{display:none}
-#p-learn .qcard.qoff{display:none}
+/* 竖着的平板：日期压在树叶上，字后面跟着一团薄雾 */
+@media (min-width:761px) and (max-aspect-ratio:51/50){.term p{position:relative} .term p::before{content:"";position:absolute;inset:-36px -76px -36px -64px;z-index:-1;background:radial-gradient(closest-side,rgba(var(--c1),var(--c2),var(--c3),var(--va)) 0,rgba(var(--c1),var(--c2),var(--c3),calc(var(--va)*.62)) 52%,rgba(var(--c1),var(--c2),var(--c3),0) 100%)}}
+/* 矮屏幕：聊天压到树干上去了，左边压深的那一片伸长一点 */
+@media (max-height:720px) and (min-width:761px){body[data-page=chat] #veil::before{background:linear-gradient(180deg,rgba(5,9,26,.55) 0,rgba(5,9,26,0) 120px),linear-gradient(84deg,rgba(5,9,26,.90) 0,rgba(5,9,26,.80) 36%,rgba(5,9,26,0) 74%)}}
+@media (max-height:640px) and (min-width:761px){.top{padding-top:12px;padding-bottom:10px} .say{bottom:104px} .say h1{-webkit-line-clamp:3} .chatpg{padding-top:74px} .todo{padding-top:76px} .ringtxt{top:90px}}
 </style>
 </head>
-<body>
+<body data-page="home">
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="veil" aria-hidden="true"></div>
 
-<header class="band home" id="band">
-  <div class="band-in">
-    <div class="bw-head">
-      <a class="bw-brand" href="#home" id="brand"><span class="ava" id="ava" aria-hidden="true">满</span><span id="name">小屋</span><span class="sub" id="sub">正在连接…</span></a>
-      <nav class="bw-nav" id="tabs" aria-label="主导航">
-        <button data-p="home" class="on">今天</button>
-        <button data-p="chat">群聊</button>
-        <button data-p="ppl">群友</button>
-        <button data-p="life">她</button>
-        <button data-p="learn">待办<span class="badge" id="todoBadge"></span></button>
-        <button data-p="data">数据</button>
-        <button data-p="knobs">设置</button>
-      </nav>
-      <div class="bw-tools">
-        <a class="bw-ib" id="hub" href="../" title="回小屋首页" aria-label="回小屋首页" hidden></a>
-        <button class="bw-ib" id="menuBtn" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
-        <div class="menu" id="menu" role="menu" hidden>
-          <button class="mob" data-go="ppl" role="menuitem"><span data-i="users"></span>群友</button>
-          <button class="mob" data-go="data" role="menuitem"><span data-i="bars"></span>数据</button>
-          <button class="mob" data-go="knobs" role="menuitem"><span data-i="sliders"></span>设置</button>
-          <hr class="mob">
-          <button id="theme" role="menuitem"><span id="themeIco"></span><span id="themeTxt">切到深色</span></button>
-          <button id="refresh" role="menuitem"><span data-i="refresh"></span>刷新</button>
-          <a id="helpdoc" role="menuitem" href="https://github.com/star031104/xiaoman-wechat/blob/main/docs/%E5%B0%8F%E5%B1%8B.md" target="_blank" rel="noopener" title="小屋使用说明：每一页、每个开关是干什么的"><span data-i="book"></span>使用说明</a>
-        </div>
-      </div>
-    </div>
-  </div>
+<header class="top onsky" id="band">
+  <a class="logo" href="#home" id="brand" aria-label="回到今天"><span id="name">小屋</span></a>
+  <p class="st" id="st"><i aria-hidden="true"></i><span id="sub">正在连接…</span></p>
+  <nav id="tabs" aria-label="主导航">
+    <button data-p="home" aria-current="page">今天</button>
+    <button data-p="chat">群聊</button>
+    <button data-p="ppl">群友</button>
+    <button data-p="life">她</button>
+    <button data-p="learn">待办<sup class="badge" id="todoBadge"></sup></button>
+    <button data-p="data">数据</button>
+    <button data-p="knobs">设置</button>
+  </nav>
 </header>
 
 <main id="main">
-<div class="downbar" id="downBar" role="alert" hidden></div>
-<div class="alerts" id="alerts" role="status" aria-live="polite"></div>
-<!-- ================= 首页 ================= -->
+<div class="notes" id="notes">
+  <div class="notice bad" id="downBar" role="alert" hidden></div>
+  <div class="alerts" id="alerts" role="status" aria-live="polite"></div>
+  <div class="alerts" id="pills"></div>
+</div>
+
+<!-- ================= 今天 ================= -->
 <section class="page on" id="p-home">
-  <div class="wb-pills" id="pills"></div>
-  <div class="k-today">
-    <div class="lock" id="heroPic">
-      <img src="avatar/portrait" alt="" id="portrait">
-      <div class="ph" id="portraitPh" hidden aria-hidden="true">满</div>
-      <div class="lkx lk-top"><span id="lkGroup"></span><span><span class="dot" id="hDot"></span><span id="hWhen">…</span></span></div>
-      <div class="lkx lk-date" id="lkDate"></div>
-      <div class="lkx lk-clock num" id="lkClock">--:--</div>
-      <div class="lkx lk-mood"><b id="hello">…</b><span id="doing"></span><span id="helloMore" hidden></span><span id="eyebrow" hidden></span></div>
-      <div class="notes" id="notes" aria-live="polite"><div id="notesDyn" style="display:contents"></div>
-        <div class="nt" id="said" hidden><img src="avatar/avatar" alt="" id="saidAva" hidden><span class="ini" id="saidIni" hidden>满</span>
-          <div class="h"><b>她在群里说</b><span id="saidWhen"></span></div><div id="saidText"></div></div>
+  <div class="first onsky" id="hero">
+    <div class="term song"><h2 id="term"></h2><p id="termDay"></p></div>
+    <div class="say" id="say">
+      <h1 class="song" id="saidText">&nbsp;</h1><p id="saidWhen">&nbsp;</p>
+      <div class="act" id="sayAct"><button type="button" class="btn pri lg" id="toChat">去群里看</button><button type="button" class="txt" id="askOpen">让她说点什么</button><button type="button" class="txt" id="toDay">看她的一天</button></div>
+      <form class="ask" id="askForm" hidden><input class="input" id="askTopic" maxlength="80" autocomplete="off" aria-label="想让她聊点什么" placeholder="想让她聊点什么，可以不填"><button class="btn pri lg" id="askGo">让她说</button><button type="button" class="txt" id="askNo">算了</button></form>
+    </div>
+    <a class="lampnote" id="lampNote" href="#learn" data-go="learn" data-q="auditCard" hidden><b id="lampN"></b><span id="lampT"></span></a>
+    <div class="year" id="year" role="slider" tabindex="0" aria-label="拖动看一年二十四个节气" aria-valuemin="0" aria-valuemax="23"><div class="tk" id="ticks" aria-hidden="true"></div><b class="kn" aria-hidden="true"></b></div>
+  </div>
+  <div class="pmore" id="homeMore">
+    <section class="part">
+      <div class="part-h"><h2>她的一天</h2><span class="sp"></span><button type="button" class="txt" id="replan">重新排</button></div>
+      <p class="sub" id="daySub"></p>
+      <div class="tl" id="dayLine"></div>
+      <div class="stats" id="kpis"></div>
+    </section>
+    <div class="two part">
+      <section id="weekW"><h2>她这周说得怎么样</h2><p class="sub" id="weekMeta"></p><div id="weekBody"><div class="meta">在算…</div></div></section>
+      <div>
+        <section id="whyW"><h2>她为什么没说话</h2><p class="sub" id="whyMeta"></p><div id="whyBody"><div class="meta">在算…</div></div></section>
+        <section class="part2" id="recentCard"><h2>她最近说的</h2><ul class="said3" id="recentHer"></ul></section>
       </div>
     </div>
-    <div class="wg">
-      <div class="w w4 todo" id="todoW"><h3>要你看一眼<span class="sp"></span><span id="todoHint"></span></h3><div class="todo-row" id="todoRow"><div class="none">在算…</div></div></div>
-      <div class="w w4" id="wxW"><h3>她的天气<span class="sp"></span><button class="btn sm ghost" id="replan" style="color:var(--ink-3)">重新排</button></h3>
-        <div class="wx"><div><div class="temp num" id="wxTemp">0<small>条 / 小时</small></div><div class="cond" id="wxCond"></div><div class="hl" id="wxHi"></div></div>
-          <ol class="hours" id="wxHours"></ol></div>
-        <ul class="tl" id="plan" hidden></ul></div>
-      <div class="stats" id="kpis"></div>
-      <div class="w w2" id="recentCard"><h3>她最近说的<span class="sp"></span><button class="btn sm ghost" data-go="chat" style="color:var(--ink-3)">去群聊</button></h3><ul class="said3" id="recentHer"></ul></div>
-      <div class="w w2" id="fcW"><h3>7 天预报<span class="sp"></span><span class="meta">条形 = 群里多热，橙线 = 她说了多少</span></h3><div class="fc" id="fc"><div class="meta">在算…</div></div></div>
-      <div class="w w2" id="whyW"><h3>她为什么没说话<span class="sp"></span><span class="meta" id="whyMeta"></span></h3><div id="whyBody"><div class="meta">在算…</div></div></div>
-      <div class="w w2" id="weekW"><h3>她这周说得怎么样<span class="sp"></span><span class="meta" id="weekMeta"></span></h3><div id="weekBody"><div class="meta">在算…</div></div></div>
-      <div class="w w4" id="groupsCard" hidden><h3>她待的群</h3><div class="groups" id="groups"></div></div>
-    </div>
+    <section class="part" id="groupsCard" hidden><h2>她待的群</h2><div class="groups" id="groups"></div></section>
   </div>
-  <div class="foot">每 20 秒自动刷新 · 天色跟着时间变：早上蓝、傍晚橙、夜里深蓝</div>
 </section>
 
-<!-- ================= 她的日子 ================= -->
-<section class="page" id="p-life">
-  <div class="her-hero" id="herHero"><img src="avatar/portrait" alt="" id="herPic"><div class="in"><b id="herName">她</b><span class="s" id="herSub"></span>
-    <div class="q" id="herMood"></div><div class="wxl" id="herWx"></div><div class="cp" id="herCp"></div></div></div>
-  <div class="subnav"><div class="seg" id="herSeg"><button data-h="life" class="on">她的日子</button><button data-h="me">人设和兴趣</button><button data-h="learn">她学到的</button></div></div>
+<!-- ================= 她 ================= -->
+<section class="page" id="p-life"><div class="wrap">
+  <div class="herhead" id="herHero">
+    <div class="her-t"><h1 class="hername" id="herName">她</h1><p class="sub" id="herSub"></p>
+      <p class="hermood song" id="herMood"></p><p class="hercp" id="herCp"></p></div>
+    <figure class="moon" id="herMoon"><img src="avatar/portrait" alt="" id="herPic" loading="lazy"></figure>
+  </div>
+  <div class="subnav tabs1"><div class="seg" id="herSeg"><button data-h="life" class="on">她的日子</button><button data-h="me">人设和兴趣</button><button data-h="learn">她学到的</button></div>
+    <span class="sp"></span><div class="seg" id="lifeSeg"></div></div>
   <div class="herpart" id="herLife">
-  <div class="tools mb"><div class="seg" id="lifeSeg"></div><span class="sp"></span>
-    <span class="meta">每周回想、慢慢长出来的性格、说过的喜好、和大家多熟、记着的约定、分享过的、知道的</span></div>
   <div class="grid">
     <div class="card c8">
       <div class="card-h"><h3><span data-i="note"></span>这一周的她</h3><span class="sp"></span><span class="hint">每周一自己回想一次</span></div>
@@ -509,7 +312,7 @@ body.on-home .alerts{display:none}
   <div class="grid">
     <div class="card c5">
       <div class="card-b">
-        <div class="persona-h"><div class="ava plain" id="ava3">满</div>
+        <div class="persona-h">
           <div><div class="nm" id="hName"></div><div class="meta" id="hSub"></div></div></div>
         <dl class="kv" id="hKv"></dl>
         <div id="hWarn" class="notice mt" hidden></div>
@@ -598,93 +401,59 @@ body.on-home .alerts{display:none}
       <div class="card-b"><ul class="rows" id="dailyList"></ul></div>
     </div>
   </div>
-  <div class="foot">“用”：她一定会参考 · “不用”：永远不进提示词 · “自动”：交给她自己判断（说话方式出现 2 次以上、黑话判断为真黑话才用）</div>
+  <p class="meta partnote">“用”：她一定会参考。“不用”：永远不进提示词。“自动”：交给她自己判断（说话方式出现 2 次以上、黑话判断为真黑话才用）。</p>
   </div>
-</section>
-
-<!-- ================= 她 ================= -->
-
-
-<!-- ================= 工作台 ================= -->
-
+</div></section>
 
 <!-- ================= 群聊 ================= -->
-<section class="page" id="p-chat">
-  <div class="chatbar">
-    <div class="seg" id="gseg"></div>
-    <div class="search"><span data-i="search"></span><input class="input" id="cq" placeholder="搜聊天记录（内容或名字）"></div>
-    <div class="chatctl">
-      <label class="chk"><span class="switch"><input type="checkbox" id="mute"><span></span></span>这个群先别说话</label>
+<section class="page" id="p-chat"><div class="chatpg">
+  <div class="chathead">
+    <div class="ct"><h1 id="chatT">群聊</h1><p class="sub" id="chatS"></p></div>
+    <div class="chatbar">
+      <div class="seg" id="gseg" hidden></div>
+      <div class="search"><span data-i="search"></span><input class="input" id="cq" placeholder="搜聊天记录" aria-label="搜聊天记录（内容或名字）"></div>
+      <label class="chk"><span class="switch"><input type="checkbox" id="mute"><span></span></span>先别说话</label>
       <div class="stopbox" id="stopBox"></div>
+      <button type="button" class="txt" id="gOpen">她记得的事</button>
     </div>
+    <p class="meta" id="muteNote" hidden>她在这个群闭麦了：消息照样记、照样认识人，只是不主动说话（你替她说的除外）。</p>
   </div>
-  <div id="muteNote" class="notice" hidden><span data-i="pause"></span>她在这个群“闭麦”中：消息照样记、照样认识人，只是不主动说话（你替她说的除外）。</div>
-  <div class="chatwrap">
-    <div class="card chatcard">
-      <div class="chat" id="chat"></div>
-      <div class="typing" id="typing" hidden></div>
-      <button class="btn sm pri newmsg" id="newMsg" hidden>有新消息 ↓</button>
-      <form class="composer" id="sayForm">
-        <textarea class="input" id="sayText" rows="1" placeholder="替她说一句（原样发到群里）"></textarea>
-        <button class="btn pri" type="submit"><span data-i="send"></span>发</button>
-      </form>
-    </div>
-    <div class="panels">
-      <details class="card" open>
-        <summary><span data-i="spark"></span>让她开口</summary>
-        <div class="card-b">
-          <div class="field"><label for="topic">想让她聊点什么（可不填）</label><input class="input" id="topic" placeholder="比如：周末去哪玩"></div>
-          <button class="btn pri mt" id="nudge">让她现在说点什么</button>
-          <p class="meta">会照她的人设和群里最近的话题说，跟她平时自己说话一样。</p>
-        </div>
-      </details>
-      <details class="card">
-        <summary><span data-i="book"></span>她记得这个群的事</summary>
-        <div class="card-b">
-          <textarea class="input" id="gnotes" rows="8" placeholder="群里最近的事、大家常玩的梗……她每攒一批消息会自己整理一次，也可以手动改"></textarea>
-          <button class="btn sm mt" id="saveNotes">保存</button>
-        </div>
-      </details>
-      <details class="card">
-        <summary><span data-i="info"></span>这个群</summary>
-        <div class="card-b"><dl class="kv" id="ginfo"></dl></div>
-      </details>
-    </div>
-  </div>
-</section>
+  <div class="logwrap"><ol class="log" id="chat" aria-label="聊天记录"></ol>
+    <button type="button" class="btn pri newmsg" id="newMsg" hidden>有新消息</button></div>
+  <div class="typing" id="typing" hidden></div>
+  <form class="inp" id="sayForm"><textarea class="input" id="sayText" rows="1" aria-label="替她说一句" placeholder="替她说一句，原样发到群里"></textarea><button class="btn pri lg" type="submit">发</button><button type="button" class="txt" id="nudgeOpen">让她自己说</button></form>
+  <form class="inp" id="nudgeForm" hidden><input class="input" id="topic" maxlength="80" autocomplete="off" aria-label="想让她聊点什么" placeholder="想让她聊点什么，可以不填"><button class="btn pri lg" id="nudge">让她说</button><button type="button" class="txt" id="nudgeNo">算了</button></form>
+</div></section>
 
 <!-- ================= 群友 ================= -->
-<section class="page" id="p-ppl">
-  <div class="card mb" id="relCard">
-    <div class="card-h"><h3><span data-i="users"></span>关系网和相处经验</h3><div class="seg" id="relseg" hidden></div><span class="sp"></span><span class="hint" id="relHint">每晚整理一次：谁和谁常聊，她对谁说的话常被接、常冷场</span></div>
-    <div class="card-b"><div class="rel"><div><h4>谁和谁常聊</h4><div id="relPairs"></div></div>
-      <div><h4>她和他相处的经验</h4><div id="relExp"></div></div></div></div>
-  </div>
-  <div class="tools">
-    <div class="search"><span data-i="search"></span><input class="input" id="pq" placeholder="搜名字、印象、兴趣…"></div>
-    <div class="seg" id="psort">
-      <button data-s="recent" class="on">最近出现</button><button data-s="msgs">最活跃</button><button data-s="close">最熟</button>
-    </div>
+<section class="page" id="p-ppl"><div class="wrap">
+  <div class="ph"><h1>群友</h1><p class="sub" id="pSub">&nbsp;</p></div>
+  <div class="tools ptools">
+    <div class="search"><span data-i="search"></span><input class="input" id="pq" placeholder="搜名字、印象、兴趣" aria-label="搜群友"></div>
+    <div class="seg" id="psort"><button data-s="recent" class="on">最近出现</button><button data-s="msgs">最活跃</button><button data-s="close">最熟</button></div>
+    <span class="sp"></span>
     <div class="seg" id="pgseg" hidden></div>
-    <div class="seg" id="pfilter">
-      <button data-f="all" class="on">全部<span class="n" id="nAll"></span></button><button data-f="prof">有画像<span class="n" id="nProf"></span></button><button data-f="none">还没画像<span class="n" id="nNone"></span></button>
-    </div>
+    <div class="seg" id="pfilter"><button data-f="all" class="on">全部<span class="n" id="nAll"></span></button><button data-f="prof">有画像<span class="n" id="nProf"></span></button><button data-f="none">还没画像<span class="n" id="nNone"></span></button></div>
   </div>
-  <p class="meta" id="pHint"></p>
   <div class="ppl" id="ppl"></div>
-</section>
+  <p class="meta partnote" id="pHint"></p>
+  <div class="card relcard" id="relCard">
+    <div class="card-h"><h3>关系网和相处经验</h3><div class="seg" id="relseg" hidden></div><span class="sp"></span><span class="hint" id="relHint">每晚整理一次：谁和谁常聊，她对谁说的话常被接、常冷场</span></div>
+    <div class="card-b"><div class="rel"><div><h4>谁和谁常聊</h4><div id="relPairs"></div></div><div><h4>她和他相处的经验</h4><div id="relExp"></div></div></div></div>
+  </div>
+</div></section>
 
-<!-- ================= 学到的 ================= -->
-<section class="page" id="p-learn">
+<!-- ================= 待办 ================= -->
+<section class="page" id="p-learn"><div class="todo">
   <div class="subnav"><div class="seg qseg" id="qseg">
       <button data-q="auditCard" class="on">改判<b id="qnAudit"></b></button><button data-q="labCard">该不该说<b id="qnLab"></b></button><button data-q="spotCard">抽查<b id="qnSpot"></b></button><button data-q="calibCard">打分<b id="qnCalib"></b></button><button data-q="pairCard">挑一句<b id="qnPair"></b></button><button data-q="blindCard">盲测</button></div>
-    <div class="seg" id="lseg"></div><span class="sp"></span>
-    <span class="meta" id="learnOff" hidden>“跟着群里学说话”在设置里关着</span><span class="meta" id="qHint">一次做一件，做完点上面换下一件</span></div>
-  <div class="grid">
-    <div class="card c12 qcard" id="auditCard">
-      <div class="card-h"><h3><span data-i="star"></span>改判：复核打的分对不对</h3><span class="sp"></span><span class="hint" id="auditStat"></span></div>
-      <div class="card-b"><div class="small muted" style="margin-bottom:8px">她每句话的分是每天傍晚的复核（Claude）打的，你只要每周抽 30 句看一眼：同意点“差不多”，不同意点“打高了 / 打低了”。你点的会带进第二天的复核，让它照你的口径来。别的几个队列（该不该说、抽查、打分、挑一句）复核每天都在做，想自己判也还能判。</div><div id="auditBox"></div></div>
-    </div>
+    <div class="seg" id="lseg" hidden></div><span class="sp"></span><span class="meta" id="learnOff" hidden>“跟着群里学说话”在设置里关着</span></div>
+  <div class="qcard" id="auditCard">
+    <div class="tcard" id="auditBox" aria-live="polite"></div>
+    <div class="pick" id="auditPick" hidden><button type="button" data-v="ok"><i style="--c:255,186,96"></i>差不多</button><button type="button" data-v="high"><i style="--c:255,112,92"></i>打高了</button><button type="button" data-v="low"><i style="--c:120,176,255"></i>打低了</button></div>
+    <p class="left" id="auditLeft"></p>
+    <details class="more"><summary>这是在看什么</summary><p class="small ink2">她每句话的分是每天傍晚的复核（Claude）打的，你每周抽 30 句看一眼：同意点“差不多”，不同意点“打高了”或“打低了”。你点的会带进第二天的复核，让它照你的口径来。键盘 <span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> 也行。</p><p class="small ink2" id="auditStat"></p></details>
+  </div>
     <div class="card c12 qcard" id="labCard">
       <div class="card-h"><h3><span data-i="quote"></span>这一刻她该不该接话</h3><span class="sp"></span>
         <div class="seg" id="labMode"><button data-m="one" class="on">一条条判</button><button data-m="batch">一屏 10 条</button></div></div>
@@ -724,13 +493,17 @@ body.on-home .alerts{display:none}
       <div class="card-b"><ul class="blind" id="blindList"><li class="empty">点“出一组”开始</li></ul>
         <div class="form2" id="blindActs" hidden><button class="btn pri sm" id="blindGo">交卷</button></div></div>
     </div>
-  </div>
-</section>
+</div></section>
 
 <!-- ================= 数据 ================= -->
 <section class="page" id="p-data">
+  <div class="ringpg">
+    <div class="ringtxt"><h1>最近两周</h1><p class="sub">一圈是一天，越往外越近。圈越厚，那天说得越多。<br>转一圈是二十四小时，红点是她开口的时候。</p><div class="seg" id="wbseg" hidden></div><p class="rtip" id="ringTip" aria-live="polite"></p></div>
+    <canvas class="ring" id="ring" role="img" tabindex="0"></canvas>
+  </div>
+  <div class="pmore">
   <div class="grid">
-    <div class="card c12"><div class="card-h"><h3><span data-i="bars"></span>今天的群</h3><div class="seg" id="wbseg" hidden></div><span class="sp"></span><span class="hint" id="wbHint"></span></div>
+    <div class="card c12"><div class="card-h"><h3><span data-i="bars"></span>今天的群</h3><span class="sp"></span><span class="hint" id="wbHint"></span></div>
       <div class="card-b"><div class="minis" id="kpiMore"></div></div></div>
     <div class="card c12">
       <div class="card-h"><h3><span data-i="bars"></span><span id="chartT">今天每小时的消息</span></h3><span class="sp"></span>
@@ -814,16 +587,15 @@ body.on-home .alerts{display:none}
         <div class="card-b tblwrap"><table class="cmp" id="eff"></table></div></details>
     </div>
   </div>
+  </div>
 </section>
 
-<!-- ================= 性格开关 ================= -->
-<div class="subnav" id="setNav" hidden><div class="seg" id="setSeg"><button data-p="knobs" class="on">性格开关</button><button data-p="llm">大模型</button><button data-p="log">日志</button></div>
-  <span class="sp"></span><span class="meta">改了马上生效，存在她的数据里</span></div>
-<section class="page" id="p-knobs">
+<!-- ================= 设置 ================= -->
+<div class="wrap" id="setNav" hidden><div class="ph"><h1>设置</h1><p class="sub">改了马上生效，存在她的数据里</p></div>
+  <div class="subnav"><div class="seg tabs1" id="setSeg"><button data-p="knobs" class="on">性格开关</button><button data-p="llm">大模型</button><button data-p="log">日志</button></div></div></div>
+<section class="page setpg" id="p-knobs">
   <div class="card">
-    <div class="card-h"><h3><span data-i="sliders"></span>性格开关</h3><span class="sp"></span>
-      <span class="hint" id="kHint">拖动马上生效，存在她的数据里（重启也还在）；没调过的用 config.yaml 里的值</span>
-      <button class="btn sm" id="resetAll">全部恢复</button></div>
+    <div class="card-h"><h3>性格开关</h3><span class="sp"></span><button class="btn sm" id="resetAll">全部恢复</button><span class="hint" id="kHint">拖动马上生效，重启也还在；没调过的用 config.yaml 里的值</span></div>
     <div class="card-b" id="kSegBox" hidden><div class="seg" id="kseg"></div>
       <p class="meta" id="kNote"></p></div>
     <div class="card-b">
@@ -833,11 +605,8 @@ body.on-home .alerts{display:none}
       <div id="knobs"></div>
     </div>
   </div>
-  
 </section>
-
-<!-- ================= 大模型 ================= -->
-<section class="page" id="p-llm">
+<section class="page setpg" id="p-llm">
   <div class="grid">
     <div class="card c12">
       <div class="card-h"><h3><span data-i="cpu"></span>今天的调用</h3><span class="sp"></span><button class="btn sm" id="restart"><span data-i="refresh"></span>重启生效</button></div>
@@ -880,38 +649,38 @@ body.on-home .alerts{display:none}
     </div>
   </div>
 </section>
-
-<!-- ================= 日志 ================= -->
-<section class="page" id="p-log">
+<section class="page setpg" id="p-log">
   <div class="tools mb">
-    <div class="seg" id="lfilter"><button data-f="all" class="on">全部</button><button data-f="say">她说的</button><button data-f="warn">警告 / 出错</button></div>
-    <div class="search"><span data-i="search"></span><input class="input" id="lq" placeholder="过滤"></div>
+    <div class="seg" id="lfilter"><button data-f="all" class="on">全部</button><button data-f="say">她说的</button><button data-f="warn">警告和出错</button></div>
+    <div class="search"><span data-i="search"></span><input class="input" id="lq" placeholder="过滤" aria-label="过滤日志"></div>
     <label class="chk"><span class="switch"><input type="checkbox" id="lauto" checked><span></span></span>自动刷新</label>
   </div>
-  <div class="logbox" id="logbox"></div>
+  <div class="logbox" id="logbox" tabindex="0" aria-label="日志"></div>
 </section>
+<footer class="foot" id="foot"><span>每 20 秒自动刷新</span><button type="button" id="refresh">现在刷新</button><a id="helpdoc" href="https://github.com/star031104/xiaoman-wechat/blob/main/docs/%E5%B0%8F%E5%B1%8B.md" target="_blank" rel="noopener" title="小屋使用说明：每一页、每个开关是干什么的">使用说明</a><a id="hub" href="../" hidden>回小屋首页</a></footer>
 </main>
 
-<nav class="tabbar" id="tabbar" aria-label="主导航（手机）">
-  <button data-p="home" class="on"><span data-i="sun"></span>今天</button>
-  <button data-p="chat"><span data-i="chat"></span>群聊</button>
-  <button data-p="learn"><span data-i="note"></span>待办<span class="badge" id="todoBadge2"></span></button>
-  <button data-p="life"><span data-i="heart"></span>她</button>
-  <button id="moreBtn" type="button" aria-label="更多：群友、数据、设置"><span data-i="list"></span>更多</button>
-</nav>
-
 <div class="drawer-bg" id="dbg"></div>
-<aside class="drawer" id="drawer" aria-hidden="true">
-  <div class="dh"><div class="pa" id="dAva"></div><div class="grow-x"><div class="nm" id="dName"></div><div class="meta" id="dSub"></div></div>
+<aside class="drawer" id="drawer" aria-hidden="true" aria-labelledby="dName">
+  <div class="dh"><div class="grow-x"><div class="nm" id="dName"></div><div class="meta" id="dSub"></div></div>
     <button class="iconbtn" id="dClose" aria-label="关闭"><span data-i="x"></span></button></div>
   <div class="dbody" id="dBody"></div>
   <div class="df"><button class="btn pri" id="dSave">保存画像</button><button class="btn" id="dRefresh">让她重新整理</button><span class="sp"></span><button class="btn ghost danger" id="dForget">清空画像</button></div>
   <div class="df dpriv"><span class="meta">他的记录：</span><a class="btn sm" id="dExport" href="#" download>导出 JSON</a><button class="btn sm ghost danger" id="dErase">全部删掉</button>
     <span class="meta">群友自己也能在群里发 /我的记录、/删除我的记录 确认</span></div>
 </aside>
+<aside class="drawer" id="gDrawer" aria-hidden="true" aria-labelledby="gName">
+  <div class="dh"><div class="grow-x"><div class="nm" id="gName">她记得的事</div><div class="meta">群里最近的事、大家常玩的梗。她每攒一批消息自己整理一次，也可以直接改</div></div>
+    <button class="iconbtn" id="gClose" aria-label="关闭"><span data-i="x"></span></button></div>
+  <div class="dbody"><textarea class="input" id="gnotes" rows="12" aria-label="她记得这个群的事" placeholder="还没整理过。可以自己写几条，比如：周六约了打球"></textarea>
+    <button class="btn pri mt" id="saveNotes">保存</button>
+    <div class="sec-t">这个群</div><dl class="kv" id="ginfo"></dl></div>
+</aside>
 <div class="tip" id="tip"></div>
-<div class="toast" id="toast"></div>
-
+<div class="toast" id="toast" role="status"></div>
+<div id="cur" aria-hidden="true"><b id="curName"></b></div>
+<noscript>小屋要打开 JavaScript 才能看。</noscript>
+<script src="ui/scene.js"></script>
 <script>
 /* ============ 小工具 ============ */
 const $=id=>document.getElementById(id);
@@ -952,43 +721,37 @@ function ago(ts){if(!ts)return "从没";const s=Date.now()/1000-ts;if(s<60)retur
 function dur(s){s=Math.floor(s);if(s<3600)return Math.max(1,Math.floor(s/60))+" 分钟";if(s<86400)return Math.floor(s/3600)+" 小时 "+Math.floor(s%3600/60)+" 分";return Math.floor(s/86400)+" 天 "+Math.floor(s%86400/3600)+" 小时"}
 const famTag=f=>`<span class="tag ${f==="老朋友"||f==="很熟"?"hot":f==="挺熟"||f==="混熟了"?"warm":"no"}">${esc(f)}</span>`;
 
-/* ============ 主题 ============ */
-function applyTheme(t){if(t)document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;
-  const dark=t?t==="dark":matchMedia("(prefers-color-scheme:dark)").matches;$("themeIco").innerHTML=icon(dark?"sun":"moon");$("themeTxt").textContent=dark?"切到浅色":"切到深色"}
-let theme=null;try{theme=localStorage.getItem("gtheme")}catch(e){}
-applyTheme(theme);
-$("theme").onclick=()=>{const dark=document.documentElement.dataset.theme?document.documentElement.dataset.theme==="dark":matchMedia("(prefers-color-scheme:dark)").matches;
-  theme=dark?"light":"dark";try{localStorage.setItem("gtheme",theme)}catch(e){}applyTheme(theme)};
-
-/* ============ 标签页（38.0：一层导航） ============ */
+/* ============ 换页（一层导航）；背景里那棵树在 ui/scene.js ============ */
+const Tree=window.Scene||null;
 let cur="home",KALL=false;
 let LFPREF_ALL=false;
-const WB=["chat","ppl","learn","knobs","llm","log","data"];
 const SETP=["knobs","llm","log"];let HERSEG="life",QSEL="auditCard";
-function go(p,to){if(p==="her"){p="life";HERSEG="me"}if(!$("p-"+p))p="home";cur=p;if(!S&&p!=="home")loadState();const wb=WB.includes(p);
-  document.querySelectorAll("#tabs button[data-p],#tabbar button[data-p]").forEach(b=>{const on=b.dataset.p===p||(b.dataset.p==="knobs"&&SETP.includes(p));
-    b.classList.toggle("on",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
-  document.querySelectorAll("#setSeg button").forEach(b=>b.classList.toggle("on",b.dataset.p===p));$("setNav").hidden=!SETP.includes(p);
+function go(p,to){if(p==="her"){p="life";HERSEG="me"}if(!$("p-"+p))p="home";cur=p;if(!S&&p!=="home")loadState();
+  const set=SETP.includes(p);document.body.dataset.page=set?"set":p;$("band").classList.toggle("onsky",p==="home");
+  document.querySelectorAll("#tabs button[data-p]").forEach(b=>{if(b.dataset.p===p||(b.dataset.p==="knobs"&&set))b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
+  document.querySelectorAll("#setSeg button").forEach(b=>b.classList.toggle("on",b.dataset.p===p));$("setNav").hidden=!set;
   document.querySelectorAll(".page").forEach(e=>e.classList.toggle("on",e.id==="p-"+p));
-  document.body.classList.toggle("on-home",p==="home");$("band").classList.toggle("home",p==="home");
-  document.body.classList.toggle("wbmode",wb);document.body.classList.toggle("wb",wb);
-  menu(false);
-  const tgt=to&&$(to);if(tgt)setTimeout(()=>tgt.scrollIntoView({behavior:"smooth",block:"start"}),300);else window.scrollTo({top:0});
+  $("foot").hidden=p==="chat";if(Tree)Tree.page(set?"set":p);hideTip();
+  const tgt=to&&$(to);if(tgt)setTimeout(()=>tgt.scrollIntoView({behavior:"smooth",block:"start"}),300);else window.scrollTo({top:0});onScroll();
   try{history.replaceState(null,"","#"+p)}catch(e){}
   ({home:()=>{loadState().then(()=>loadWeekview())},life:loadHerAll,chat:loadChat,ppl:loadPeople,learn:loadLearnQ,data:loadData,knobs:loadKnobs,llm:loadLLM,log:loadLog}[p]||(()=>{}))();}
-document.querySelectorAll("#tabs button[data-p],#tabbar button[data-p],#setSeg button[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p));
+document.querySelectorAll("#tabs button[data-p],#setSeg button[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p));
+/* 往下滚：夜空底慢慢盖上来，树少画几帧 */
+let SCY=-1;
+function onScroll(){const k=Math.min(1,scrollY/Math.max(1,innerHeight));if(k===SCY)return;SCY=k;document.body.style.setProperty("--sc",k.toFixed(3));document.body.classList.toggle("down",k>.14);if(Tree)Tree.cover(k)}
+addEventListener("scroll",onScroll,{passive:true});
 /* “她”：她的日子 / 人设和兴趣 / 她学到的 */
 function showHer(h){HERSEG=h;document.querySelectorAll("#herSeg button").forEach(b=>b.classList.toggle("on",b.dataset.h===h));
-  $("herLife").hidden=h!=="life";$("herMe").hidden=h!=="me";$("herLearn").hidden=h!=="learn";
+  $("herLife").hidden=h!=="life";$("herMe").hidden=h!=="me";$("herLearn").hidden=h!=="learn";$("lifeSeg").hidden=h!=="life"||!S||S.groups.length<2;
   if(h==="me")loadHer();else if(h==="learn")loadLearn()}
 document.querySelectorAll("#herSeg button").forEach(b=>b.onclick=()=>showHer(b.dataset.h));
 function loadHerAll(){loadLife();showHer(HERSEG)}
 /* 待办：一次只看一件 */
 function showQ(q){if(!$(q))q="labCard";QSEL=q;document.querySelectorAll("#qseg button").forEach(b=>b.classList.toggle("on",b.dataset.q===q));
-  document.querySelectorAll("#p-learn .qcard").forEach(c=>c.classList.toggle("qoff",c.id!==q))}
+  document.querySelectorAll("#p-learn .qcard").forEach(c=>c.classList.toggle("qoff",c.id!==q));document.body.dataset.q=q==="auditCard"?"audit":""}
 document.querySelectorAll("#qseg button").forEach(b=>b.onclick=()=>showQ(b.dataset.q));
 function loadLearnQ(){showQ(QSEL);loadAudit();loadLearn().then(()=>loadTodo(true)).catch(()=>{})}
-async function loadData(){await loadState();loadLearn();loadEval();loadUsage()}
+async function loadData(){await loadState();loadRings(true);loadLearn();loadEval();loadUsage()}
 async function loadUsage(){if(!S||!S.groups||!S.groups.length)return;const g=LSEL||S.groups[0].id;let u;
   try{u=await api(`/api/usage?gid=${g}`)}catch(e){$("useTbl").innerHTML='<tr><td class="muted">没取到</td></tr>';return}
   const rank={"两周没动静":0,"没人用过":1,"关着":2,"刚上线":3,"刚开始记":4,"在用":5},cls={"两周没动静":"warm","没人用过":"wait"};
@@ -996,18 +759,10 @@ async function loadUsage(){if(!S||!S.groups||!S.groups.length)return;const g=LSE
   const L=u.lag||{rows:[]};$("lagSay").textContent=L.say||"";$("lagTbl").hidden=!L.rows.length;
   $("lagTbl").innerHTML='<tr><th>哪天</th><th class="num">几次</th><th class="num">一共</th><th class="num">最长一次</th><th>那次卡在哪</th></tr>'+L.rows.map(r=>`<tr><td>${esc(r.day.slice(5))}</td><td class="num">${r.n}</td><td class="num">${r.sec} 秒</td><td class="num">${r.max} 秒</td><td class="muted">${esc(r.at)}</td></tr>`).join("");
   $("useTbl").innerHTML='<tr><th>功能</th><th class="how">怎么触发</th><th class="num">近两周</th><th class="num tot">一共</th><th class="num">最近一次</th></tr>'+rows.map(r=>`<tr><td>${esc(r.name)}${r.state==="在用"?"":` <span class="tag ${cls[r.state]||""}">${esc(r.state)}</span>`}${r.drill&&r.state!=="在用"?` <span class="tag good" title="在库的副本上用真模型走通过，群里还没人用">演练过 ${esc(r.drill.slice(5))}</span>`:""}<div class="meta how2">${esc(r.how)}</div>${r.note?`<div class="meta">${esc(r.note)}</div>`:""}</td><td class="muted how">${esc(r.how)}</td><td class="num">${r.recent||"—"}</td><td class="num tot">${r.total||"—"}</td><td class="num">${r.last?esc(r.last.slice(5)):"—"}</td></tr>`).join("")}
-$("refresh").onclick=()=>{menu(false);go(cur)};
+$("refresh").onclick=()=>go(cur);
 document.addEventListener("click",e=>{const t=e.target.closest("[data-go]");if(t){e.preventDefault();if(t.dataset.q)QSEL=t.dataset.q;go(t.dataset.go,t.dataset.to)}});
 $("brand").onclick=e=>{e.preventDefault();go("home")};
-function menu(open){$("menu").hidden=!open;$("menuBtn").setAttribute("aria-expanded",open?"true":"false")}
-$("menuBtn").onclick=e=>{e.stopPropagation();menu($("menu").hidden)};
-$("moreBtn").onclick=e=>{e.stopPropagation();menu($("menu").hidden)};
-$("herPic").addEventListener("error",()=>{$("herPic").hidden=true});
-document.addEventListener("click",e=>{if(!$("menu").hidden&&!e.target.closest("#menu"))menu(false)});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")menu(false)});
-$("portrait").addEventListener("error",()=>{$("portrait").hidden=true;$("portraitPh").hidden=false});
-$("saidAva").addEventListener("error",()=>{$("saidAva").hidden=true;$("saidIni").hidden=false});
-applyTod();setInterval(applyTod,60000);
+$("herPic").addEventListener("error",()=>{$("herMoon").hidden=true});
 window.addEventListener("hashchange",()=>{const h=(location.hash||"#home").slice(1);if(h!==cur&&(h==="her"||$("p-"+h)))go(h)});
 
 /* ============ 图表（手画 SVG，悬停看数字） ============ */
@@ -1015,19 +770,13 @@ function tipAt(el,ev,html){const t=$("tip");t.innerHTML=html;t.style.display="bl
   const r=t.getBoundingClientRect();let x=ev.clientX+14,y=ev.clientY+14;if(x+r.width>innerWidth-8)x=ev.clientX-r.width-14;
   t.style.left=x+scrollX+"px";t.style.top=y+scrollY+"px";t.style.position="absolute"}
 function hideTip(){$("tip").style.display="none"}
-/* 35.0 小图：近两周的走势线、今天 24 小时的热度条、接话率圆环 */
+/* 35.0 小图：近两周的走势线 */
 function sparkSvg(data,color,labels){if(!data||data.length<2)return"";const W=200,H=34,mx=Math.max(1,...data),n=data.length;
   const pt=i=>[+(i*(W-4)/(n-1)+2).toFixed(1),+(H-3-(H-8)*data[i]/mx).toFixed(1)],P=data.map((_,i)=>pt(i)),gid="sg"+Math.random().toString(36).slice(2,8);
   const line=P.map(p=>p.join(",")).join(" "),[lx,ly]=P[n-1];
   return `<svg class="sk" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>`+
     `<polygon points="2,${H} ${line} ${W-2},${H}" fill="url(#${gid})"/><polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`+
-    `<circle cx="${lx}" cy="${ly}" r="2.6" fill="${color}"/></svg>`+(labels?`<div class="meta" style="display:flex;justify-content:space-between;font-size:11px;margin-top:2px"><span>${esc(labels[0])}</span><span>两周</span></div>`:"")}
-function hourStrip(all){if(!all.length)return"";const mx=Math.max(1,...all),h=new Date().getHours();
-  return `<div style="display:grid;grid-template-columns:repeat(24,1fr);gap:2px;margin-top:12px;height:22px" title="今天每小时的群消息">${all.map((v,i)=>`<i style="border-radius:2px;background:${i>h?"var(--surface-2)":v?`color-mix(in srgb,var(--s4) ${Math.round(18+82*v/mx)}%,var(--surface-2))`:"var(--surface-3)"}"></i>`).join("")}</div>`+
-    `<div class="meta" style="display:flex;justify-content:space-between;font-size:11px;margin-top:4px"><span>0 时</span><span>今天每小时</span><span>23 时</span></div>`}
-function ringSvg(r){const R=22,C=2*Math.PI*R,v=Math.max(0,Math.min(1,r||0)),gid="rg"+Math.random().toString(36).slice(2,8);
-  return `<svg class="ring" viewBox="0 0 56 56" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="var(--s1)"/><stop offset="1" stop-color="var(--s2)"/></linearGradient></defs>`+
-    `<circle cx="28" cy="28" r="${R}" fill="none" stroke="var(--surface-3)" stroke-width="6"/><circle cx="28" cy="28" r="${R}" fill="none" stroke="url(#${gid})" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(C*v).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 28 28)"/></svg>`}
+    `<path d="M${lx} ${ly}h.01" stroke="${color}" stroke-width="6" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`+(labels?`<div class="meta" style="display:flex;justify-content:space-between;font-size:11px;margin-top:2px"><span>${esc(labels[0])}</span><span>两周</span></div>`:"")}
 function barChart(el,labels,series,{h=180,fmtLabel=l=>l,every=1,title=l=>l}={}){
   const W=Math.max(300,Math.min(760,el.clientWidth||640)),H=h*(W<500?1.15:1),pl=30,pb=22,pt=8,n=labels.length,max=Math.max(1,...series.flatMap(s=>s.data));
   const nice=v=>{const p=Math.pow(10,Math.floor(Math.log10(v)));const m=v/p;return Math.max(1,(m<=1?1:m<=2?2:m<=2.5?2.5:m<=5?5:10)*p)};
@@ -1051,110 +800,91 @@ function barChart(el,labels,series,{h=180,fmtLabel=l=>l,every=1,title=l=>l}={}){
     r.onmouseleave=hideTip});
 }
 
-/* ============ 概览 ============ */
+/* ============ 今天：第一屏（树、节气、她最近说的一句）和下面几段 ============ */
 let S=null, GSEL=null;
-function setAvatar(p){const ch=String(p.name||"?").trim().slice(-1);["ava","ava3"].forEach(id=>{$(id).innerHTML=`${esc(ch)}<img src="avatar/avatar" alt="" onerror="this.remove()">`});
-  $("portraitPh").textContent=ch;$("saidIni").textContent=ch;$("portrait").alt=`${p.name}的立绘`;$("eyebrow").textContent=`${p.name}此刻`}
-/* 17.0 时段：早上暖白 / 傍晚玫瑰 / 深夜深紫 */
-function todOf(h){return h>=5&&h<16?"morning":h>=16&&h<19?"evening":"night"}
-function partOf(h){return h<5?"深夜":h<8?"清晨":h<11?"早上":h<13?"中午":h<16?"下午":h<19?"傍晚":h<23?"晚上":"深夜"}
-function applyTod(){const h=new Date().getHours();document.documentElement.dataset.tod=todOf(h);return h}
+const BRUSH="小满";                                            // 行书只带了这两个字；换了名字的她用宋体
 function planLines(text){const out=[];for(const raw of String(text||"").split(/\n/)){const l=raw.replace(/^[-*·\s]+/,"").trim();if(!l)continue;
   const m=l.match(/^(\d{1,2}[:：]\d{2})\s*[-~–—到至]+\s*(\d{1,2}[:：]\d{2})\s*[，,：:]?\s*(.*)$/);
   if(m)out.push({a:m[1].replace("：",":"),b:m[2].replace("：",":"),t:m[3]});else out.push({a:"",b:"",t:l})}return out}
 const noTime=s=>String(s||"").replace(/^\s*\d{1,2}[:：]\d{2}\s*[-~–—到至]+\s*\d{1,2}[:：]\d{2}\s*[，,：:]?\s*/,"");
 const mins=s=>{const [h,m]=s.split(":").map(Number);return h*60+m};
-function renderPlan(el,text,live=true){const L=planLines(text);if(!L.length){el.innerHTML='<li class="empty">今天干嘛我还没想好，过几分钟就排好～</li>';return}
+function renderPlan(el,text,live=true){const L=planLines(text);if(!L.length){el.innerHTML='<li class="empty">今天干嘛我还没想好，过几分钟就排好</li>';return}
   const n=new Date(),nm=n.getHours()*60+n.getMinutes();
   el.innerHTML=L.map(x=>{let cls="";if(live&&x.a){const a=mins(x.a),b=mins(x.b);if(nm>=a&&nm<b)cls="now";else if(nm>=b&&b>a)cls="past"}
     return `<li class="${cls}"><span class="t">${x.a?esc(x.a+"–"+x.b):"·"}</span><span>${esc(x.t)}</span></li>`}).join("")}
 async function loadState(){
-  try{S=await api("/api/state")}catch(e){$("sub").textContent="连不上：服务没在运行？";return}
-  paintDown();
-  const p=S.persona;setAvatar(p);$("name").textContent=p.name;document.title=`${p.name} · 小屋`;
-  const st=S.quiet?"sleep":S.busy?"busy":S.qq.ready?"on":"";
-  $("ava").className="ava"+(st?" "+st:"");
-  const CH=S.channel==="wechat"?"wechat":"qq",CHN=CH==="wechat"?"微信":"QQ";
-  $("sub").textContent=(S.qq.ready?"在线":CHN+"没接上")+" · "+(S.quiet?"睡着了":noTime(S.activity)||S.mood);
-  const h=new Date().getHours();
-  const hh=applyTod(),dn=new Date(),act=noTime(S.activity);
-  const HL=S.quiet?`${p.name}睡着了`:!S.qq.ready?`${p.name}掉线了，正在连回来`:act?(/^[在去和跟给把想要准正]/.test(act)?act:`在${act}`):S.busy?"在忙":"在群里待着";
-  const hs=splitHead(HL);$("hello").textContent=hs[0];$("hello").classList.toggle("long",hs[0].length>12);$("helloMore").hidden=!hs[1];$("helloMore").textContent=hs[1];
-  $("doing").textContent=S.mood?String(S.mood).replace(/[。.]?$/,"。"):"";
-  $("hWhen").textContent=`${partOf(hh)} · ${pad(dn.getHours())}:${pad(dn.getMinutes())} · ${S.quiet?"睡着了":S.qq.ready?"在线":CHN+"没接上"}`;
-  $("hDot").className="dot"+(S.quiet?" sleep":S.qq.ready?"":" off");
-  const pills=[];
-  const W=S.wechat||{};
-  const downHint=CH==="wechat"?(W.not_logged_in?"微信掉登录了":W.running===false?"微信没在运行":"微信没接上")
-    :"QQ 没接上（NapCat 断了？）";
-  const downTip=W.error||(CH==="wechat"?"打开微信并登录她的小号，会自动接上；还不行就跑 scripts\\wxdiag.bat"
-    :"程序会自己重连；NapCat 没了的话掉线 2 分钟后会自动重开。要扫码时二维码会弹出来，用她的小号扫；5 分钟还没好就看 data/logs/napcat.log，或托盘图标右键 → 重启");
-  const okPills=[];
-  if(S.qq.ready)okPills.push([`${CHN} 账号`,`${S.qq.nick||CHN} ${S.qq.self_id||""}`]);else pills.push(`<span class="pill bad" title="${esc(downTip)}">${icon(CH)}${downHint}${W.error?"："+esc(String(W.error).slice(0,40)):""}</span>`);
-  (W.groups||[]).filter(g=>g.problem).forEach(g=>pills.push(`<span class="pill bad" title="${esc(g.problem)}">「${esc(g.name)}」发不了：${esc(g.problem.slice(0,30))}…</span>`));
-  (W.groups||[]).filter(g=>!g.window&&!g.problem).forEach(g=>pills.push(`<span class="pill ${W.search?"":"bad"}" title="在微信里双击这个群，让它单独开一个窗口（可以最小化，别关）">「${esc(g.name)}」没有单独窗口${W.search?"（用搜索发）":"，发不了消息"}</span>`));
-  if(W.stats){if(W.stats.send_fail)pills.push(`<span class="pill bad" title="${esc(W.last_error||"")}">这小时没发出去 <b>${W.stats.send_fail}</b> 条</span>`);okPills.push(["这小时发了",`${W.hour_sends||0} / ${W.max_per_hour||"?"}`])}
-  if(W.missing_keys&&W.missing_keys.length)pills.push(`<span class="pill bad" title="python run.py wxkeys --deep">有 ${W.missing_keys.length} 个库没拿到密钥</span>`);
-  if(S.quiet)pills.push(`<span class="pill night">${icon("moonz")}免打扰中 <b>${esc(S.quiet_hours||"")}</b></span>`);   // 心情首屏讲过了，这里只放要你留意的
-  if(S.quiet_hours)okPills.push(["免打扰",S.quiet_hours]);
-  if(S.active_hours)okPills.push(["冒泡时段",S.active_hours]);
-  okPills.push(["已运行",dur(S.uptime)]);
-  $("pills").innerHTML=pills.join("");
-  const last=S.recent_her[0];
-  if(last){$("said").hidden=false;$("saidWhen").textContent=`${ago(last.ts)} · 在「${gname(last.group_id)}」说`;$("saidText").textContent=last.content}else $("said").hidden=true;
-  const k=S.kpi,DY=S.days||[],yd=DY.length>1?DY[DY.length-2]:null;
-  const vs=(now,old)=>old==null?"":now>old?`<span class="up">↑ ${now-old}</span> 比昨天`:now<old?`<span class="down">↓ ${old-now}</span> 比昨天`:"和昨天一样";
-  $("kpis").innerHTML=[["今天群消息",k.today,"",yd?vs(k.today,yd.msgs):""],["她说了",k.her_today,"句",yd?vs(k.her_today,yd.her):""],["有人找她",k.mentions_today,"次",""],
-    ["她说完有人接",k.effect_rate==null?"—":Math.round(k.effect_rate*100),k.effect_rate==null?"":"%",k.effect_rate==null?"还没数据":`近 7 天 ${k.effect_n} 次`]]
-    .map(([l,v,u,d],i)=>{const D2=(S.days||[]).slice(-14),viz=i===0?sparkSvg(D2.map(x=>x.msgs),"var(--s2)",D2.map(x=>x.day))
-        :i===1?sparkSvg(D2.map(x=>x.her),"var(--s1)",D2.map(x=>x.day)):i===2?hourStrip((S.hours||{}).all||[]):i===3&&k.effect_rate!=null?ringSvg(k.effect_rate):"";
-      const c=["var(--s2)","var(--s1)","var(--s4)","var(--s3)"][i];
-      return `<div class="stat ${i===1?"acc":""}" style="--c:${c}"><div class="l">${l}</div><div class="v">${v}${u?`<small>${u}</small>`:""}</div><div class="d">${d||"&nbsp;"}</div>${viz}</div>`}).join("");
-  $("kpiMore").innerHTML=[["认识的人",`${k.people}`],["有画像",`${k.profiled}`+(multi()&&k.both_groups?` · ${k.both_groups} 个在不止一个群`:"")],["大模型调用",`${k.llm_calls}`+(k.llm_limited?` · 限流 ${k.llm_limited}`:"")],...okPills]
-    .map(([a,b])=>`<div><b>${esc(b)}</b><span>${esc(a)}</span></div>`).join("");
+  try{S=await api("/api/state")}catch(e){$("sub").textContent="连不上：服务没在运行？";$("st").className="st off";return}
+  const p=S.persona,name=p.name||"小屋";document.title=`${name} · 小屋`;try{localStorage.setItem("xwname",name)}catch(e){}
+  $("name").textContent=name;$("brand").classList.toggle("plain",![...name].every(c=>BRUSH.includes(c)));
+  const CHN=S.channel==="wechat"?"微信":"QQ",W=S.wechat||{},off=!S.qq.ready||(S.channel==="wechat"&&W.not_logged_in),act=noTime(S.activity);
+  $("st").className="st"+(off?" off":S.quiet?" sleep":"");
+  $("sub").textContent=off?(W.not_logged_in?CHN+"掉登录了":CHN+"没接上"):S.quiet?"睡着了":"在线，"+(act?(/^[在去和跟给把想要准正]/.test(act)?act:"在"+act):S.busy?"在忙":"在群里待着");
+  if(Tree){Tree.awake(!off&&!S.quiet);paintTerm(Tree.i,Math.round(Tree.i)%24)}
+  paintDown();paintPills(CHN,W);paintSaid();paintDay();paintKpis();
   if(HSEL!=="all"&&!S.groups.some(g=>String(g.id)===HSEL))HSEL="all";
-  paintCharts();paintCompare();
-  renderPlan($("plan"),S.plan);
-  $("recentHer").innerHTML=S.recent_her.length?S.recent_her.map(r=>`<li><div class="grow"><div>${esc(r.content)}</div><div class="meta">${ago(r.ts)} · ${esc(gname(r.group_id))}</div></div></li>`).join("")
+  paintCharts();paintCompare();paintGroups();paintHerHero();loadTodo();
+  $("recentHer").innerHTML=S.recent_her.length?S.recent_her.slice(0,5).map(r=>`<li><time>${ago(r.ts)}${multi()?" "+esc(gname(r.group_id)):""}</time><span>${esc(r.content)}</span></li>`).join("")
     :'<li class="empty">我还没在群里说过话呢，等大家聊起来再说。</li>';
-  $("groups").innerHTML=S.groups.map(g=>{const c=hue(g.id);const lm=g.last_msg;
-    return `<div class="gcard"><div class="h"><div class="gava" style="background:${c}">${esc(initial(g.name))}</div>
-      <div class="grow-x"><div class="nm ell">${esc(g.name)}</div><div class="id">${g.id}</div></div>
-      ${g.stopped&&g.stopped*1000>Date.now()?'<span class="tag wait">叫停中</span>':g.muted?'<span class="tag wait">闭麦中</span>':g.night?'<span class="tag">早上要补回</span>':'<span class="tag ok">正常</span>'}</div>
-      <div class="gstats"><div><b>${g.today}</b><span>今天消息</span></div><div><b>${g.her_today}</b><span>她说的</span></div><div><b>${g.mentions_today}</b><span>有人找她</span></div><div><b>${g.effect_rate==null?"—":Math.round(g.effect_rate*100)+"%"}</b><span>说完有人接</span></div></div>
-      ${multi()&&g.mood?`<div class="meta">在这个群：${esc(g.mood)}${g.own_knobs.length?` · 单独调过 ${g.own_knobs.length} 个开关`:""}</div>`:""}
-      ${lm?`<div class="glast" title="${esc(lm.content)}"><b>${lm.role==="assistant"?esc(p.name):esc(lm.name)}</b>：${esc(lm.content)} <span class="muted">· ${ago(lm.ts)}</span></div>`:'<div class="glast muted">还没有消息</div>'}
-      <div class="f"><button class="btn sm pri" data-open="${g.id}">${icon("chat")}看聊天</button><span class="meta">累计 ${g.total} 条 · 她 ${g.her} 条</span></div></div>`}).join("")||'<div class="empty">还没配置群（双击 setup.bat）</div>';
-  {const m=S.groups.length>1;$("groups").classList.toggle("multi",m);   // 好几个群：群卡片并排占一整行
-    for(const [id,a,b] of [["recentCard","c8","c12"],["groupsCard","c4","c12"]]){$(id).classList.toggle(a,!m);$(id).classList.toggle(b,m)}}
-  document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{GSEL=+b.dataset.open;go("chat")});
-  $("groupsCard").hidden=S.groups.length<2;
-  paintLock();paintWx();paintHerHero();loadTodo();
   paintIcons();loadToday();
 }
+/* 要你留意的小状态：发不出去、没有单独窗口、缺密钥。掉线走 paintDown，一切正常时什么都不显示 */
+function paintPills(CHN,W){const p=[],ok=[],add=(t,tip)=>p.push(`<div class="notice" title="${esc(tip||"")}">${icon("info")}<span>${t}</span></div>`);
+  (W.groups||[]).filter(g=>g.problem).forEach(g=>add(`「${esc(g.name)}」发不了：${esc(g.problem.slice(0,40))}`,g.problem));
+  (W.groups||[]).filter(g=>!g.window&&!g.problem).forEach(g=>add(`「${esc(g.name)}」没有单独窗口${W.search?"（用搜索发）":"，发不了消息"}`,"在微信里双击这个群，让它单独开一个窗口（可以最小化，别关）"));
+  if(W.stats){if(W.stats.send_fail)add(`这小时有 <b>${W.stats.send_fail}</b> 条没发出去`,W.last_error);ok.push(["这小时发了",`${W.hour_sends||0} / ${W.max_per_hour||"?"}`])}
+  if(W.missing_keys&&W.missing_keys.length)add(`有 ${W.missing_keys.length} 个库没拿到密钥`,"python run.py wxkeys --deep");
+  $("pills").innerHTML=p.join("");
+  if(S.qq.ready)ok.unshift([`${CHN} 账号`,`${S.qq.nick||CHN} ${S.qq.self_id||""}`]);if(S.quiet_hours)ok.push(["免打扰",S.quiet_hours]);if(S.active_hours)ok.push(["冒泡时段",S.active_hours]);ok.push(["已运行",dur(S.uptime)]);
+  const k=S.kpi;$("kpiMore").innerHTML=[["认识的人",`${k.people}`],["有画像",`${k.profiled}`+(multi()&&k.both_groups?` · ${k.both_groups} 个在不止一个群`:"")],["大模型调用",`${k.llm_calls}`+(k.llm_limited?` · 限流 ${k.llm_limited}`:"")],...ok]
+    .map(([a,b])=>`<div><b>${esc(b)}</b><span>${esc(a)}</span></div>`).join("")}
+/* 她最近说的一句：跳过表情包和图片；按标点分成一小截一小截，换行落在标点后面；太长就缩小字号，不去碰上面的节气 */
+const talkOf=t=>String(t||"").replace(/^\s*\[回复[^\]]*\]\s*/,"").trim();
+const isTalk=t=>!/^\[(表情包|图片|照片|语音|视频|文件|戳|撤回)/.test(t)&&t.replace(/\[[^\]]*\]/g,"").trim().length>1;
+let SAIDTS=0;
+function phrase(t){return t.length>36?esc(t):(t.match(/[^，。！？；：、,!?;…~～\s]*[，。！？；：、,!?;…~～\s]+|[^，。！？；：、,!?;…~～\s]+$/g)||[t]).map(x=>`<span>${esc(x)}</span>`).join("")}
+const brief=s=>{const a=[...nameText(s)];return a.length>14?a.slice(0,13).join("")+"…":a.join("")};      // 名字太长只留前面一截，不让它压到树上去
+function paintSaid(){const L=S.recent_her||[],r=L.find(x=>isTalk(talkOf(x.content)))||L[0],h=$("saidText"),w=$("saidWhen");
+  const put=()=>{h.innerHTML=r?phrase(talkOf(r.content)):"等大家聊起来，<br>我再开口";w.textContent=!r?"还没在群里说过话":`${ago(r.ts)}，${r.to?`对${/^[\x21-\x7e]/.test(r.to)?" "+brief(r.to)+" ":brief(r.to)}说`:`在「${brief(gname(r.group_id))}」说的`}`;fitSaid()};
+  if(!r||r.ts===SAIDTS||!SAIDTS||cur!=="home"){SAIDTS=r?r.ts:0;put();return}
+  SAIDTS=r.ts;if(Tree)Tree.gust(1.6);$("say").classList.add("out");setTimeout(()=>{put();$("say").classList.remove("out")},380)}      // 她又说了一句：起一阵风，换上新的
+function fitSaid(){const h=$("saidText"),t=$("termDay"),say=$("say");if(cur!=="home"||!h.offsetHeight)return;
+  const n=h.textContent.length;for(const k of [1,.86,.74,.64,.56].filter(k=>n>60?k<.7:n>36?k<.8:1)){h.style.setProperty("--k",k);if(say.getBoundingClientRect().top>=t.getBoundingClientRect().bottom+(innerWidth>760?14:90))break}}
+addEventListener("resize",()=>{fitSaid();if(S)paintDay()});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>fitSaid());
+/* 她的一天：一条横线，亮的灯是群里有人说话，小点是她开口的时候，下面是她自己排的安排 */
+function paintDay(){if(!S)return;const H=(S.hours||{}).all||[],her=(S.her_at||[]).map(m=>m/60),L=planLines(S.plan).filter(x=>x.a),d=new Date(),now=d.getHours()+d.getMinutes()/60;
+  const first=Math.min(...H.map((n,h)=>n?h:24),...L.map(x=>mins(x.a)/60),7.5,now),t0=Math.max(0,Math.floor(first*2)/2-.25),t1=24,W=Math.max(1,$("dayLine").clientWidth),X=h=>(h-t0)/(t1-t0)*100,mx=Math.max(1,...H),wide=innerWidth>760;
+  const ends=[],plan=L.map(x=>{const a=mins(x.a)/60,b=mins(x.b)/60,left=X(a)/100*W;let row=ends.findIndex(e=>left>=e);if(row<0)row=ends.length<3?ends.push(0)-1:ends.indexOf(Math.min(...ends));const w=Math.min(168,W-left);ends[row]=left+w+14;
+    return `<p class="${now>=a&&now<b?"on":now>=b&&b>a?"past":""}" style="left:${X(a).toFixed(2)}%;--row:${row};max-width:${Math.max(110,w)|0}px"><time>${esc(x.a)}</time>${esc(x.t)}</p>`});
+  $("dayLine").style.setProperty("--rows",Math.max(1,ends.length));
+  $("dayLine").innerHTML=`<div class="ln"></div>${H.map((n,h)=>n?`<i class="lamp" style="left:${X(h+.5).toFixed(2)}%;--n:${(n/mx).toFixed(2)}" title="${h} 点，${n} 句"></i>`:"").join("")}${her.map(h=>`<b class="sp" style="left:${X(h).toFixed(2)}%"></b>`).join("")}`+
+    `<span class="now" style="left:${Math.min(98,Math.max(2,X(now))).toFixed(2)}%">${pad(d.getHours())}:${pad(d.getMinutes())}</span>${plan.join("")||'<p style="left:0">今天干嘛我还没想好，过几分钟就排好</p>'}`;
+  $("daySub").textContent=H.some(Boolean)?"亮的灯是群里有人说话，小点是她开口的时候":"今天群里还没人说话"}
+function paintKpis(){const k=S.kpi,DY=S.days||[],yd=DY.length>1?DY[DY.length-2]:null,D2=DY.slice(-14);
+  const vs=(now,old,u)=>old==null?"":now>old?`比昨天多 ${now-old} ${u}`:now<old?`比昨天少 ${old-now} ${u}`:"和昨天一样多";
+  $("kpis").innerHTML=[["今天群里说了",k.today,"句",yd?vs(k.today,yd.msgs,"句"):"",sparkSvg(D2.map(x=>x.msgs),"var(--moon)")],["她说了",k.her_today,"句",yd?vs(k.her_today,yd.her,"句"):"",sparkSvg(D2.map(x=>x.her),"var(--s1)")],
+    ["有人找她",k.mentions_today,"次","@她、回复她、叫她名字都算",""],["她说完有人接",k.effect_rate==null?"—":Math.round(k.effect_rate*100),k.effect_rate==null?"":"%",k.effect_rate==null?"还没数据":`这 7 天算过的 ${k.effect_n} 次里`,""]]
+    .map(([l,v,u,d,viz],i)=>`<div class="stat ${i===1?"acc":""}"><div class="l">${l}</div><div class="v">${v}${u?`<small>${u}</small>`:""}</div><div class="d">${d||"&nbsp;"}</div>${viz}</div>`).join("")}
+/* 好几个群才显示 */
+function paintGroups(){$("groupsCard").hidden=S.groups.length<2;if(S.groups.length<2)return;
+  $("groups").innerHTML=S.groups.map(g=>{const lm=g.last_msg,st=isStopped(g.stopped)?["叫停中","wait"]:g.muted?["闭麦中","wait"]:g.night?["早上要补回",""]:null;
+    return `<button type="button" class="gcard" data-open="${g.id}"><span class="nm">${esc(g.name)}${st?` <span class="tag ${st[1]}">${st[0]}</span>`:""}</span><span class="gn">今天 ${g.today} 句，她 ${g.her_today} 句，有人找她 ${g.mentions_today} 次${g.effect_rate==null?"":`，说完有人接 ${Math.round(g.effect_rate*100)}%`}</span>
+      ${lm?`<span class="glast ell"><b>${lm.role==="assistant"?esc(S.persona.name):esc(nameText(lm.name))}</b> ${esc(lm.content)}</span>`:""}<span class="meta">${g.mood?esc(g.mood)+" · ":""}累计 ${g.total} 句${g.own_knobs.length?` · 单独调过 ${g.own_knobs.length} 个开关`:""}</span></button>`}).join("");
+  document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{GSEL=+b.dataset.open;go("chat")})}
 /* ============ 24.0 今天她做了什么 / 7 天 / 后台提醒 / 生效设置 ============ */
 let TD=null;
-const KIND_CN={text:"文字",sticker:"表情包",image:"图片",voice:"语音",reply:"回复",poke:"戳一戳",news:"分享",photo:"照片",skip:"想分享没发"};
+const KIND_CN={text:"文字",sticker:"表情包",image:"图片",voice:"语音",reply:"回复",poke:"戳一戳",news:"分享",photo:"照片",skip:"想分享没发",control:"叫停、恢复"};
 const pctS=v=>v==null?"—":Math.round(v*100)+"%";
 const usdS=v=>v?"$"+(v<0.1?v.toFixed(3):v.toFixed(2)):"$0";
 const valS=v=>v===true?"开":v===false?"关":v==null?"—":Array.isArray(v)?v.join(" – "):typeof v==="object"?JSON.stringify(v):String(v);
 async function loadToday(){const gid=HSEL!=="all"?HSEL:"";
   try{TD=await api("/api/today"+(gid?`?gid=${gid}`:""))}catch(e){TD=null;$("todayCard").hidden=$("trendCard").hidden=$("effCard").hidden=true;return}
   $("todayCard").hidden=$("trendCard").hidden=$("effCard").hidden=false;paintToday()}
-function paintAlerts(){const A=[],N=[],H=TD.health||{},nm=(S&&S.persona&&S.persona.name)||"她";
-  const WX=(S&&S.wechat)||{},ISWX=(S&&S.channel)==="wechat";
-  if(ISWX&&WX.not_logged_in)N.push(["预警 · 微信掉登录了",`打开微信网页窗口，点“我知道了”→“登录”，再在${nm}的手机微信上确认`,'<a class="btn sm" href="../wechat/" target="_blank" rel="noopener">打开微信窗口</a>']);
-  else if(S&&!S.qq.ready)N.push(["预警 · 没接上",ISWX?"微信没接上，正在连回来":"QQ 没接上，正在连回来",""]);
-  if(ISWX&&WX.not_logged_in)A.push(`<div class="notice">${icon("info")}<span><b>微信掉登录了</b>（微信官方夜里常这样）：打开 <a href="../wechat/" target="_blank">微信网页窗口</a>（小屋的用户名密码），点“我知道了”→“登录”，再在${esc(nm)}的手机微信上确认，几秒后会自动接上</span></div>`);
-  if(isStopped(TD.today.stopped))N.push(["叫停中",`还剩 ${leftTxt(TD.today.stopped)}，${fmtTime(TD.today.stopped)} 自动恢复`,`<button class="btn sm" type="button" data-resume="${TD.gid}">恢复说话</button>`]);
-  if(TD.today.dry_run)N.push(["演练中","照常想、照常“说”，但不会真的发消息",""]);
-  for(const [k,v] of Object.entries(H))N.push([k,v.msg||"出错了",""]);
-  if(isStopped(TD.today.stopped))A.push(`<div class="notice stopn"><i class="pdot" aria-hidden="true"></i><span><b>叫停中</b>${multi()?`（${esc(gname(TD.gid))}）`:""}：还剩 ${esc(leftTxt(TD.today.stopped))}，${fmtTime(TD.today.stopped)} 自动恢复。这期间${esc(nm)}什么都不说、叫她也不回，提醒顺延；群里发 /go 也能恢复</span><button class="btn sm" type="button" data-resume="${TD.gid}">恢复说话</button></div>`);
-  if(TD.today.dry_run)A.push(`<div class="notice dry">${icon("info")}<span><b>演练中</b>：${esc(nm)}照常想、照常“说”，但不会真的发消息，只记进账本</span></div>`);
+function paintAlerts(){const A=[],H=TD.health||{},nm=(S&&S.persona&&S.persona.name)||"她";
+  if(isStopped(TD.today.stopped))A.push(`<div class="notice"><i class="pdot" aria-hidden="true"></i><span><b>叫停中</b>${multi()?`（${esc(gname(TD.gid))}）`:""}：还剩 ${esc(leftTxt(TD.today.stopped))}，${fmtTime(TD.today.stopped)} 自动恢复。这期间${esc(nm)}什么都不说、叫她也不回，提醒顺延</span><button class="btn sm" type="button" data-resume="${TD.gid}">恢复说话</button></div>`);
+  if(TD.today.dry_run)A.push(`<div class="notice">${icon("info")}<span><b>演练中</b>：${esc(nm)}照常想、照常“说”，但不会真的发消息，只记进账本</span></div>`);
   for(const [k,v] of Object.entries(H)){const since=v.since||v.ts;
-    A.push(`<div class="notice">${icon("info")}<span><b>${esc(k)}</b>：${esc(v.msg||"出错了")}${since?` <span class="muted">· 从 ${esc(fmtDay(since))} ${fmtTime(since)} 开始${v.n>1?`，出现 ${v.n} 次`:""}</span>`:""}</span></div>`)}
+    A.push(`<div class="notice">${icon("info")}<span><b>${esc(k)}</b>：${esc(v.msg||"出错了")}${since?` <span class="muted">从 ${esc(fmtDay(since))} ${fmtTime(since)} 开始${v.n>1?`，出现 ${v.n} 次`:""}</span>`:""}</span></div>`)}
   $("alerts").innerHTML=A.join("");
-  $("notesDyn").innerHTML=N.map(([t,x,b])=>`<div class="nt alert"><div class="h"><b>${esc(t)}</b></div>${esc(x)}${b?`<div>${b}</div>`:""}</div>`).join("");
   document.querySelectorAll("[data-resume]").forEach(b=>b.onclick=()=>setStop(+b.dataset.resume,0))}
 const kchars=n=>n>=10000?`${(n/10000).toFixed(1)} 万字`:`${n} 字`;
 function promptSub(p){const cap=p.roster_cap?` / ${p.roster_cap}`:"";
@@ -1180,7 +910,7 @@ function paintToday(){paintAlerts();const T=TD.today,sd=T.sends||{},L=T.llm||{},
     (()=>{const mm=Math.max(1,...R.map(d=>d.msgs)),mh=Math.max(1,...R.map(d=>d.her)),db=(v,p,c,soft)=>`<span class="db ${soft?"soft":""}" style="--p:${p};--c:${c}">${v}</span>`;
     return R.map((d,i)=>`<tr><th>${i===R.length-1?"今天":esc(d.day)}</th><td class="num">${d.msgs}</td><td class="num">${db(d.her,d.her/mh,"var(--s1)")}</td><td class="num ${d.her_share!=null&&d.her_share>0.25?"hi":""}">${pctS(d.her_share)}</td>`+
       `<td class="num">${d.engaged_rate==null?"—":db(pctS(d.engaged_rate),d.engaged_rate,"var(--s3)")}</td><td class="num">${usdS(d.usd)}</td><td class="num">${pctS(d.cache_hit)}</td></tr>`).join("")})();
-  paintEff();paintFc()}
+  paintEff()}
 function paintEff(){if(!TD)return;const all=$("effAll").checked,E=TD.effective||[],ch=E.filter(x=>x.changed),list=all?E:ch;
   $("effN").textContent=ch.length?`${ch.length} 个和默认不一样`:"全是默认值";
   $("eff").innerHTML=list.length?`<tr><th>设置</th><th>现在</th><th>默认</th><th>来自</th></tr>`+list.map(x=>`<tr><th>${esc(x.label)}</th><td class="eff-v ${x.changed?"win":""}">${esc(valS(x.value))}</td><td class="eff-v muted">${esc(valS(x.default))}</td>`+
@@ -1203,14 +933,10 @@ const gdots=ids=>multi()&&ids&&ids.length?`<span class="gdots" title="${esc(ids.
 let HSEL="all",CHART="hour";
 document.querySelectorAll("#chartSeg button").forEach(b=>b.onclick=()=>{CHART=b.dataset.c;document.querySelectorAll("#chartSeg button").forEach(x=>x.classList.toggle("on",x===b));
   $("hourBox").hidden=CHART!=="hour";$("dayBox").hidden=CHART!=="day";$("chartT").textContent=CHART==="hour"?"今天每小时的消息":"最近两周每天的消息";if(S)paintCharts()});
-/* 首屏标题最多 16 个字：长了就在第一个逗号处断开 */
-function splitHead(t){t=String(t||"").trim();if(t.length<=16)return[t,""];
-  const i=t.search(/[，,；;。！？!?]/);if(i>3&&i<=20)return[t.slice(0,i),t.slice(i+1).replace(/^[\s，,]+/,"")];return[t,""]}
 /* 群友名字里常有装饰符号（࿐、ꦿ、✧ 这些），卡片上去掉，悬停还能看到原名 */
 const nameText=s=>String(s||"").replace(/[\u0F00-\u0FFF\uA980-\uA9DF\u2700-\u27BF\u2600-\u26FF\u2E80-\u2E99\u3000-\u303F\uFE00-\uFE0F\u200B-\u200F\u0300-\u036F\u1AB0-\u1AFF\u20D0-\u20FF]|[\u{1F300}-\u{1FAFF}]/gu,"").replace(/\s{2,}/g," ").trim()||String(s||"");
 function paintCharts(){const hb=HSEL!=="all"&&S.hours.by?S.hours.by[HSEL]:null,H=hb||S.hours;
   /* 17.0 工作台顶上一个群切换：图表、去聊天都跟着它 */
-  $("wbseg").hidden=!multi();if(multi())mkSeg($("wbseg"),[["all","全部群"],...S.groups.map(g=>[String(g.id),g.name,g.today])],HSEL,v=>{HSEL=v;if(v!=="all")GSEL=+v;paintCharts();loadToday()});
   $("wbHint").textContent=HSEL==="all"?"":`下面的图只看「${gname(+HSEL)}」；点“看群聊”也会打开这个群`;
   const others=H.all.map((v,i)=>v-H.her[i]),ta=H.all.reduce((a,b)=>a+b,0),th=H.her.reduce((a,b)=>a+b,0);
   barChart($("hourChart"),[...Array(24).keys()],[{name:"群友",data:others,color:"var(--surface-3)"},{name:"她",data:H.her,color:"var(--s1)",overlay:true}],
@@ -1234,73 +960,61 @@ function paintCompare(){const G=S.groups;$("cmpCard").hidden=G.length<2;if(G.len
       return `<tr><th>${t}</th>${vs.map((v,i)=>{const sub=typeof u==="function"?u(G[i]):u;
         return `<td class="${mx!=null&&v===mx&&nums.filter(x=>x===mx).length===1&&u!==null?"win":""}">${v==null?"—":esc(v)} ${sub?`<small>${esc(sub)}</small>`:""}</td>`}).join("")}</tr>`}).join("");
 }
-$("replan").onclick=async()=>{$("replan").disabled=true;$("replan").textContent="在排…";
-  try{const r=await api("/api/her/replan",{});if(r.ok){renderPlan($("plan"),r.plan);toast("重新排好了")}else toast(r.error)}catch(e){toast("出错了："+e.message)}
-  $("replan").disabled=false;$("replan").textContent="重新排"};
+$("replan").onclick=async()=>{const b=$("replan");b.disabled=true;b.textContent="在排…";
+  try{const r=await api("/api/her/replan",{});if(r.ok){if(S)S.plan=r.plan;paintDay();toast("重新排好了")}else toast(r.error)}catch(e){toast("出错了："+e.message)}
+  b.disabled=false;b.textContent="重新排"};
 
-
-/* ============ 38.0 今天：锁屏、她的天气、要你看一眼、7 天预报 ============ */
-const WD="日一二三四五六";
-const WXI={sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',
-cloud:'<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"/>',
-rain:'<path d="M7 15h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 15z"/><path d="M9 18l-1 3M13 18l-1 3M17 18l-1 3"/>',
-storm:'<path d="M7 15h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 15z"/><path d="M12 15l-2 4h3l-2 4"/>',
-moon:'<path d="M20 15A8 8 0 1 1 9 4a6 6 0 0 0 11 11z"/>',fog:'<path d="M4 9h16M3 13h18M6 17h12"/>'};
-const wxSvg=k=>`<svg class="i wxi ${k}" viewBox="0 0 24 24" aria-hidden="true">${WXI[k]||WXI.cloud}</svg>`;
-/* 心情 → 天气：只是换个说法，算法不变 */
-function wxOf(){if(!S)return["cloud","多云"];if(S.quiet)return["moon","夜里 · 睡着了"];if(!S.qq.ready)return["fog","起雾 · 掉线了"];
-  const m=String(S.mood||"")+" "+String(S.activity||"");
-  if(/炸毛|生气|气死|烦死|恼火|火大/.test(m))return["storm","雷阵雨"];
-  if(/委屈|难过|伤心|失落|郁闷|丧|寂寞|孤单|没人理/.test(m))return["rain","小雨"];
-  if(/困|懵|刚起|累|迷糊|没睡醒|发呆|无聊|犯困/.test(m))return["cloud","多云"];
-  if(/开心|得意|高兴|兴奋|爽|哈哈|嘿嘿|美滋滋|乐/.test(m))return["sun","晴"];
-  return["sun","晴间多云"]}
-function paintLock(){if(!S)return;const d=new Date();$("lkClock").textContent=`${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  $("lkDate").textContent=`${d.getMonth()+1}月${d.getDate()}日 星期${WD[d.getDay()]}`;
-  $("lkGroup").textContent=!S.groups.length?"还没配置群":S.groups.length===1?S.groups[0].name:`${S.groups.length} 个群`}
-function paintWx(){if(!S)return;const H=(S.hours||{}).all||[],h=new Date().getHours(),now=H[h]||0,mx=H.length?Math.max(...H):0,mi=H.indexOf(mx);
-  const [k,t]=wxOf(),mood=String(S.mood||"").replace(/[。.]$/,"");
-  $("wxTemp").innerHTML=`${now}<small>条 / 小时</small>`;
-  $("wxCond").innerHTML=`${wxSvg(k)}<span>${esc(t)}${mood?" · "+esc(mood):""}</span>`;
-  $("wxHi").textContent=mx?`今天最热闹 ${mx} 条/时（${mi} 点）`:"今天群里还没人说话";
-  const L=planLines(S.plan).filter(x=>x.a),nm=h*60+new Date().getMinutes();
-  const cells=[`<li class="now"><span>现在</span>${wxSvg(k)}<b>${pad(h)}</b><span>${esc(S.quiet?"睡觉":noTime(S.activity).slice(0,6)||"在群里")}</span></li>`];
-  for(const x of L){const a=mins(x.a),b=mins(x.b);if(b<=nm)continue;
-    cells.push(`<li${a<=nm?' class="now"':""}><span>${esc(x.a)}</span>${wxSvg(a>=19*60||a<5*60?"moon":"sun")}<b>${esc(x.a.split(":")[0])}</b><span title="${esc(x.t)}">${esc(x.t.slice(0,6))}</span></li>`)}
-  if(cells.length===1)cells.push(`<li><span>之后</span>${wxSvg("cloud")}<b>—</b><span>还没排</span></li>`);
-  $("wxHours").innerHTML=cells.slice(0,8).join("");renderPlan($("plan"),S.plan)}
-function paintHerHero(){if(!S)return;const p=S.persona||{};$("herName").textContent=p.formal_name||p.name||"她";
-  $("herSub").textContent=[p.age?`${p.age} 岁`:"",p.birthday?`生日 ${p.birthday}`:"",p.home||""].filter(Boolean).join(" · ");
-  $("herMood").textContent=S.mood?`“${String(S.mood).replace(/[。.]$/,"")}”`:"";const [k,t]=wxOf();$("herWx").innerHTML=wxSvg(k)+esc(t);
-  $("herCp").innerHTML=(p.catchphrases||[]).map(c=>`<span>${esc(c)}</span>`).join("")}
+/* ============ 第一屏的几个动作：去群里、让她说、往下看、拖着看一年 ============ */
+$("toChat").onclick=()=>{const L=(S&&S.recent_her)||[],r=L.find(x=>x.ts===SAIDTS);if(r)GSEL=r.group_id;go("chat")};
+$("toDay").onclick=()=>window.scrollTo({top:$("homeMore").offsetTop-(innerWidth>760?56:0),behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});
+const askShow=on=>{$("askForm").hidden=!on;$("sayAct").hidden=on;if(on)$("askTopic").focus();else $("askOpen").focus({preventScroll:true})};
+$("askOpen").onclick=()=>askShow(true);$("askNo").onclick=()=>askShow(false);
+$("askForm").onsubmit=async e=>{e.preventDefault();const b=$("askGo");if(!S||!S.groups.length){toast("还没配置群");return}b.disabled=true;b.textContent="她在想…";
+  try{const r=await api("/api/group/nudge",{gid:SAIDTS&&S.recent_her[0]?S.recent_her[0].group_id:S.groups[0].id,topic:$("askTopic").value});toast(r.ok?r.message:r.error);
+    if(r.ok){$("askTopic").value="";askShow(false);if(Tree)Tree.gust(1.4);for(const t of [4000,9000,16000])setTimeout(()=>{if(cur==="home")loadState()},t)}}catch(err){toast("出错了："+err.message)}
+  b.disabled=false;b.textContent="让她说"};
+/* 节气条：拖、点、左右键都行；一分钟没动就回到今天 */
+const Y=$("year");let YT=null;
+function paintTerm(i,n){const T=Tree.TERMS,p=(S&&S.persona)||{},now=n===Tree.now.i,key=Tree.whenKey(n),named=p.name===T[n]||String(p.formal_name||"").endsWith(T[n]),bd=!!p.birthday&&p.birthday===(now?Tree.now.md.map(pad).join("-"):key);
+  Y.style.setProperty("--p",(Math.min(23.5,i%24)+.5)/24*100+"%");
+  const k=[n,named,bd,Tree.now.n].join();if(paintTerm.k===k)return;paintTerm.k=k;
+  $("term").textContent=T[n];$("termDay").textContent=(now?Tree.todayText():`${Tree.when(n)}，${named?"和她同名的节气":Tree.line(n)}`)+(bd?"，她的生日":"");
+  Y.setAttribute("aria-valuenow",n);Y.setAttribute("aria-valuetext",`${T[n]}，${Tree.when(n)}`);$("ticks").querySelectorAll("i").forEach((e,j)=>{e.classList.toggle("on",j===n);e.classList.toggle("td",j===Tree.now.i)});fitSaid()}
+if(Tree){$("ticks").innerHTML=Tree.TERMS.map(t=>`<i><span>${t}</span></i>`).join("");
+  const at=e=>{const r=$("ticks").getBoundingClientRect();return Math.max(0,Math.min(23,(e.clientX-r.left)/r.width*24-.5))};let dn=false;
+  const idle=()=>{Tree.touched();clearTimeout(YT);YT=setTimeout(()=>Tree.today(),60000)};
+  Y.onpointerdown=e=>{dn=true;Y.setPointerCapture(e.pointerId);Tree.set(at(e));idle()};Y.onpointermove=e=>{if(dn){Tree.set(at(e));idle()}};
+  Y.onpointerup=Y.onpointercancel=()=>{if(dn){dn=false;Tree.set(Math.round(Tree.i))}};
+  Y.onkeydown=e=>{const d={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1}[e.key];if(d){Tree.set((Math.round(Tree.i)+d+24)%24);idle();e.preventDefault()}else if(e.key==="Home"||e.key==="Escape"){Tree.today();e.preventDefault()}};
+  $("hero").addEventListener("pointerdown",e=>{if(!e.target.closest("a,button,input,form,.year"))Tree.gust(1.4)})}
+function paintHerHero(){if(!S)return;const p=S.persona||{},nm=p.name||"她",pl=[...nm].every(c=>BRUSH.includes(c));$("herName").textContent=nm;$("herName").classList.toggle("plain",!pl);
+  const bd=/^(\d\d)-(\d\d)$/.exec(p.birthday||"");
+  $("herSub").textContent=[p.formal_name&&p.formal_name!==nm?p.formal_name:"",p.age?`${p.age} 岁`:"",bd?`${+bd[1]} 月 ${+bd[2]} 日生日`:p.birthday||"",p.home||""].filter(Boolean).join("，");
+  $("herMood").textContent=S.mood?String(S.mood).replace(/[。.]$/,""):"";$("herCp").textContent=(p.catchphrases||[]).length?"口头禅："+p.catchphrases.join("、"):""}
 let TODO=null,TODOT=0;
 async function loadTodo(force){if(!S||!S.groups.length)return;const now=Date.now();if(!force&&TODO&&now-TODOT<300000){paintTodo();return}
   const g=LSEL||S.groups[0].id;TODOT=now;
   const R=await Promise.allSettled([api(`/api/label/batch?gid=${g}&n=10`),api(`/api/spot?gid=${g}`),api(`/api/calib/next?gid=${g}`),api(`/api/pairs/next?gid=${g}`),api(`/api/audit/next?gid=${g}`)]);
   const v=i=>R[i].status==="fulfilled"?R[i].value||{}:{};
-  TODO={lab:(v(0).items||[]).length,spot:(v(1).says||[]).length+(v(1).memes||[]).length,calib:(v(2).items||[]).length,pair:v(3).pair?1:0,audit:v(4).left||0};paintTodo()}
+  TODO={lab:(v(0).items||[]).length,spot:(v(1).says||[]).length+(v(1).memes||[]).length,calib:(v(2).items||[]).length,pair:v(3).pair?1:0,audit:v(4).left||0,done:(v(4).stats||{}).done_week||0};paintTodo()}
+/* 看一句，树上亮一盏灯：一周 30 句，一共 30 盏；这周没得看了（而且看过）就全亮 */
 function paintTodo(){if(!TODO)return;const t=TODO,n=t.audit||0;   /* 38.7 角标只数“改判”：别的几个队列每天的复核在做 */
-  ["todoBadge","todoBadge2"].forEach(id=>$(id).textContent=n?String(n):"");
+  $("todoBadge").textContent=n?String(n):"";
   [["qnAudit",t.audit],["qnLab",t.lab],["qnSpot",t.spot],["qnCalib",t.calib],["qnPair",t.pair]].forEach(([id,x])=>{$(id).textContent=x||"";$(id).parentElement.classList.toggle("zero",!x)});
-  $("todoHint").textContent=n?`大概 ${Math.max(1,Math.round(n*10/60))} 分钟`:"";
-  const B=[["auditCard",t.audit,"看看复核打的分对不对"]].filter(x=>x[1]);
-  $("todoRow").innerHTML=B.length?B.slice(0,3).map((x,i)=>`<button type="button" class="${i===0?"go":""}" data-go="learn" data-q="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join("")
-    :'<div class="none">这周要你看的都看完了。</div>'}
-function paintFc(){const R=(TD&&TD.trend)||[];if(!R.length){$("fc").innerHTML='<div class="meta">还没数据</div>';return}
-  const tot=d=>(d.msgs||0)+(d.her||0),mx=Math.max(1,...R.map(tot));
-  $("fc").innerHTML=R.map((d,i)=>{const T=tot(d),k=T>=50?"sun":T>=15?"cloud":T>0?"fog":"moon",hi=d.her_share!=null&&d.her_share>0.3;
-    return `<div class="d"><span>${i===R.length-1?"今天":esc(d.day)}</span>${wxSvg(k)}<span class="n">${T} 条</span><span class="rg" title="群友 ${d.msgs}，她 ${d.her}"><i style="width:${(T/mx*100).toFixed(1)}%"></i>${d.her?`<u style="left:${(d.her/mx*100).toFixed(1)}%"></u>`:""}</span><span class="t ${hi?"hi":""}">她 ${d.her}${hi?" 偏多":""}</span></div>`}).join("")}
+  if(Tree)Tree.lamps(!n&&t.done?Tree.LAMPS:t.done);
+  $("lampNote").hidden=!n&&!t.done;$("lampN").textContent=n||"";$("lampT").textContent=n?"句等你看，看一句，树上亮一盏灯":"这周的都看过了，一树的灯都亮着"}
 
 /* ============ 群聊 ============ */
 let CH={msgs:[],more:false,q:""};
 async function loadChat(){
-  if(!S)await loadState();if(!S||!S.groups.length){$("chat").innerHTML='<div class="empty">还没配置群</div>';return}
+  if(!S)await loadState();if(!S||!S.groups.length){$("chat").innerHTML='<li class="empty">还没配置群（双击 setup.bat）</li>';return}
   if(!GSEL||!S.groups.some(g=>g.id===GSEL))GSEL=S.groups[0].id;
   mkSeg($("gseg"),S.groups.map(g=>[String(g.id),g.name,g.today]),GSEL,v=>{GSEL=+v;CH.q="";$("cq").value="";loadChat()});
   $("gseg").hidden=S.groups.length<2;
   const g=S.groups.find(x=>x.id===GSEL);
+  $("chatT").textContent=g.name;$("chatS").textContent=`今天 ${g.today} 句，她 ${g.her_today} 句`;
   $("mute").checked=g.muted;$("muteNote").hidden=!g.muted;$("gnotes").value=g.notes||"";paintStop(g);
-  $("ginfo").innerHTML=[["群号",g.id],["累计消息",g.total+" 条"],["她说过",g.her+" 句"],["说过话的人",g.people+" 个"],["她上次说话",g.last_reply?ago(g.last_reply):"还没有"],["10 分钟内她说了",g.replies_10min+" 轮"]]
+  $("ginfo").innerHTML=[["群号",g.id],["累计消息",g.total+" 句"],["她说过",g.her+" 句"],["说过话的人",g.people+" 个"],["她上次说话",g.last_reply?ago(g.last_reply):"还没有"],["10 分钟内她说了",g.replies_10min+" 轮"]]
     .map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join("");
   CH.msgs=[];CH.force=true;$("newMsg").hidden=true;
   await fetchMsgs(true);
@@ -1310,32 +1024,32 @@ async function fetchMsgs(reset){
   const r=await api(`/api/messages?gid=${GSEL}&limit=150${before?"&before="+before:""}${CH.q?"&q="+encodeURIComponent(CH.q):""}`);
   const lastOld=CH.msgs.length?CH.msgs[CH.msgs.length-1].id:0;
   CH.msgs=reset?r.messages:[...r.messages,...CH.msgs];CH.more=r.more;
-  const el=$("chat"),atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<60;
-  renderChat(reset&&(atBottom||!lastOld||CH.force));CH.force=false;
+  const el=$("chat"),atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<60,top=CH.msgs.length?CH.msgs[CH.msgs.length-1]:null,fresh=lastOld&&top&&top.id>lastOld;
+  CH.old=lastOld;renderChat(reset&&(atBottom||!lastOld||CH.force));CH.force=false;
   const nm=S?S.persona.name:"她";
   $("typing").hidden=!(r.typing||r.thinking);$("typing").textContent=r.typing?`${nm}正在输入…`:`${nm}在看群消息…`;
-  const fresh=lastOld&&CH.msgs.length&&CH.msgs[CH.msgs.length-1].id>lastOld;
   if(fresh&&!atBottom)$("newMsg").hidden=false;
+  if(fresh&&!CH.q&&CH.msgs.some(m=>m.id>lastOld&&m.role==="assistant")&&Tree)Tree.gust(1.2);      // 她一开口，风就起来
 }
-function hl(text){let t=esc(text).replace(/@([^\s@，,。：:]{1,20})/g,'<span class="at">@$1</span>').replace(/^\[(回复[^\]]*|戳了戳你|进群了|图片[^\]]*)\]/,'<span class="sys">[$1]</span>');
+function hl(text){let t=esc(text).replace(/@([^\s@，,。：:]{1,20})/g,'<span class="at">@$1</span>').replace(/^\[(回复[^\]]*|戳了戳你|进群了|(?:图片|照片|表情包|语音|视频|文件|链接)[^\]]*)\]/,'<span class="sys">[$1]</span>');
   if(CH.q){const q=esc(CH.q).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");t=t.replace(new RegExp(q,"g"),m=>`<mark>${m}</mark>`)}return t}
 function renderChat(toBottom){
   const el=$("chat"),old=el.scrollHeight-el.scrollTop,herName=S.persona.name;
-  if(!CH.msgs.length){el.innerHTML=`<div class="empty">${CH.q?"没搜到":"这个群还没有消息"}</div>`;return}
-  let html=CH.more?'<button class="btn sm" id="more" style="align-self:center;margin-bottom:8px">加载更早的</button>':"",lastDay="",prev=null;
-  for(const m of CH.msgs){const day=fmtDay(m.ts);if(day!==lastDay){html+=`<div class="daysep">${day}</div>`;lastDay=day;prev=null}
+  if(!CH.msgs.length){el.innerHTML=`<li class="empty">${CH.q?"没搜到":"这个群还没有消息"}</li>`;return}
+  let html=CH.more?'<li class="morerow"><button class="btn sm" id="more">更早的</button></li>':"",lastDay="",prev=null;
+  for(const m of CH.msgs){const day=fmtDay(m.ts);if(day!==lastDay){html+=`<li class="daysep"><span>${day}</span></li>`;lastDay=day;prev=null}
     const her=m.role==="assistant",owner=!her&&S.owner_id&&m.user_id==S.owner_id;
-    const cont=prev&&prev.user_id===m.user_id&&prev.role===m.role&&m.ts-prev.ts<180;
-    const nm=her?herName:m.name;
-    html+=`<div class="m ${her?"her":""} ${owner?"owner":""} ${cont?"cont":""}"><div class="pa" style="background:${her?"var(--grad)":hue(m.user_id)}">${esc(initial(nm))}${her?'<img src="avatar/avatar" alt="" onerror="this.remove()">':""}</div>
-      <div class="body">${cont?"":`<div class="who"><b>${esc(nm)}</b>${owner?'<span class="tag" style="height:17px">你</span>':""}<span>${fmtTime(m.ts)}</span></div>`}
-      <div class="b">${hl(m.content)}</div></div></div>`;prev=m}
+    const cont=prev&&prev.user_id===m.user_id&&prev.role===m.role&&m.ts-prev.ts<180,nm=her?herName:nameText(m.name),isNew=CH.old&&m.id>CH.old;
+    html+=`<li class="${her?"her":""}${cont?" cont":""}${isNew?" new":""}"><time>${cont?"":fmtTime(m.ts)}</time><b title="${esc(her?herName:m.name)}">${cont?"":esc(nm)+(owner?'<i class="me">你</i>':"")}</b><span>${hl(m.content)}</span></li>`;prev=m}
   el.innerHTML=html;
   if(toBottom)el.scrollTop=el.scrollHeight;else el.scrollTop=el.scrollHeight-old;
   const mb=$("more");if(mb)mb.onclick=()=>fetchMsgs(false);
 }
 $("newMsg").onclick=()=>{const el=$("chat");el.scrollTop=el.scrollHeight;$("newMsg").hidden=true};
 $("chat").addEventListener("scroll",()=>{const el=$("chat");if(el.scrollHeight-el.scrollTop-el.clientHeight<60)$("newMsg").hidden=true});
+const nudgeShow=on=>{$("nudgeForm").hidden=!on;$("sayForm").hidden=on;(on?$("topic"):$("nudgeOpen")).focus({preventScroll:true})};
+$("nudgeOpen").onclick=()=>nudgeShow(true);$("nudgeNo").onclick=()=>nudgeShow(false);
+$("gOpen").onclick=()=>openDrawer("gDrawer");$("gClose").onclick=()=>closeDrawer();
 let cqT;$("cq").oninput=()=>{clearTimeout(cqT);cqT=setTimeout(()=>{CH.q=$("cq").value.trim();CH.force=true;fetchMsgs(true)},300)};
 // 32.1 叫停：没停时是“叫停”按钮 + 时长菜单；停着时是“叫停中 · 还剩 N 分钟 [恢复]”。和群里发 /stop、/go 一样
 const STOP_OPTS=[[15,"15 分钟"],[60,"1 小时"],[180,"3 小时"],["morning","到明早"]];
@@ -1365,9 +1079,9 @@ $("saveNotes").onclick=async()=>{try{const r=await api("/api/group/notes",{gid:G
 $("sayForm").onsubmit=async e=>{e.preventDefault();const t=$("sayText").value.trim();if(!t)return;
   try{const r=await api("/api/group/say",{gid:GSEL,text:t});if(r.ok){$("sayText").value="";toast(r.message);CH.force=true;fetchMsgs(true)}else toast(r.error)}catch(err){toast("出错了："+err.message)}};
 $("sayText").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("sayForm").requestSubmit()}};
-$("nudge").onclick=async()=>{const b=$("nudge");b.disabled=true;b.textContent="她在想…";
-  try{const r=await api("/api/group/nudge",{gid:GSEL,topic:$("topic").value});toast(r.ok?r.message:r.error);if(r.ok){$("topic").value="";fetchMsgs(true)}}catch(e){toast("出错了："+e.message)}
-  b.disabled=false;b.textContent="让她现在说点什么"};
+$("nudgeForm").onsubmit=async e=>{e.preventDefault();const b=$("nudge");b.disabled=true;b.textContent="她在想…";
+  try{const r=await api("/api/group/nudge",{gid:GSEL,topic:$("topic").value});toast(r.ok?r.message:r.error);if(r.ok){$("topic").value="";nudgeShow(false);if(Tree)Tree.gust(1.4);fetchMsgs(true)}}catch(e){toast("出错了："+e.message)}
+  b.disabled=false;b.textContent="让她说"};
 
 /* ============ 群友 ============ */
 let P={list:[],fields:[],sort:"recent",filter:"all",q:"",every:15,g:"all"}, DP=null, DG=null;
@@ -1404,17 +1118,16 @@ function renderPeople(){
   const nm=x=>pg?((x.per||{})[pg]||{}).msgs||0:x.msgs;
   L.sort(P.sort==="msgs"?(a,b)=>nm(b)-nm(a):P.sort==="close"?(a,b)=>score(b)-score(a):(a,b)=>(b.last_seen||0)-(a.last_seen||0));
   const CK=P.checks||{};
-  $("pHint").textContent=`她每看到一个人又说了 ${P.every} 句，就会更新一次对他的画像；点卡片可以看详细、手动改，也可以给每一项点“对 / 不对”。`
+  $("pSub").textContent=P.list.length?`${base.length} 个人，她心里有数的 ${base.filter(has).length} 个`:"她还不认识群里的人，群里聊一阵子就有了";
+  $("pHint").textContent=`她每看到一个人又说了 ${P.every} 句，就会更新一次对他的画像。点一个人可以看详细、手动改，也可以给每一项点“对”或“不对”。`
     +(CK.n?` 你抽查过 ${CK.n} 项，对了 ${Math.round((CK.acc||0)*100)}%`+((CK.fields||[]).filter(f=>f.acc<.7).length?`（最常写错：${CK.fields.filter(f=>f.acc<.7).slice(0,3).map(f=>f.field).join("、")}）`:"")+"。":"");
   $("ppl").innerHTML=L.map(x=>{const v=view(x),pr=v?(v.brief||{}):(x.profile||{}),imp=v?v.note:(pr["印象"]||x.note),mx=Math.max(1,...x.hours);
-    const rows=[["称呼",pr["称呼"]],["性格",pr["性格"]],["兴趣",pr["兴趣"]],["近况",pr["近况"]]].filter(r=>r[1]);
-    return `<button class="pcard" data-u="${x.user_id}"><div class="h"><div class="pa" style="background:${hue(x.user_id)}">${esc(initial(nameText(x.name)))}</div>
-      <div class="nmw"><div class="nm" title="${esc(x.name)}"><span class="nmt">${esc(nameText(x.name))}</span>${gdots(x.groups)}${x.owner?'<span class="tag ok">你</span>':""}</div><div class="uid" title="${esc((x.aliases||[]).map(nameText).join("、"))}">${x.user_id}${(x.aliases||[]).length?` · ${esc(x.aliases.map(nameText).join("、"))}`:""}</div></div>${famTag(x.familiarity)}</div>
-      <div class="imp ${imp?"":"none"}">${esc(imp||"她还不太了解这个人")}</div>
-      ${rows.length?`<dl class="kv2">${rows.slice(0,3).map(([a,b])=>`<dt>${a}</dt><dd title="${esc(b)}">${esc(b)}</dd>`).join("")}</dl>`:""}
-      <div class="ft"><div><b class="num">${v?v.msgs||0:x.msgs}</b> 句 · 找她 <b class="num">${x.mentions}</b> 次<br>${ago(x.last_seen)}${x.when?" · "+esc(x.when):""}</div>
-        <div class="spark" title="24 小时里什么时候说话">${x.hours.map(v=>`<i class="${v?"":"z"}" style="height:${v?Math.max(12,v/mx*100):8}%"></i>`).join("")}</div></div></button>`}).join("")
-    ||`<div class="empty">${P.list.length?"没有符合的人":"她还不认识群里的人（群里聊一阵子就有了）"}</div>`;
+    const now=[["近况",pr["近况"]],["兴趣",pr["兴趣"]],["性格",pr["性格"]]].find(r=>r[1]),al=(x.aliases||[]).map(nameText).join("、");
+    return `<button type="button" class="pcard" data-u="${x.user_id}"><span class="nm"><span class="nmt" title="${esc(x.name)}">${esc(nameText(x.name))}</span>${famTag(x.familiarity)}${x.owner?'<span class="tag ok">你</span>':""}${gdots(x.groups)}<time>${ago(x.last_seen)}</time></span>
+      <span class="imp${imp?"":" none"}">${esc(imp||"她还不太了解这个人")}</span>
+      <span class="ft"><span class="kvs${now||al?"":" e"}">${now?`<i>${now[0]}</i>${esc(now[1])}`:al?`<i>别名</i>${esc(al)}`:""}</span><span class="pn">${v?v.msgs||0:x.msgs} 句，找她 ${x.mentions} 次</span>
+        <span class="spark" title="24 小时里什么时候说话${x.when?"："+esc(x.when):""}" aria-hidden="true">${x.hours.map(v=>`<i class="${v?"":"z"}" style="height:${v?Math.max(12,v/mx*100):6}%"></i>`).join("")}</span></span></button>`}).join("")
+    ||`<div class="empty">${P.list.length?"没有符合的人":""}</div>`;
   document.querySelectorAll(".pcard").forEach(c=>c.onclick=()=>openPerson(+c.dataset.u,pg));
 }
 $("pq").oninput=()=>{P.q=$("pq").value.trim();renderPeople()};
@@ -1429,7 +1142,6 @@ async function openPerson(uid,gsel){
   if(gsel!=null&&has(gsel))DG=String(gsel);
   else if(!same||!has(DG))DG=per.length?String([...per].sort((a,b)=>(b.last_seen||0)-(a.last_seen||0))[0].gid):null;
   const G=per.find(g=>String(g.gid)===DG)||null,pr=G?G.profile:(x.profile||{});
-  $("dAva").style.background=hue(x.user_id);$("dAva").textContent=initial(x.name);
   $("dName").innerHTML=`<span title="${esc(x.name)}">${esc(nameText(x.name))}</span> ${famTag(x.familiarity)}`;
   const upd=G?G.updated:x.updated,since=G?G.since_update:x.since_update;
   $("dSub").textContent=`编号 ${x.user_id}${x.owner?" · 就是你":""} · ${G&&per.length>1?`在「${G.name}」的`:""}画像${upd?"更新于 "+ago(upd):"还没整理"}${since?` · 之后又说了 ${since} 句`:""}`;
@@ -1461,12 +1173,14 @@ async function openPerson(uid,gsel){
     $("dExp").innerHTML=(sp?`<div class="field spec"><label>相处说明书 <span class="lt">· 她每周从他的话里总结的潜台词</span></label><ul>${sp.how.map(l=>`<li>${esc(l)}</li>`).join("")}</ul>
       ${sp.tease_ok.length?`<div class="meta">能开玩笑的：${sp.tease_ok.map(esc).join("、")}</div>`:""}${sp.tease_no.length?`<div class="meta">别拿来开玩笑：${sp.tease_no.map(esc).join("、")}</div>`:""}${sp.care?`<div class="meta">${esc(sp.care)}</div>`:""}</div>`:"")
       +(e?`<div class="field spec"><label>她和他相处的经验 <span class="lt">· 每晚从她的话有没有被接总结的</span></label><ul>${e.lines.map(l=>`<li>${esc(l)}</li>`).join("")}</ul></div>`:"")}).catch(()=>{});
-  barChart($("dHours"),[...Array(24).keys()],[{name:"说的话",data:hrs,color:hue(x.user_id)}],{h:110,every:6,fmtLabel:l=>l+"时",title:l=>`${l}:00 – ${l}:59`});
+  barChart($("dHours"),[...Array(24).keys()],[{name:"说的话",data:hrs,color:"var(--moon)"}],{h:110,every:6,fmtLabel:l=>l+"时",title:l=>`${l}:00 – ${l}:59`});
   if(per.length>1)mkSeg($("dgseg"),per.map(g=>[String(g.gid),g.name,g.msgs]),DG,v=>openPerson(uid,v));
   $("dForget").textContent=per.length>1?"清空这个群的画像":"清空画像";
-  $("drawer").classList.add("on");$("dbg").classList.add("on");$("drawer").setAttribute("aria-hidden","false");
+  openDrawer("drawer");
 }
-function closeDrawer(){$("drawer").classList.remove("on");$("dbg").classList.remove("on");$("drawer").setAttribute("aria-hidden","true");hideTip()}
+let DBACK=null;                                       /* 关上抽屉，焦点回到打开它的那个人 */
+function openDrawer(id){const d=$(id);if(!d.classList.contains("on"))DBACK=document.activeElement;d.classList.add("on");$("dbg").classList.add("on");d.setAttribute("aria-hidden","false");const x=d.querySelector(".iconbtn");if(x&&!d.contains(document.activeElement))x.focus({preventScroll:true})}
+function closeDrawer(){const was=document.querySelector(".drawer.on");document.querySelectorAll(".drawer").forEach(d=>{d.classList.remove("on");d.setAttribute("aria-hidden","true")});$("dbg").classList.remove("on");hideTip();if(was&&DBACK&&DBACK.isConnected)DBACK.focus({preventScroll:true});DBACK=null}
 $("dClose").onclick=closeDrawer;$("dbg").onclick=closeDrawer;document.addEventListener("keydown",e=>{if(e.key==="Escape")closeDrawer()});
 $("dSave").onclick=async()=>{if(!DP)return;const prof={};P.fields.forEach(f=>{const v=$("f_"+f).value;prof[f]=f==="记得的事"?v.split("\n"):v});
   const all=$("dAll")&&$("dAll").checked;
@@ -1478,7 +1192,7 @@ $("dExport").onclick=e=>{if(!DP){e.preventDefault();return}$("dExport").href=`ap
 $("dErase").onclick=async()=>{if(!DP||!confirm(`彻底删掉「${DP.name}」的所有记录？聊天记录、画像、她记的关于他的事、约定都会删，删了找不回来。`))return;
   try{const r=await api("/api/person/erase",{uid:DP.user_id,confirm:true});if(!r.ok){toast(r.error);return}erased(r);await loadPeople()}catch(e){toast("出错了："+e.message)}};
 /* 42.1 删完不直接关：这台机器删不到的地方列给他看 */
-function erased(r){DP=null;document.querySelectorAll("#drawer .df").forEach(b=>b.hidden=true);$("dAva").textContent="✓";$("dName").textContent="删完了";$("dSub").textContent="";
+function erased(r){DP=null;document.querySelectorAll("#drawer .df").forEach(b=>b.hidden=true);$("dName").textContent="删完了";$("dSub").textContent="";
   $("dBody").innerHTML=`<p>${esc(r.message)}</p><div class="sec-t">这些地方可能还有他，要你自己看着办</div><ul class="rows">${(r.left||[]).map(x=>`<li><div class="grow">${esc(x)}</div></li>`).join("")}</ul>`}
 $("dForget").onclick=async()=>{const one=!!DP&&(DP.per||[]).length>1;if(!DP||!confirm(`清空她${one?`在「${gname(DG)}」里`:""}对「${DP.name}」的画像？（聊天记录不会删）`))return;
   try{const r=await api("/api/person/forget",{uid:DP.user_id,gid:one?DG:null});toast(r.message);await loadPeople();openPerson(DP.user_id)}catch(e){toast("出错了："+e.message)}};
@@ -1486,7 +1200,7 @@ $("dForget").onclick=async()=>{const one=!!DP&&(DP.per||[]).length>1;if(!DP||!co
 /* ============ 她 ============ */
 let HER={g:null,notes:[]};
 async function loadHer(){
-  const r=await api("/api/her"),p=r.persona;setAvatar(p);
+  const r=await api("/api/her"),p=r.persona;
   $("hName").textContent=p.formal_name&&p.formal_name!==p.name?`${p.name}（${p.formal_name}）`:p.name;
   $("hSub").textContent=[p.age?p.age+" 岁":"",p.identity].filter(Boolean).join(" · ");
   $("hKv").innerHTML=[["状态",r.activity?`正在：${noTime(r.activity)}`:r.mood],["住在",p.home],["生日",p.birthday],["长相",p.look],
@@ -1690,8 +1404,8 @@ async function submitBatch(){const items=LBATCH.filter(x=>x.lab!==null).map(x=>(
   if(!items.length){toast("还没判");return}
   try{const r=await api("/api/label/answers",{items});LABN+=items.filter(x=>x.label!=="skip").length;toast(`记下了 ${r.done} 条`);await loadBatch()}catch(e){toast("出错了："+e.message)}}
 document.querySelectorAll("#labMode [data-m]").forEach(b=>b.onclick=()=>{LABM=b.dataset.m;document.querySelectorAll("#labMode [data-m]").forEach(x=>x.classList.toggle("on",x===b));loadLabel()});
-document.addEventListener("keydown",e=>{if(cur!=="learn"||LABM!=="one"||!LAB||e.ctrlKey||e.metaKey||e.altKey)return;
-  const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))return;if($("drawer").classList.contains("on"))return;
+document.addEventListener("keydown",e=>{if(cur!=="learn"||QSEL!=="labCard"||LABM!=="one"||!LAB||e.ctrlKey||e.metaKey||e.altKey)return;
+  const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))return;if(document.querySelector(".drawer.on"))return;
   const k=e.key.toLowerCase();if(/^[1-7]$/.test(k)){e.preventDefault();pickHow(LHOWS[+k-1]);return}
   if(LAB.spoke&&(k==="t"||k==="b")){e.preventDefault();pickWhy0(k==="t"?"时机不对":"说的不对");return}
   const v=k==="y"?"1":k==="m"?"2":k==="n"?"0":k==="s"?"skip":null;if(v===null)return;e.preventDefault();answerLabel(v)});
@@ -1805,7 +1519,7 @@ async function loadCalib(){let r;try{r=await api(`/api/calib/next?gid=${LSEL}`)}
   document.querySelectorAll("[data-ci]").forEach(el=>el.querySelectorAll("[data-cs]").forEach(b=>b.onclick=()=>calibAnswer(+el.dataset.ci,+b.dataset.cs)))}
 async function calibAnswer(i,v){const x=CAL[i];if(!x)return;try{await api("/api/calib/answer",{trace:x.trace,score:v});toast(`记下：${v} 分`);await loadCalib()}catch(e){toast("出错了："+e.message)}}
 /* Shift + 1~5 给第一条打分（不和上面“该不该接话”的 1~7 冲突） */
-document.addEventListener("keydown",e=>{if(cur!=="learn"||!CAL.length||!e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
+document.addEventListener("keydown",e=>{if(cur!=="learn"||QSEL!=="calibCard"||!CAL.length||!e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
   const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))return;
   const m=/^Digit([1-5])$/.exec(e.code);if(m){e.preventDefault();calibAnswer(0,+m[1])}});
 /* 20.1 每周额外检查 */
@@ -1967,7 +1681,7 @@ $("blindGo").onclick=async()=>{const picks=[...document.querySelectorAll("#blind
 /* 18.0 空的卡片不占一整行：两张并排、内容区收紧（单数时最后一张占满） */
 function markEmpty(){document.querySelectorAll(".page .grid>.card").forEach(c=>{const b=c.querySelector(".card-b:last-child")||c.querySelector(".card-b"),e=b&&b.querySelector(".empty,.small.muted:only-child");
   c.classList.toggle("is-empty",!!e&&!c.querySelector("input,textarea,select,#labCard *")&&c.id!=="labCard"&&b.textContent.trim()===e.textContent.trim())});
-  document.querySelectorAll(".page .grid").forEach(g=>{const es=[...g.querySelectorAll(":scope>.card.is-empty")];g.querySelectorAll(".card.wide").forEach(c=>c.classList.remove("wide"));if(es.length%2)es[es.length-1].classList.add("wide")})}
+  document.querySelectorAll(".page .grid").forEach(g=>{const es=[...g.querySelectorAll(":scope>.card.c12.is-empty")];g.querySelectorAll(".card.wide").forEach(c=>c.classList.remove("wide"));if(es.length%2)es[es.length-1].classList.add("wide")})}
 /* 18.0 性格开关：搜一下、只看调过的 */
 let KF="all";
 function kFilter(){const q=($("kq").value||"").trim().toLowerCase();
@@ -2083,8 +1797,7 @@ async function loadLife(){
     +(PF.length>PN?`<button type="button" class="btn sm ghost" id="lfPrefMore">${LFPREF_ALL?"收起":`展开全部 ${PF.length} 条`}</button>`:"")||'<div class="empty" style="padding:6px 0">我还没在群里说过自己喜欢什么、讨厌什么</div>';
   if($("lfPrefMore"))$("lfPrefMore").onclick=()=>{LFPREF_ALL=!LFPREF_ALL;loadLife()};
   $("lfPrefs").querySelectorAll("[data-pdel]").forEach(b=>b.onclick=async()=>{try{const r=await api("/api/life/pref",{topic:b.dataset.pdel,delete:true});toast(r.message||r.error);loadLife()}catch(e){toast("出错了："+e.message)}});
-  $("lfPeople").innerHTML=(L.people||[]).map(p=>`<li><div class="ava" style="width:30px;height:30px;font-size:13px;background:${hue(p.uid)}">${esc(initial(p.name))}</div>
-    <div class="grow"><div style="display:flex;gap:8px;align-items:center"><b>${esc(p.name)}</b>${famTag(p.tier)}${p.owner?'<span class="tag ok">你</span>':""}<span class="sp" style="flex:1"></span><span class="small muted num">${p.score}</span></div>
+  $("lfPeople").innerHTML=(L.people||[]).map(p=>`<li><div class="grow"><div style="display:flex;gap:10px;align-items:baseline"><b class="pn2" title="${esc(p.name)}">${esc(nameText(p.name))}</b>${famTag(p.tier)}${p.owner?'<span class="tag ok">你</span>':""}<span class="sp" style="flex:1"></span><span class="small muted num">${p.score}</span></div>
     <div class="meter"><i style="width:${Math.min(100,p.score)}%"></i></div></div></li>`).join("")||'<li class="empty">还没认识谁</li>';
   $("lfClose").innerHTML=(L.close_events||[]).map(e=>`<li><div class="grow">${esc(e.name)}：${esc(e.from)} → <b>${esc(e.to)}</b><div class="meta">${fmtDay(e.ts)}</div></div></li>`).join("")||'<li class="empty">还没有</li>';
   const PST={done:"说过了",missed:"错过了（程序停太久）",failed:"没说出来",cancelled:"取消了",skip:"不用了",expired:"过期了"};
@@ -2122,55 +1835,115 @@ for(const [id,photo] of [["lfShare",false],["lfPhoto",true]])$(id).onclick=async
   try{const r=await api("/api/life/share",{gid:LFSEL,photo});toast(r.message||r.error);loadLife()}catch(e){toast("出错了："+e.message)}finally{b.disabled=false}};
 
 /* ============ 4.2 管理 / 回首页 ============ */
-function setAdmin(){document.body.classList.add("admin");document.querySelectorAll(".adm-only").forEach(e=>e.hidden=false)}
-let ADM=true;
-if(/^\/(yuki|qq|wx)\//.test(location.pathname)){$("hub").hidden=false;$("hub").innerHTML=icon("home")}
+document.body.classList.add("admin");
+if(/^\/(yuki|qq|wx)\//.test(location.pathname))$("hub").hidden=false;
 
-/* ============ 38.7 掉线横条 / 首页：为什么没说话、这周说得怎么样 / 待办：改判 ============ */
+/* ============ 38.7 掉线横条 / 今天：为什么没说话、这周说得怎么样 / 待办：改判 ============ */
 let WV=null,WVT=0;
 function paintDown(){const el=$("downBar");if(!el||!S)return;const W=S.wechat||{},wx=S.channel==="wechat";
   const down=!S.qq.ready||(wx&&W.not_logged_in);el.hidden=!down;if(!down)return;
-  el.innerHTML=wx&&W.not_logged_in?'<b>微信掉登录了</b><span>她现在收不到、也发不了消息。打开微信窗口点“登录”，再在她的手机微信上确认。</span><a class="btn sm" href="../wechat/" target="_blank" rel="noopener">打开微信窗口</a>'
-    :`<b>${wx?"微信":"QQ"}没接上</b><span>正在自己连回来；几分钟还没好就看“设置 → 日志”。</span>`}
+  el.innerHTML=wx&&W.not_logged_in?'<span><b>微信掉登录了</b>：她现在收不到、也发不了消息。打开微信窗口点“登录”，再在她的手机微信上确认，几秒后会自动接上</span><a class="btn sm pri" href="../wechat/" target="_blank" rel="noopener">打开微信窗口</a>'
+    :`<span><b>${wx?"微信":"QQ"}没接上</b>${W.error?"："+esc(String(W.error).slice(0,60)):""}。正在自己连回来；几分钟还没好就看“设置 → 日志”</span>`}
+const dotsOf=(n,top)=>{const k=Math.max(1,Math.ceil(top/28));return '<i></i>'.repeat(Math.max(1,Math.round(n/k)))};
 async function loadWeekview(force){if(!S||!S.groups||!S.groups.length||!$("whyBody"))return;const now=Date.now();if(!force&&WV&&now-WVT<300000)return;
   const g=HSEL!=="all"?HSEL:S.groups[0].id;WVT=now;
   try{WV=await api(`/api/weekview?gid=${g}`)}catch(e){WV=null;$("whyBody").innerHTML=$("weekBody").innerHTML='<div class="meta">没取到</div>';return}
-  const bars=d=>{const m=Math.max(1,...d.reasons.map(x=>x[1]));return d.reasons.length?d.reasons.map(([k,n])=>`<div class="whyrow"><span>${esc(k)}</span><i><u style="width:${Math.round(100*n/m)}%"></u></i><b class="num">${n}</b></div>`).join(""):'<div class="meta">没有该说没说的时刻</div>'};
-  const t=WV.today,w=WV.week;$("whyMeta").textContent=`今天 ${t.moments} 个能接话的时刻，说了 ${t.spoke} 次`;
-  $("whyBody").innerHTML=(t.moments?bars(t):'<div class="meta">今天群里还没有能接话的时刻</div>')+`<details class="whymore"><summary>这 7 天：${w.moments} 个时刻，说了 ${w.spoke} 次</summary>${bars(w)}</details>`;
-  const q=WV.quality,p=WV.prev||{},mm=WV.main||{},mp=WV.main_prev||{},pc=x=>Math.round(100*x)+"%";
-  const mline=mm.done?`<div class="small mb"><b>主指标</b>：她主动说的 ${mm.done} 句里，被接住、之后也没让人嫌的 ${mm.good} 句 <b class="num">${pc(mm.rate)}</b>（95% 区间 ${pc(mm.ci[0])}～${pc(mm.ci[1])}）${mp.done?` · 前 7 天 ${pc(mp.rate)}（${mp.done} 句）`:""}${mm.disliked?` · 有 ${mm.disliked} 句之后进了安静期`:""}</div>`:"";
+  const t=WV.today,w=WV.week;
+  const rows=d=>{const top=Math.max(d.spoke,...d.reasons.map(x=>x[1]),1);return `<ul class="why">${[["接了话",d.spoke,1],...d.reasons].filter(x=>x[1]).map(([k,n,l])=>`<li class="${l?"l":""}"><span>${esc(k)}</span><em aria-hidden="true">${dotsOf(n,top)}</em><b>${n}</b></li>`).join("")}</ul>`};
+  $("whyMeta").textContent=t.moments?`今天有 ${t.moments} 次能接话的机会，她接了 ${t.spoke} 次`:"今天群里还没有能接话的机会";
+  $("whyBody").innerHTML=(t.moments?rows(t):"")+(w.moments?`<details class="more"><summary>这 7 天：${w.moments} 次机会，接了 ${w.spoke} 次</summary>${rows(w)}</details>`:"");
+  const q=WV.quality,p=WV.prev||{},mm=WV.main||{},mp=WV.main_prev||{},pc=x=>Math.round(100*x)+"%",more=[];
+  if(mm.done)more.push(`<b>主指标</b>：她主动说的 ${mm.done} 句里，被接住、之后也没让人嫌的 ${mm.good} 句，${pc(mm.rate)}（95% 区间 ${pc(mm.ci[0])}～${pc(mm.ci[1])}）${mp.done?`；前 7 天 ${pc(mp.rate)}（${mp.done} 句）`:""}${mm.disliked?`；有 ${mm.disliked} 句之后进了安静期`:""}`);
   const tk=WV.talk||{},tp=WV.talk_prev||{},ea=WV.early||{},ep=WV.early_prev||{};
-  const tline=(tk.called||tk.said)?`<div class="small mb"><b>有没有人想跟她说话</b>：这 7 天群友冲她说了 <b class="num">${tk.called}</b> 条（前 7 天 ${tp.called||0} 条）；她说了 ${tk.said} 轮，说完有人直接回她的 ${tk.direct} 轮`+(tk.judged?` · <b>空话</b> ${tk.empty} / ${tk.judged} 轮（${pc(tk.empty_rate)}）${tp.judged?`，前 7 天 ${pc(tp.empty_rate)}`:""}`:"")+(tk.held?` · 另有 ${tk.held} 轮因为没带新东西没说`:"")+(ea.n?` · <b>说早了</b> ${ea.early} / ${ea.n} 次：她一开口，对方 6 秒内又发了一条，那会儿还没说完${ep.n?`（前 7 天 ${ep.early} / ${ep.n}）`:""}`:"")+`</div>`:"";
-  if(!q.scored){$("weekMeta").textContent="";$("weekBody").innerHTML=mline+tline+'<div class="meta">这 7 天还没有打过分的话（每天傍晚的复核会打）</div>';return}
-  const d=p.avg!=null?q.avg-p.avg:null;$("weekMeta").textContent=`这 7 天 ${q.scored} 句打了分`+(q.said>q.scored?`，${q.said-q.scored} 句还没打`:"");
-  const line=x=>`<li><b class="num">${x.score}</b><span>${esc(x.said)}${x.tags&&x.score<=2?`<em>${esc(x.tags)}</em>`:""}${x.better&&x.score<=2?`<small>更好：${esc(x.better)}</small>`:""}</span></li>`;
-  $("weekBody").innerHTML=mline+tline+`<div class="weeknum"><b class="num">${q.avg.toFixed(2)}</b><span>均分（满分 5）${d==null?(p.rubric&&q.rubric&&p.rubric!==q.rubric&&p.scored?` · 打分口径从 ${esc(p.rubric)} 换成了 ${esc(q.rubric)}，不和前 7 天比`:""):d>0.04?` · 比前 7 天高 ${d.toFixed(2)}`:d<-0.04?` · 比前 7 天低 ${(-d).toFixed(2)}`:" · 和前 7 天差不多"}${q.other?` · 另有 ${q.other} 句是按旧口径打的，没算进来`:""}</span><b class="num">${q.low}</b><span>句在 2 分及以下（${Math.round(100*q.low/q.scored)}%）</span></div>`
-    +(q.tags.length?`<div class="small muted">最常见的毛病：${q.tags.map(([k,n])=>esc(k)+" "+n).join("、")}</div>`:"")
-    +(q.adds_n?`<div class="small muted">复核记的“带了多少新东西”（0～3）：平均 ${q.adds_avg.toFixed(2)}，${q.adds_n} 句里 ${q.adds_zero} 句是 0</div>`:"")
-    +`<ul class="weeksaid">${q.best.map(line).join("")}${q.worst.map(line).join("")}</ul>`}
-async function loadAudit(){if(!S||!S.groups.length||!$("auditBox"))return;const g=LSEL||S.groups[0].id;let r;
-  try{r=await api(`/api/audit/next?gid=${g}`)}catch(e){$("auditBox").innerHTML='<div class="empty">没取到</div>';return}
-  const st=r.stats||{};$("auditStat").textContent=`这周 ${st.done_week||0} / ${st.quota||30}`+(st.n?` · 你和复核一致 ${Math.round(100*st.agree)}%（共 ${st.n} 句${st.high?`，打高了 ${st.high}`:""}${st.low?`，打低了 ${st.low}`:""}）`:"");
-  $("auditBox").innerHTML=(r.items||[]).length?r.items.map(x=>`<div class="aud" data-t="${esc(x.trace)}"><div class="small muted">${esc(x.when)}<br>${x.context.map(esc).join("<br>")}</div><div class="audsaid">她：${esc(x.said)}</div><div class="small">复核打了 <b>${x.score} 分</b>${x.tags?" · "+esc(x.tags):""}${x.better?` · 它觉得更好的说法：${esc(x.better)}`:""}</div><div class="form2"><button type="button" class="btn sm pri" data-v="ok">差不多</button><button type="button" class="btn sm" data-v="high">打高了</button><button type="button" class="btn sm" data-v="low">打低了</button></div></div>`).join("")
-    :`<div class="empty">${(st.done_week||0)>=(st.quota||30)?"这周的 30 句看完了，下周再来。":"现在没有要看的：最近 7 天打过分的都看过了。"}</div>`}
-$("auditBox").addEventListener("click",async e=>{const b=e.target.closest("button[data-v]");if(!b)return;const box=b.closest(".aud");box.querySelectorAll("button").forEach(x=>x.disabled=true);
-  try{await api("/api/audit/answer",{gid:LSEL||S.groups[0].id,trace:box.dataset.t,verdict:b.dataset.v});box.remove();TODOT=0;loadTodo(true);if(!$("auditBox").querySelector(".aud"))loadAudit()}
-  catch(err){toast("出错了："+err.message);box.querySelectorAll("button").forEach(x=>x.disabled=false)}});
+  if(tk.called||tk.said)more.push(`<b>有没有人想跟她说话</b>：群友冲她说了 ${tk.called} 条（前 7 天 ${tp.called||0} 条）；她说了 ${tk.said} 轮，说完有人直接回她的 ${tk.direct} 轮`);
+  if(tk.judged)more.push(`<b>空话</b>：${tk.judged} 轮里 ${tk.empty} 轮（${pc(tk.empty_rate)}）${tp.judged?`，前 7 天 ${pc(tp.empty_rate)}`:""}${tk.held?`；另有 ${tk.held} 轮因为没带新东西没说`:""}`);
+  if(ea.n)more.push(`<b>说早了</b>：${ea.n} 次里 ${ea.early} 次，她一开口，对方 6 秒内又发了一条，那会儿还没说完${ep.n?`（前 7 天 ${ep.early} / ${ep.n}）`:""}`);
+  if(q.scored){more.push(`<b>2 分及以下</b>：${q.low} 句，占 ${Math.round(100*q.low/q.scored)}%${q.tags.length?`；最常见的毛病：${q.tags.map(([k,n])=>esc(k)+" "+n).join("、")}`:""}`);
+    if(q.adds_n)more.push(`<b>带了多少新东西</b>（0～3）：平均 ${q.adds_avg.toFixed(2)}，${q.adds_n} 句里 ${q.adds_zero} 句是 0`);if(q.other)more.push(`另有 ${q.other} 句是按旧口径打的，没算进来`)}
+  const fold=more.length?`<details class="more"><summary>细一点的数</summary><ul class="fine">${more.map(x=>`<li>${x}</li>`).join("")}</ul></details>`:"";
+  if(!q.scored){$("weekMeta").textContent="这 7 天还没有打过分的话（每天傍晚的复核会打）";$("weekBody").innerHTML=fold;return}
+  const d=p.avg!=null?q.avg-p.avg:null;$("weekMeta").textContent=`这 7 天打了 ${q.scored} 句的分${q.said>q.scored?`，还有 ${q.said-q.scored} 句没打`:""}`;
+  const vs=d==null?(p.rubric&&q.rubric&&p.rubric!==q.rubric&&p.scored?`打分口径从 ${esc(p.rubric)} 换成了 ${esc(q.rubric)}，不和前 7 天比`:""):d>.04?`比前 7 天高 ${d.toFixed(2)}`:d<-.04?`比前 7 天低 ${(-d).toFixed(2)}`:"和前 7 天差不多";
+  $("weekBody").innerHTML=`<p class="big">${q.avg.toFixed(2)}<small>满分 5${vs?"，"+vs:""}</small></p><ul class="qs">${q.best.map(x=>`<li><q>${esc(x.said)}</q><b>${x.score}</b></li>`).join("")}`+
+    `${q.worst.map(x=>`<li class="bad">${x.better?`<s>${esc(x.said)}</s><q>${esc(x.better)}</q>`:`<q>${esc(x.said)}</q>`}<b title="${esc(x.tags||"")}">${x.score}</b></li>`).join("")}</ul>`+fold}
+/* 改判：一次一句，点完换下一句，树上亮一盏 */
+let AQ=[],AST={},ALEFT=0,ABUSY=false;
+async function loadAudit(){if(!S)await loadState();if(!S||!S.groups.length||!$("auditBox"))return;const g=LSEL||S.groups[0].id;let r;
+  try{r=await api(`/api/audit/next?gid=${g}`)}catch(e){$("auditBox").innerHTML='<p class="empty">没取到</p>';$("auditPick").hidden=true;return}
+  AQ=r.items||[];AST=r.stats||{};ALEFT=r.left||0;paintAudit()}
+const ctxLine=l=>{const m=/^([^：:]{1,24})[：:]\s*(.+)$/.exec(l);return m?`<div><dt>${esc(nameText(m[1]))}</dt><dd>${esc(m[2])}</dd></div>`:`<div><dd>${esc(l)}</dd></div>`};
+/* "12-23 22:14" → 昨天 22:14 */
+function whenOf(w){const m=/^(\d\d)-(\d\d) (\d\d:\d\d)$/.exec(w||"");if(!m)return w||"";const d=new Date(),y=d.getMonth()+1<+m[1]?d.getFullYear()-1:d.getFullYear(),t=new Date(y,+m[1]-1,+m[2]);return `${fmtDay(t/1000)} ${m[3]}`}
+function paintAudit(){const st=AST,x=AQ[0],box=$("auditBox"),done=st.done_week||0,quota=st.quota||30;$("auditPick").hidden=!x;
+  $("auditStat").textContent=st.n?`一共看过 ${st.n} 句，你和复核一致 ${Math.round(100*st.agree)}%${st.high?`，打高了 ${st.high} 句`:""}${st.low?`，打低了 ${st.low} 句`:""}。`:"";
+  if(Tree)Tree.lamps(!ALEFT&&done?Tree.LAMPS:done);
+  if(!x){box.innerHTML=done?`<h1 class="song">一树的灯都亮了</h1><p class="rv">${done>=quota?"这周的 30 句都看完了，周一再来。":"最近 7 天打过分的都看过了，过几天再来。"}</p>`:'<h1 class="song">还没有要看的</h1><p class="rv">她说的话每天傍晚复核打一次分，打过分的才会出现在这里。</p>';$("auditLeft").innerHTML="";return}
+  const L=x.said.length;box.innerHTML=`<p class="when">${esc(whenOf(x.when))}</p><dl>${x.context.map(ctxLine).join("")}</dl><h1 class="song" style="--k:${L>70?.5:L>44?.6:L>28?.74:L>18?.88:1}">${phrase(talkOf(x.said)||x.said)}</h1>
+    <p class="rv">复核打了 <b class="${x.score>3?"ok":""}">${x.score}</b> 分${x.tags?"，"+esc(x.tags):""}${x.better?`<span>它觉得这样说更好：</span><em class="song">${esc(x.better)}</em>`:""}</p>`;
+  $("auditLeft").innerHTML=`还有 <b>${ALEFT}</b> 盏没亮`}
+async function judge(v){const x=AQ[0];if(!x||ABUSY)return;ABUSY=true;const box=$("auditBox");
+  try{const r=await api("/api/audit/answer",{gid:LSEL||S.groups[0].id,trace:x.trace,verdict:v});AST=r.stats||AST;ALEFT=Math.max(0,ALEFT-1);AQ.shift();if(TODO){TODO.audit=ALEFT;TODO.done=AST.done_week||0;paintTodo()}
+    box.classList.add("out");await new Promise(k=>setTimeout(k,360));if(AQ.length||!ALEFT)paintAudit();else await loadAudit();box.classList.remove("out")}
+  catch(err){toast("出错了："+err.message);box.classList.remove("out")}ABUSY=false}
+document.querySelectorAll("#auditPick button").forEach(b=>b.onclick=()=>judge(b.dataset.v));
+document.addEventListener("keydown",e=>{if(cur!=="learn"||QSEL!=="auditCard"||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||""))return;
+  const v={1:"ok",2:"high",3:"low"}[e.key];if(v){e.preventDefault();judge(v)}});
+
+/* ============ 数据页第一屏：最近两周画成树的年轮。一圈一天，圈的厚薄是那天说了多少，每个点是真的一句话，落在它那一刻 ============ */
+let RG=null,RHOV=-1,RGEO=null,RRAF=0,RIN=0;
+async function loadRings(anim){if(!S||!S.groups.length)return;const all=HSEL==="all";
+  let d;try{d=await api("/api/rings"+(all?"":`?gid=${HSEL}`))}catch(e){$("ringTip").textContent="没取到";return}
+  RG=d.days;RHOV=-1;const top=RG.reduce((a,b)=>b.msgs>a.msgs?b:a,RG[0]);
+  $("ring").setAttribute("aria-label",`最近 ${RG.length} 天每天的消息，画成树的年轮。最厚的一圈是 ${top.day}，${top.msgs} 句。左右键一天一天看`);
+  $("wbseg").hidden=!multi();if(multi())mkSeg($("wbseg"),[["all","全部群"],...S.groups.map(g=>[String(g.id),g.name,g.today])],HSEL,v=>{HSEL=v;if(v!=="all")GSEL=+v;paintCharts();loadToday();loadRings()});
+  ringTip();if(anim&&!matchMedia("(prefers-reduced-motion:reduce)").matches){RIN=performance.now();ringRun()}else{RIN=0;drawRing(1)}}
+function ringTip(){if(!RG||!RG.length)return;const x=RG[RHOV<0?RG.length-1:RHOV],[m,d]=x.day.split("-").map(Number);
+  $("ringTip").innerHTML=`<b>${m} 月 ${d} 日 周${x.wd}</b>`+(x.msgs?`群里 ${x.msgs} 句，她 ${x.her} 句，占 ${Math.round(x.her/x.msgs*100)}%`:"那天没人说话")}
+function ringRun(){cancelAnimationFrame(RRAF);const s=()=>{const g=Math.min(1,(performance.now()-RIN)/1500);drawRing(g);if(g<1&&cur==="data")RRAF=requestAnimationFrame(s)};s()}
+function drawRing(g){const cv=$("ring");if(!RG||cur!=="data"||!cv.clientWidth)return;const q=Math.min(2,devicePixelRatio||1),w=cv.clientWidth,h=cv.clientHeight,N=RG.length;
+  if(cv.width!==Math.round(w*q)||cv.height!==Math.round(h*q)){cv.width=Math.round(w*q);cv.height=Math.round(h*q)}
+  const c=cv.getContext("2d");c.setTransform(q,0,0,q,0,0);c.clearRect(0,0,w,h);
+  const nar=w<560,x=w*.5,y=h/2,Rm=nar?Math.min(w*.372,h*.43):Math.min(w*.40,(h/2-36)/1.05),mean=RG.reduce((s,d)=>s+d.msgs,0)/N||1,th=d=>.30+d.msgs/mean,tot=RG.reduce((s,d)=>s+th(d),0),r=[Rm*.09];
+  RG.forEach(d=>r.push(r[r.length-1]+th(d)/tot*Rm*.91));RGEO={x,y,r};
+  const wob=a=>1+.022*Math.sin(a*2+.6)+.016*Math.sin(a*3-1.1)+.009*Math.sin(a*7+2)+.005*Math.sin(a*13),TAU=Math.PI*2;
+  const P=(R,j=0)=>{c.beginPath();for(let i=0;i<=120;i++){const a=i/120*TAU,k=R*wob(a)*(1+j*.004*Math.sin(a*11+R));c.lineTo(x+Math.cos(a)*k,y+Math.sin(a)*k)}c.closePath()};
+  const e=1-Math.pow(1-g,3),M=e*N,edge=r[Math.max(1,Math.min(N,Math.ceil(M)))];
+  c.save();c.shadowColor="rgba(4,8,24,.65)";c.shadowBlur=46;P(edge*1.035);const bg=c.createRadialGradient(x-Rm*.25,y-Rm*.3,0,x,y,Rm*1.1);bg.addColorStop(0,"#E9C391");bg.addColorStop(.55,"#D6A46C");bg.addColorStop(1,"#B97F4B");c.fillStyle=bg;c.fill();c.restore();
+  P(edge*1.03);c.strokeStyle="#5B3823";c.lineWidth=Rm*.026;c.stroke();
+  const most=Math.max(...RG.map(d=>d.dots.length)),tiny=most>420?.72:most>220?.86:1;
+  for(let d=0;d<N&&d<M;d++){const a0=r[d],a1=r[d+1],hot=RHOV===d||(RHOV<0&&d===N-1),n=Math.max(2,Math.round((a1-a0)/3.4));
+    if(hot){c.beginPath();for(const [R,dir] of [[a1,1],[a0,-1]])for(let i=0;i<=120;i++){const a=dir*i/120*TAU,k=R*wob(a);c[i?"lineTo":"moveTo"](x+Math.cos(a)*k,y+Math.sin(a)*k)}c.fillStyle="rgba(255,240,200,.55)";c.fill("evenodd")}
+    for(let i=1;i<=n;i++){P(a0+(a1-a0)*i/n,1);c.strokeStyle=i===n?"rgba(92,52,28,.78)":`rgba(124,76,42,${.12+.16*i/n})`;c.lineWidth=i===n?1.35:.8;c.stroke()}
+    for(const pass of [0,1])for(const [mi,her] of RG[d].dots){if(her!==pass)continue;const a=mi/1440*TAU-Math.PI/2,rr=(a0+(a1-a0)*(.2+.6*((mi*7.3+d*.37)%1)))*wob(a);c.beginPath();
+      if(her){c.fillStyle="#C2281F";c.arc(x+Math.cos(a)*rr,y+Math.sin(a)*rr,(hot?3.6:2.7)*tiny,0,7)}else{c.fillStyle=hot?"rgba(58,30,16,.85)":"rgba(70,38,20,.52)";c.arc(x+Math.cos(a)*rr,y+Math.sin(a)*rr,(hot?2.1:1.45)*tiny,0,7)}c.fill()}}
+  if(M>=N){const RR=r[N];for(const [a,l,wd] of [[-.42,.62,.016],[1.02,.40,.011],[2.55,.52,.013],[4.05,.34,.009],[5.05,.27,.008]]){const p=(k,z)=>[x+Math.cos(a+z)*RR*wob(a)*k,y+Math.sin(a+z)*RR*wob(a)*k];c.beginPath();c.moveTo(...p(1,-wd));c.quadraticCurveTo(...p(1-l*.5,.012),...p(1-l,.004));c.quadraticCurveTo(...p(1-l*.5,.022),...p(1,wd));c.closePath();c.fillStyle="rgba(78,42,20,.62)";c.fill()}
+    const sh=c.createRadialGradient(x-Rm*.35,y-Rm*.42,Rm*.2,x,y,Rm*1.12);sh.addColorStop(0,"rgba(255,240,210,.20)");sh.addColorStop(.6,"rgba(255,240,210,0)");sh.addColorStop(1,"rgba(60,26,8,.42)");P(RR*1.03);c.fillStyle=sh;c.fill()}
+  c.fillStyle="rgba(72,40,22,.9)";P(r[0]*.4);c.fill();c.font=`600 ${nar?13:15}px "Tree Song",serif`;c.textAlign="center";c.textBaseline="middle";c.fillStyle="#F6F1E7";c.shadowColor="rgba(4,8,24,.9)";c.shadowBlur=6;
+  [["0 点",-Math.PI/2],["6 点",0],["12 点",Math.PI/2],["18 点",Math.PI]].forEach(([t,a])=>{const k=Rm*1.03*wob(a)+(nar?20:28);c.fillText(t,x+Math.cos(a)*k,y+Math.sin(a)*k)});c.shadowBlur=0}
+{const cv=$("ring"),at=e=>{const b=cv.getBoundingClientRect();if(!RGEO)return -1;const d=Math.hypot(e.clientX-b.left-RGEO.x,e.clientY-b.top-RGEO.y);for(let i=0;i<RGEO.r.length-1;i++)if(d>=RGEO.r[i]&&d<RGEO.r[i+1])return i;return -1};
+  const set=i=>{if(i!==RHOV){RHOV=i;ringTip();drawRing(1)}};cv.onpointermove=cv.onpointerdown=e=>set(at(e));cv.onpointerleave=e=>{if(e.pointerType==="mouse")set(-1)};
+  cv.onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d&&RG){set(Math.max(0,Math.min(RG.length-1,(RHOV<0?RG.length-1:RHOV)+d)));e.preventDefault()}};
+  addEventListener("resize",()=>drawRing(1));if(document.fonts)document.fonts.ready.then(()=>drawRing(1))}
 
 /* ============ 定时刷新 ============ */
-setInterval(()=>{if(document.hidden)return;
+setInterval(()=>{if(document.hidden)return;if(Tree&&Tree.tick()&&S)paintDay();
   if(cur==="home")loadState().then(()=>loadWeekview());
-  else if(cur==="data")loadState();
+  else if(cur==="data")loadState().then(()=>{if(S)loadRings()});
   else if(cur==="log"&&$("lauto").checked)loadLog()},20000);
 setInterval(()=>{if(!document.hidden&&cur==="chat"&&!CH.q&&GSEL)fetchMsgs(true).catch(()=>{})},5000);
-setInterval(()=>{if(!document.hidden&&cur==="home"&&S)paintLock()},15000);
 setInterval(()=>{if(!document.hidden&&cur==="log"&&$("lauto").checked)loadLog()},5000);
 
+/* ============ 开场 ============ */
 paintIcons();
+try{$("curName").textContent=localStorage.getItem("xwname")||""}catch(e){}
+$("curName").classList.toggle("plain",![...$("curName").textContent].every(c=>BRUSH.includes(c)));
+const lift=()=>document.body.classList.add("ready");
+if(Tree){Tree.start({canvas:$("gl"),base:"ui/",onTerm:paintTerm,onLoad:k=>$("cur").style.setProperty("--ld",k.toFixed(2)),
+    onReady:()=>{document.body.classList.add("drawn");lift();                                                  /* 每天第一次打开：一年走一圈，从今天回到今天 */
+      let day="";try{day=localStorage.getItem("xwyear")||""}catch(e){}const t=new Date().toDateString();if(cur==="home"&&day!==t){try{localStorage.setItem("xwyear",t)}catch(e){}setTimeout(()=>{if(cur==="home")Tree.year()},1600)}}});
+  setTimeout(lift,3500)}                                                  /* 网慢：字先出来，树画好了再接上 */
+else{document.body.classList.add("nogl");lift()}
 const start=(location.hash||"#home").slice(1);
-if(["knobs","llm","log"].includes(start))ADM=true;
-setAdmin(ADM);
 go(["home","life","chat","ppl","her","learn","data","knobs","llm","log"].includes(start)?start:"home");
 </script>
 </body>
