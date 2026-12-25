@@ -18,7 +18,7 @@
           - wxid: wxid_xxx              # 微信号（导出的聊天记录开头有）
             name: 群名片
             aliases: [外号, 真名]        # 大家还怎么叫他
-            profile: {印象: …, 称呼: …, 性格: …, 说话风格: …, 兴趣: …, 近况: …, 群里关系: …, 和你: …, 怎么聊: …, 别碰: …,
+            profile: {印象: …, 称呼: …, 性格: …, 说话风格: …, 兴趣: …, 作品: …, 近况: …, 群里关系: …, 和你: …, 怎么聊: …, 别碰: …,
                       记得的事: [ …, … ]}
 
 重跑会覆盖同样的内容（画像、群笔记、开关），不会删别的。改完要让她重启一下（托盘 → 重启）。
@@ -35,7 +35,7 @@ from aigroup.core.util import say
 
 
 def _clean_profile(prof: dict) -> dict:
-    from aigroup.memory.people import MEMORY_CHARS, PROFILE_CHARS, PROFILE_KEYS, PROFILE_MEMORIES
+    from aigroup.memory.people import MEMORY_CHARS, PROFILE_KEYS, PROFILE_MEMORIES, field_chars
     out = {}
     for k in PROFILE_KEYS:
         v = (prof or {}).get(k)
@@ -45,7 +45,7 @@ def _clean_profile(prof: dict) -> dict:
             if items:
                 out[k] = items
         elif v:
-            out[k] = str(v).strip()[:PROFILE_CHARS]
+            out[k] = str(v).strip()[:field_chars(k)]
     return out
 
 

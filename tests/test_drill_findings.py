@@ -177,3 +177,44 @@ def test_every_drill_is_a_line_in_the_ledger():
     used = {*m.ITEMS, *m.COUNTED, *m.NEEDS, *m.ALSO, *(x for v in m.ALSO.values() for x in v)}
     assert used <= ids, f"台账里没有这几项：{sorted(used - ids)}"
     assert all(hasattr(m.Drill, k) for k in m.ITEMS)
+
+
+def test_the_two_by_name_drills_run(cfg, brain):
+    """45.0 点了名才走的两样（图没看完就问、她说要帮忙他应了）：拿假模型走通一遍，免得上了服务器才发现演练自己是坏的。"""
+    import asyncio
+    import importlib.util
+    from types import SimpleNamespace
+
+    from test_tools_and_reminders import ToolLLM, call, msg
+    spec = importlib.util.spec_from_file_location("feature_drill", ROOT / "scripts" / "feature_drill.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    brain.llm = ToolLLM([msg(calls=[call("research", goal="杭州地铁边在租的房子", depth="deep")])], reply="翻到三套空着的")
+    brain.llm.vision = True
+    gc, ob = _gc(cfg, brain, see_images=True, agent=True, agent_filler=False, critic_mode="off")
+    sent = []
+
+    async def send_group(gid, segs, **_):
+        sent.append(segs)
+        return 900 + len(sent)
+
+    async def see(url, who="群友", gid=None, uid=None, ctx=None, quick=False):
+        await ob.fetch_image(url)
+        return {"status": "ok", "line": "简笔画：草地上一座红房子", "info": {"kind": "照片", "gist": "红房子"}, "hash": "h", "ocr": "", "layout": [], "thumb": False, "model": ""}
+
+    async def research(gid, goal, depth, mentioned, **kw):
+        return f"# 你刚在手机上查了一下：{goal}\n- 甲小区有一套空着"
+    ob.send_group, gc._see, gc._agent_research = send_group, see, research
+    d = m.Drill(gc, GROUP, sent, SimpleNamespace())
+
+    async def go():
+        real = asyncio.sleep
+        asyncio.sleep = lambda s, *a: real(s * 0.05, *a)        # 演练里真等的几秒，这里一起缩成二十分之一（先后不变）
+        try:
+            return await d.look(), await d.offer()
+        finally:
+            asyncio.sleep = real
+    (ok1, note1), (ok2, note2) = asyncio.run(go())
+    assert ok1, note1
+    assert ok2, note2
+    assert set(m.BY_NAME) == {"look", "offer"} and not set(m.BY_NAME) & set(m.ITEMS)

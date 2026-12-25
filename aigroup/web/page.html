@@ -897,7 +897,7 @@ function paintToday(){paintAlerts();const T=TD.today,sd=T.sends||{},L=T.llm||{},
   $("tdT").textContent=multi()?`今天她在「${gname(TD.gid)}」做了什么`:"今天她做了什么";
   const kinds=Object.entries(sd.by_kind||{}).map(([k,n])=>`${KIND_CN[k]||k} ${n}`).join(" · ");
   $("tdNums").innerHTML=[[`${sd.sent||0} 条`,"发出去"+(kinds?`（${kinds}）`:"")],[`${sd.failed||0} 条`,"没发成"],
-    [`${ac.n||0} 次`,"主动开口"],[pctS(ac.rate),ac.done?`被接住（${ac.engaged}/${ac.done}）`:"被接住（还没算出来）"],
+    [`${ac.n||0} 次`,"主动开口"],[`${ac.engaged||0} 次`,ac.done?`有人接（算完的 ${ac.done} 次里）`:"有人接（还没算出来）"],
     [`${sh.n||0} 次`,"分享"],[`${L.searches||0} 次`,"查资料"],[usdS(L.usd),`花费 · 调用 ${L.calls||0} 次`],[pctS(L.cache_hit),"缓存命中"],
     ...(T.prompt_size&&T.prompt_size.system?[[kchars(T.prompt_size.system+T.prompt_size.user),promptSub(T.prompt_size)]]:[])]
     .map(([a,b])=>`<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join("");
@@ -910,7 +910,7 @@ function paintToday(){paintAlerts();const T=TD.today,sd=T.sends||{},L=T.llm||{},
   const AC=T.actions||[];
   $("tdActs").innerHTML=AC.length?AC.map(a=>`<li><div class="grow"><div>${esc(a.text||KIND_CN[a.kind]||a.kind)}</div><div class="meta">${fmtDay(a.ts)} ${fmtTime(a.ts)} · ${esc(KIND_CN[a.kind]||a.kind)}</div></div>${a.ok?'<span class="tag good">发了</span>':`<span class="tag warm">${esc(a.why||"没发成")}</span>`}</li>`).join(""):'<li class="empty">账本里还没有记录</li>';
   const R=TD.trend||[];
-  $("trend").innerHTML=`<tr><th>日期</th><th class="num">群友</th><th class="num">她</th><th class="num">她占比</th><th class="num">被接住</th><th class="num">花费</th><th class="num">缓存</th></tr>`+
+  $("trend").innerHTML=`<tr><th>日期</th><th class="num">群友</th><th class="num">她</th><th class="num">她占比</th><th class="num">有人接</th><th class="num">花费</th><th class="num">缓存</th></tr>`+
     (()=>{const mm=Math.max(1,...R.map(d=>d.msgs)),mh=Math.max(1,...R.map(d=>d.her)),db=(v,p,c,soft)=>`<span class="db ${soft?"soft":""}" style="--p:${p};--c:${c}">${v}</span>`;
     return R.map((d,i)=>`<tr><th>${i===R.length-1?"今天":esc(d.day)}</th><td class="num">${d.msgs}</td><td class="num">${db(d.her,d.her/mh,"var(--s1)")}</td><td class="num ${d.her_share!=null&&d.her_share>0.25?"hi":""}">${pctS(d.her_share)}</td>`+
       `<td class="num">${d.engaged_rate==null?"—":db(pctS(d.engaged_rate),d.engaged_rate,"var(--s3)")}</td><td class="num">${usdS(d.usd)}</td><td class="num">${pctS(d.cache_hit)}</td></tr>`).join("")})();
@@ -1137,7 +1137,7 @@ function renderPeople(){
 $("pq").oninput=()=>{P.q=$("pq").value.trim();renderPeople()};
 document.querySelectorAll("#psort button").forEach(b=>b.onclick=()=>{P.sort=b.dataset.s;document.querySelectorAll("#psort button").forEach(x=>x.classList.toggle("on",x===b));renderPeople()});
 document.querySelectorAll("#pfilter button").forEach(b=>b.onclick=()=>{P.filter=b.dataset.f;document.querySelectorAll("#pfilter button").forEach(x=>x.classList.toggle("on",x===b));renderPeople()});
-const HINTS={"印象":"一句话总结这个人","称呼":"大家 / 她平时怎么叫他","性格":"几个词","说话风格":"爱用表情包、爱玩梗、口头禅……","兴趣":"他爱聊的东西","看法":"他对一些事的立场和态度","近况":"最近在忙 / 在经历的事",
+const HINTS={"印象":"一句话总结这个人","称呼":"大家 / 她平时怎么叫他","性格":"几个词","说话风格":"爱用表情包、爱玩梗、口头禅……","兴趣":"他爱聊的东西","作品":"他自己做的网站、仓库、应用：名字（说明 网址），用“；”隔开；群里有人发到这些网址，她就知道是谁做的","看法":"他对一些事的立场和态度","近况":"最近在忙 / 在经历的事",
   "口头禅":"他常打的短语，用“/”隔开","群里关系":"他和群里谁常互损、跟谁最好","怎么聊":"跟他聊怎么接他会高兴、什么话会冷场","他的反应":"他在几种情况下一贯怎么样：被损时……；累了时……","在意":"他在群里图什么、最在意什么","和你":"他和她之间的关系、互动方式","别碰":"他不喜欢被提起的话题","记得的事":"一行一条，最多 8 条"};
 async function openPerson(uid,gsel){
   let x;try{x=await api("/api/person?uid="+uid)}catch(e){toast("没找到这个人");return}
@@ -1857,7 +1857,8 @@ async function loadWeekview(force){if(!S||!S.groups||!S.groups.length||!$("whyBo
   $("whyMeta").textContent=t.moments?`今天有 ${t.moments} 次能接话的机会，她接了 ${t.spoke} 次`:"今天群里还没有能接话的机会";
   $("whyBody").innerHTML=(t.moments?rows(t):"")+(w.moments?`<details class="more"><summary>这 7 天：${w.moments} 次机会，接了 ${w.spoke} 次</summary>${rows(w)}</details>`:"");
   const q=WV.quality,p=WV.prev||{},mm=WV.main||{},mp=WV.main_prev||{},pc=x=>Math.round(100*x)+"%",more=[];
-  if(mm.done)more.push(`<b>主指标</b>：她主动说的 ${mm.done} 句里，被接住、之后也没让人嫌的 ${mm.good} 句，${pc(mm.rate)}（95% 区间 ${pc(mm.ci[0])}～${pc(mm.ci[1])}）${mp.done?`；前 7 天 ${pc(mp.rate)}（${mp.done} 句）`:""}${mm.disliked?`；有 ${mm.disliked} 句之后进了安静期`:""}`);
+  const said4=m=>`有人直接回她 ${m.direct}、顺着聊下去 ${m.engaged-m.direct}、大家在聊别的 ${m.passed_by}、当时没人说话 ${m.alone}`;
+  if(mm.done)more.push(`<b>她主动说的 ${mm.done} 句</b>：${said4(mm)}${mm.disliked?`；有 ${mm.disliked} 句之后进了安静期`:""}${mp.done?`。前 7 天 ${mp.done} 句：${said4(mp)}`:""}。没人接不算毛病，只是数一数`);
   const tk=WV.talk||{},tp=WV.talk_prev||{},ea=WV.early||{},ep=WV.early_prev||{};
   if(tk.called||tk.said)more.push(`<b>有没有人想跟她说话</b>：群友冲她说了 ${tk.called} 条（前 7 天 ${tp.called||0} 条）；她说了 ${tk.said} 轮，说完有人直接回她的 ${tk.direct} 轮`);
   if(tk.judged)more.push(`<b>空话</b>：${tk.judged} 轮里 ${tk.empty} 轮（${pc(tk.empty_rate)}）${tp.judged?`，前 7 天 ${pc(tp.empty_rate)}`:""}${tk.held?`；另有 ${tk.held} 轮因为没带新东西没说`:""}`);

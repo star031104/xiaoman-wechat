@@ -138,6 +138,7 @@ class IngestMixin:
             return
         called = self._called(text)             # 只看他自己打的字（不看引用的内容、图片描述）
         st = self._st(gid)
+        look = self.look_start(gid, uid, f, text)   # 45.0 要看几秒的：这几秒里他又说了话，等看完再接（pacing.wait_looking）
         text, img_rec = await self._ev_media(gid, uid, name, f, text)
         reply_to_her = False
         own = text                                  # 39.1 他自己发的（不含下面加的引用前缀）：链接只从这里找
@@ -150,14 +151,17 @@ class IngestMixin:
                 who = "你" if reply_to_her else "别人"
                 text = f"[回复{who}的「{clean_member_text(row['content'], 30)}」] " + text
         if not text:
+            st.looking.pop(look, None)
             return
         if f.links or "http" in own or "BV" in own:        # 群友发的链接：点开看看（最多等十几秒）
             # 39.1 以前连引用前缀一起找：被引用的那句只留 30 个字，里面的网址是半截的，读了只会“没打开”
             desc = await self.read_links(own, list(f.links))
+            text += self.work_note(gid, own, f.links)      # 45.0 写在正文开头前面：后面那段很长，给她看时会截
             if desc:
                 text = f"{text} {desc}"
                 if self.g.get("remember_web", True):
                     self.learn_link(gid, desc)
+        st.looking.pop(look, None)                  # 看完了。从这里到下面排下一轮之间没有 await：等着的那一轮不会抢在这条前面醒
         mentioned = f.mentioned or reply_to_her or called or bool(ev.get("_poke"))
         if hasattr(self, "button_hit") and self.button_hit(gid, uid, clean_member_text(f.text), to_her=bool(mentioned)):
             mentioned = True                        # 33.0 按钮梗被按了：一定有反应
@@ -173,6 +177,7 @@ class IngestMixin:
                 if hasattr(self, "note_watching"):                   # 39.1 叫她看的：回话那边等看完再回
                     self.note_watching(gid, v, task, ev.get("message_id"), name, to_her=bool(mentioned))
         meta = self._ev_address(gid, uid, name, f, text, st, bool(mentioned), reply_to_her)
+        mentioned = mentioned or bool(meta.get("task"))
         if f.mentioned:
             text = "@你 " + text
         now = time.time()
@@ -274,6 +279,12 @@ class IngestMixin:
                 "reply_other": (bool(f.reply_id) and not reply_to_her)
                 or bool(not mentioned and hasattr(self, "answers_at") and self.answers_at(gid, uid, clean_member_text(f.text))),
                 "sticker": bool(f.stickers) and len(re.sub(r"\[[^\]]*\]", "", text).strip()) == 0}
+        own = clean_member_text(f.text)
+        offer = "" if meta["at_other"] or meta["reply_other"] else self.takes_offer(gid, own)
+        if offer:                                   # 45.0 她说了要帮忙、他应了（“帮我查吧”）：和 @ 她一样，当真去办
+            st.task = {"uid": uid, "name": name, "offer": offer[:60], "text": own[:40], "ts": time.time()}
+            tlog.info("群 %s：%s 应了她说的「%s」：%s", gid, name, offer[:30], own[:40])
+            return {**meta, "task": True}
         bid = ""
         if not mentioned and hasattr(self, "bid_from"):
             bid = self.bid_from(gid, uid, clean_member_text(f.text), at_other=meta["at_other"], reply_other=meta["reply_other"])

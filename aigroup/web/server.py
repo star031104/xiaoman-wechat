@@ -24,7 +24,7 @@ from aigroup.chat.settings import (  # noqa: F401  （测试从这里拿 clean_k
     KNOBS,
     clean_knob,
 )
-from aigroup.memory.people import MEMORY_CHARS, PROFILE_CHARS, PROFILE_KEYS, PROFILE_MEMORIES, clear_profile, write_profile
+from aigroup.memory.people import MEMORY_CHARS, PROFILE_KEYS, PROFILE_MEMORIES, clear_profile, field_chars, write_profile
 
 log = logging.getLogger("aigroup.web")
 PAGE = Path(__file__).with_name("page.html")
@@ -1132,7 +1132,7 @@ class GroupHome:
                 if items:
                     prof[k] = items
             else:
-                s = str(v or "").strip()[:PROFILE_CHARS]
+                s = str(v or "").strip()[:field_chars(k)]
                 if s:
                     prof[k] = s
         # 画像按群分开：页面传了 gid 就只改那个群的；"all" = 每个群都改成这份；都没给就用他最近说话的那个群

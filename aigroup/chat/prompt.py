@@ -249,7 +249,9 @@ class PromptMixin:
         return body_line(now, cyc, sleepy_from=sf)
 
     def ignored_count(self, gid: int, now: float | None = None) -> int:
-        """她最近主动说的几句（3 小时内）里，连着几次没人接（接话效果 0 分）。"""
+        """她最近主动说的几句（3 小时内）里，连着几次没人接（接话效果 0 分）。45.0 排期 unbothered：不当回事，一直算 0。"""
+        if rollout.on(self.cfg, "unbothered"):
+            return 0
         now = now or time.time()
         n = 0
         for r in self.db.conn.execute("SELECT score FROM qq_reply_effect WHERE group_id=? AND mentioned=0 AND done=1 "

@@ -27,6 +27,8 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime
 
+from aigroup.core import rollout
+
 log = logging.getLogger("aigroup.group")
 LABEL_NB_MIN_ACC = 0.75      # 你标的“像不像”训出来的小分类器，留出集准确率到这个数才用（41.0 起是常量）
 
@@ -402,7 +404,9 @@ class InsightMixin:
                                     "AND NOT (human=0 AND IFNULL(human_why,'')='说的不对')").fetchall()
         try:            # 20.0 程序推的弱标签（她说了没人接 → 0、接得很好 → 1）也拿来凑数，但每条只算半条、不进验证集
             weak = self.db.conn.execute("SELECT id, group_id, ts, feats, weak human FROM qq_gate_log "
-                                        "WHERE human IS NULL AND weak IN (0, 1)").fetchall()
+                                        "WHERE human IS NULL AND weak IN (0, 1)" + (
+                                            " AND NOT (weak=0 AND id IN (SELECT gate_id FROM qq_reply_effect WHERE done=1 AND score<0.2 "
+                                            "AND gate_id IS NOT NULL))" if rollout.on(self.cfg, "unbothered") else "")).fetchall()      # 45.0 排期：没人接不算“不该插”
         except Exception:  # noqa: BLE001
             weak = []
         n1 = sum(1 for r in rows if r["human"] == 1)

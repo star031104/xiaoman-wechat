@@ -163,9 +163,11 @@ def talk_factor(rules, hour_min: str) -> float:
 REFIT_MIN = 500
 
 
-def labeled_rows(db, since: float = 0.0) -> list[tuple[dict, float, float]]:
+def labeled_rows(db, since: float = 0.0, calm: bool = False) -> list[tuple[dict, float, float]]:
     """(特征, 标签, 权重)：她主动说了的 → 接话效果 ≥0.6 记 1、否则 0；大模型自己选了不说的 → 0（权重 0.5）。
-    质检拦下、解析失败、发送失败的不算（那不是“该不该开口”的问题）。"""
+    质检拦下、解析失败、发送失败的不算（那不是“该不该开口”的问题）。
+    45.0 calm：没人接不算“不该说”（只是不拿来学）。群里本来就聊得乱，没人接多半和她该不该开口无关——拿你标过的时刻比（按天留出）：
+    算它时，“该接”排在“可接可不接”前面的有 66%，不算 74%（只看你亲手标的 58% → 66%）；一共说多少不变。"""
     out = []
     from aigroup.eval.gold import gold_ids
     gold = gold_ids(db)                       # 39.0 金标准里的时刻只考试、不训练
@@ -188,7 +190,8 @@ def labeled_rows(db, since: float = 0.0) -> list[tuple[dict, float, float]]:
         except ValueError:
             continue
         if r["spoke"] and r["score"] is not None:
-            out.append((f, 1.0 if r["score"] >= 0.6 else 0.0, 1.0))
+            if r["score"] >= 0.6 or not calm:
+                out.append((f, 1.0 if r["score"] >= 0.6 else 0.0, 1.0))
         elif r["llm_skip"] and r["outcome"] in (None, "skip"):
             out.append((f, 0.0, 0.5))
     # 13.0：没过门槛的也能有标签——你在小屋里标的（最准，权重 2）；拿不准时问出来的“不 / 等”（弱标签，权重 0.3）
@@ -264,10 +267,11 @@ def active_weights(db) -> tuple[dict, str]:
     return WEIGHTS, "MaiBot 的默认权重"
 
 
-def refit(db, day: str = "", rand=None) -> dict | None:
-    """够 REFIT_MIN 条就重新拟合；留 20% 做验证，新权重的 logloss 比现在用的低才启用。"""
+def refit(db, day: str = "", rand=None, calm: bool = False) -> dict | None:
+    """够 REFIT_MIN 条就重新拟合；留 20% 做验证，新权重的 logloss 比现在用的低才启用。
+    calm（45.0 排期 unbothered）：没人接不当错来学；头一次从默认权重起步，别接着混了“没人接”学出来的那套调。"""
     import random as _r
-    rows = labeled_rows(db)
+    rows = labeled_rows(db, calm=calm)
     if len(rows) < REFIT_MIN:
         return None
     rows = list(rows)
@@ -275,13 +279,14 @@ def refit(db, day: str = "", rand=None) -> dict | None:
     k = max(1, len(rows) // 5)
     hold, train = rows[:k], rows[k:]
     cur, _ = active_weights(db)
-    w = fit(train, prior=cur)
+    prior = WEIGHTS if calm and not (db.get("gate_weights") or {}).get("calm") else cur
+    w = fit(train, prior=prior)
     new_loss, old_loss = logloss(hold, w), logloss(hold, cur)
     info = {"n": len(rows), "day": day, "holdout": len(hold), "new_loss": round(new_loss, 4), "old_loss": round(old_loss, 4)}
     if new_loss >= old_loss:
         db.set("gate_refit_last", {**info, "used": False})
         return None
-    db.set("gate_weights", {"weights": fit(rows, prior=cur), **info})
+    db.set("gate_weights", {"weights": fit(rows, prior=prior), **info, "calm": bool(calm)})
     db.set("gate_refit_last", {**info, "used": True})
     return w
 

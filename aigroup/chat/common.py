@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -170,6 +171,24 @@ class CommonMixin:
         if not call:
             call = clean_name(self.names(gid).get(str(uid), ""))
         return call if 1 < len(call) <= 6 and CJK.fullmatch(call) else ""
+
+    def work_note(self, gid: int, text: str, links=None) -> str:
+        """45.0 群友发的链接是谁自己做的（画像“作品”一栏）：写在链接后面。没登记的个人小站提一句别去网上查作者。没有返回空。"""
+        urls = re.findall(r"https?://[^\s\[\]（）()，。]+", str(text or "")) + [str(x) for x in links or []]
+        if not urls:
+            return ""
+        made = {}
+        for r in self.db.conn.execute("SELECT user_id, profile FROM qq_profiles WHERE group_id=? AND profile LIKE '%作品%'", (gid,)):
+            try:
+                made[int(r["user_id"])] = (json.loads(r["profile"]) or {}).get("作品") or ""
+            except (ValueError, AttributeError):
+                continue
+        for u in urls:
+            hit = people.whose(made, u)
+            if hit:
+                who = self.call_name(gid, hit[0]) or clean_name(self.names(gid).get(str(hit[0]), "")) or "群友"
+                return f"（这是{who}自己做的：{hit[1]}）"
+        return "（个人搭的小站，没说是谁做的：可能就是他自己做的，想知道就问他一句，别去网上查作者）" if any(map(people.homemade, urls)) else ""
 
     def _speaker_labels(self, gid: int, rows) -> dict[int, str]:
         """25.0 聊天记录每一行写“称呼（群名片）”：以前只写群名片，她嘴里叫的是称呼，

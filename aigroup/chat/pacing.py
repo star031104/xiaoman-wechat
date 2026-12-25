@@ -32,8 +32,21 @@ DEL_RX = re.compile(r"^\s*[/／]\s*删除我的记录\s*(确认)?\s*$")
 COVER_HOSTS = (".qq.com", ".qpic.cn", ".qlogo.cn")          # 视频号封面只从腾讯的图床下
 COVER_CTX = "（这不是群友自己拍的图，是他分享的一条视频号视频的封面。只写封面上看得到的，别猜视频里讲了什么。）"
 
+# 45.0 图、视频、链接、语音要看几秒才知道是什么（平时 5～12 秒）：这几秒里同一个人又说了话，等看完再接
+LOOK_WAIT = 20.0                                            # 一样东西最多等它这么久（从开始看算起）
+LOOK_ALL = 30.0                                             # 连着发好几张：从这一批第一条算起一共最多等这么久
+LOOK_ASK = re.compile(r"[?？这那啥哪谁瞅]|什么|好看|可爱|怎么样|咋样|如何|像不像|锐评|评价|点评|看看")
+
+TASK_WAIT = 15.0                                            # 45.0 他只说了“帮我查吧”：等他把条件说完（12-22 那次隔了 11 秒）
+
 VIDEO_PROMPT = ("这是群友{who}在群聊里发的一段视频的{what}。用一两句话说清视频里大概是什么（场景、人在干什么、有没有字幕 / 图上的字），"
                 "60 字以内；看不清的别猜，别写人名。只输出这段描述。")
+
+
+def points_at(text: str) -> bool:
+    """一句短短的、指着什么问的话（“好看不”“这是哪”“咋样”）：旁边正好有张图没看完，问的多半就是它。"""
+    body = re.sub(r"\[[^\]]*\]|@\S+", "", str(text or "")).strip()
+    return 0 < len(body) <= 14 and bool(LOOK_ASK.search(body))
 
 
 class PacingMixin:
@@ -45,6 +58,9 @@ class PacingMixin:
             return base
         st = self._st(gid)
         now = time.time()
+        task = st.taking(now)
+        if task and len(task["text"]) <= 10 and sum(1 for t in st.batch_texts if t[1] == task["uid"]) <= 1:
+            return max(0.3, task["ts"] + TASK_WAIT - now)
         if st.batch_mentioned:
             w = float(g.get("merge_wait_mention", 1))
         else:
@@ -55,6 +71,45 @@ class PacingMixin:
         first = float(getattr(st, "batch_first_ts", 0) or 0) or now
         left = first + float(g.get("merge_wait_max", 8)) - now      # 一批最多等这么久：一直有人说也得看一眼
         return max(0.3, min(w, left))
+
+    # ---------------- 45.0 他说的那样东西还没看完：先等等 ----------------
+    def look_start(self, gid: int, uid: int, f, text: str):
+        """这条消息里有要看几秒的东西：记下谁发的、什么时候开始看的，返回记号（看完从 st.looking 里拿掉）；没有返回 None。
+        每条消息是各自处理的：图还在看，后发的那句话已经先记进来、先轮到她接了。"""
+        if not (f.images or f.record or f.links or getattr(f, "videos", None) or getattr(f, "covers", None) or "http" in text or "BV" in text):
+            return None
+        looking, key = self._st(gid).looking, object()
+        for k in [k for k, (_, t) in looking.items() if time.time() - t > LOOK_WAIT]:
+            looking.pop(k)                                  # 没人会再等它了（处理到一半断掉的也在这儿清）
+        looking[key] = (uid, time.time())
+        return key
+
+    def looking_at(self, gid: int, uids=None) -> int:
+        """这些人（None = 不管谁）发的东西里还有几样没看完。看得太久的不算。"""
+        now = time.time()
+        return sum(1 for u, t in self._st(gid).looking.values() if now - t < LOOK_WAIT and (uids is None or u in uids))
+
+    def look_who(self, gid: int):
+        """这一批该等谁发的东西：叫她的那个人（没人叫就是多半在跟她说的、再不然是说话的每个人）；短短一句指着东西问的，谁的图都算（None）。
+        别人顺手发的图不能耽误她回别人的正事。"""
+        st = self._st(gid)
+        if st.batch_texts and points_at(st.batch_texts[-1][2]):
+            return None
+        mine = [t for t in st.batch_texts if (t[0] == st.batch_trigger if st.batch_mentioned else t[3].get("guess"))]
+        return {t[1] for t in mine or st.batch_texts}
+
+    async def wait_looking(self, gid: int, uids=None, since: float = 0.0) -> bool:
+        """等这些人发的东西看完，最多到 since（没给就是现在）之后 LOOK_ALL 秒。等过返回 True。
+        等的时候那条消息记进来了，on_event 会把这一轮取消、连同那条重新来一轮：两条合成一批，只接一次。
+        12-24 发了图紧接着问“好看不”，她没看到图先答了一句，图看完又答了一遍；11-28 图没看完，她讲的是一小时前别人的图。"""
+        t0 = time.time()
+        n = self.looking_at(gid, uids)
+        if not n:
+            return False
+        while self.looking_at(gid, uids) and time.time() < (since or t0) + LOOK_ALL:
+            await asyncio.sleep(0.2)
+        log.info("群 %s：他发的东西还没看完（%d 样），等了 %.1f 秒", gid, n, time.time() - t0)
+        return True
 
     # ---------------- 此刻：说多了提醒多听 ----------------
     def v35_state(self, gid: int, *, mentioned: bool) -> list[str]:
@@ -183,7 +238,7 @@ class PacingMixin:
                 for pg in self.links.take_pages():                               # 42.0 补消息时读到的文章也记一笔
                     self.note_article(gid, int(it["row"]), int(it.get("uid") or 0), name, pg)
             if desc and desc not in text:
-                text = f"{text} {desc}"
+                text = f"{text}{self.work_note(gid, own, it.get('links'))} {desc}"
                 if self.g.get("remember_web", True) and hasattr(self, "learn_link"):
                     self.learn_link(gid, desc)
         if text != old:

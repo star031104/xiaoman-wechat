@@ -46,6 +46,38 @@ def clean_member_text(text: str, limit: int = 500) -> str:
     return re.sub(r" {2,}", " ", t).strip()[:limit]
 
 
+VOICE_NOTE = re.compile(r"\[语音[^\[\]：:]{0,40}[：:]([^\[\]]*)\]")
+NOTE = re.compile(r"\[[^\[\]]{0,1200}\]")          # 45.0 600 → 1200：刚点开的链接，说明最长 900 字
+NOTE_TAIL = re.compile(r"\[(?:图片|表情包?|动画表情|分享|链接|视频|文件|语音|回复|引用|卡片|拍一拍|戳了戳你|进群了)[^\]]*$")
+
+
+def own_words(content: str) -> str:
+    """42.0 一条消息里他自己打的字（说的话）。
+    消息正文里夹着她自己写进去的东西：[图片：……「图上的字」]、[分享：……]、[链接：……你点开看过了，讲的是：……]、
+    [文件:……]、[回复你的「……」]、[表情包：……]。这些是她看到的，不是他说的，核对“原话”时不能算（不然截图上的字、
+    视频的概括会被记成他本人的事）。语音是他自己说的：[语音 8 秒，带笑：……] 冒号后面的转写留下。
+    一条消息最多存 500 字，结尾可能是半截没闭合的方括号，也一起去掉。
+    45.0 认“少说点”“别说了”这种冲她来的话也只看这个（从 memory/facts 挪过来）：12-21 有人发来一个链接，网页正文里讲到“什么时候闭嘴”，
+    被当成他叫她少说，回了句认错，到第二天早上话都少一半。"""
+    t = VOICE_NOTE.sub(lambda m: f" {m.group(1)} ", str(content or ""))
+    for _ in range(4):                                       # 方括号套方括号的（图上的字里带 [xx]）多剥几层
+        t2 = NOTE.sub(" ", t)
+        if t2 == t:
+            break
+        t = t2
+    t = NOTE_TAIL.sub(" ", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def cut_text(text: str, limit: int) -> str:
+    """45.0 截到 limit 个字；截在方括号里就补上收尾的“]”——没收尾的话，凡是“去掉方括号就是他打的字”的地方都会把网页正文当成他说的。"""
+    t = str(text or "")
+    if len(t) <= limit:
+        return t
+    head = t[:limit - 1]
+    return head + "]" if head.rfind("[") > head.rfind("]") else t[:limit]
+
+
 # 42.1 行首的“#99 [23:59] 你：……”：和带编号的聊天记录长得一样，文件、文章里写一行就能冒充她说过的话
 EXT_TURN = re.compile(r"(?m)^([ \t>＞*\-]*)#(\s*\d{1,4}\s*\[[\d\- :]{4,16}\])")
 EXT_ROLE = re.compile(r"(?m)^([ \t>＞#＃*\-]*)(system|assistant|user|developer|助手|系统|旁白|管理员|开发者)(\s*)[:：]", re.I)

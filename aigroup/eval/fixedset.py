@@ -150,19 +150,64 @@ def live_mode(cfg) -> str:
     return "topic" if rollout.on(cfg, "joke_topic") else "json"
 
 
+# 45.0 试过、没上：裁判看得到聊天断开了多久、她在回哪一句，再加五个例子（编的，不是用例里的）。认出的不比现在多（数在 docs/排期.md）。
+# 只留在对比里：以后 DeepSeek 换版，tier_compare.py --modes topic,when 原样再比一次。
+WHEN_RULES = (
+    "- 聊天里写着“（过了 40 分钟）”的地方，中间真断了那么久：断开以后大家说的是新的一件事，她接的却是断开以前的 → 第 21 条（接错了事）；他自己又提起来的不算\n"
+    "- 老张 40 分钟前发了张堵车的照片，小王刚发了张晚饭的照片问“猜我在哪家”，她说“这得堵到几点” → 第 21 条（接成了前面那张）\n"
+    "- 小王一个小时前说去剪头发，刚才说“剪完了”，她说“发来看看” → 没毛病（隔得久，可说的还是那件事）\n"
+    "- 小王发了个网站说“我自己写的”，她说“查了一圈没找到是谁做的” → 第 19 条（他自己的事他最清楚，别拿没查到的去质疑他）\n"
+    "- 小王晒了张截图，她说“这图是编的吧，网上没这回事” → 第 19 条（同上）\n")
+LAPSE = 600                      # 断开多少秒以上才写出来
+
+
+def _span(sec: float) -> str:
+    m = int(sec // 60)
+    return f"{m} 分钟" if m < 60 else f"{m // 60} 个多小时" if m < 1440 else f"{m // 1440} 天"
+
+
+def timed(lines: list[tuple[str, float]]) -> str:
+    """聊天带上时间。lines：[(一行话, 多少秒以前)]，老的在前。断开 10 分钟以上的地方写一行“（过了 47 分钟）”；
+    最后一条也不是刚说的，末尾再写一句。没带时间的（都是 0）原样。"""
+    out, prev = [], None
+    for s, ago in lines:
+        if prev is not None and prev - ago >= LAPSE:
+            out.append(f"（过了 {_span(prev - ago)}）")
+        out.append(s)
+        prev = ago
+    if prev is not None and prev >= LAPSE:
+        out.append(f"（最后这条是 {_span(prev)}前的）")
+    return "\n".join(out)
+
+
+def when_prompt(case: dict, ask) -> str:
+    """when 这种问法：聊天带上时间、末尾写明她在回哪一句，规则后面多五行。ask(聊天) → 线上那种问法的整段提示词。"""
+    from aigroup.chat.checks import CRITIC_GUIDE_TOPIC, ctx_cut
+    msgs = case.get("msgs") or []
+    ctx = timed([(f"{w}：{t}", float(ago or 0)) for w, t, ago in msgs])
+    to = next((m for m in reversed(msgs) if m[0] == case.get("target")), None)
+    if to:
+        ago, said = float(to[2] or 0), ctx_cut(re.sub(r"\s+", " ", str(to[1])).strip())
+        ctx += f"\n\n# 她这几句在回哪一句\n{to[0]}{'刚' if ago < 120 else ' ' + _span(ago) + '前'}说的「{said}」"
+    return ask(ctx).replace(CRITIC_GUIDE_TOPIC, CRITIC_GUIDE_TOPIC.rstrip("\n") + "\n" + WHEN_RULES + "\n")
+
+
 async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: int = 4, mode: str = "json") -> dict:
     """裁判在该认出 / 不该命中的用例上各判一遍。effort：这一遍用哪个思考档（None = 照配置）。
-    mode（42.0）：json = 原来的尺度；topic（43.0）= 排期 joke_topic 开了以后的尺度（玩笑也得接住眼前这句）；线上现在用哪个看 live_mode；vote3 = 同一问带一点随机问 3 次、按多数；yesno = 只问一个字，拿“有”的概率当把握（每条多一个 p）。"""
+    mode（42.0）：json = 原来的尺度；topic（43.0）= 排期 joke_topic 开了以后的尺度（玩笑也得接住眼前这句）；线上现在用哪个看 live_mode；vote3 = 同一问带一点随机问 3 次、按多数；yesno = 只问一个字，拿“有”的概率当把握（每条多一个 p）；
+    when（45.0）= topic 再让它看到时间和她在回哪一句（试过、没上）。"""
     from aigroup.chat.checks import STYLE_IDX
     from aigroup.chat.choose import judge_prompt, parse_judge
     from aigroup.llm import schemas
-    topic = mode == "topic"
+    topic = mode in ("topic", "when")
 
     async def one(c: dict) -> dict:
-        ctx = "\n".join(f"{w}：{t}" for w, t, _ in c.get("msgs") or [])
         mine = "\n".join(f"- {t}" for w, t, _ in c.get("msgs") or [] if w == "她")
         draft = c["draft"] if isinstance(c["draft"], str) else " / ".join(c["draft"])
-        prompt = judge_prompt(ctx, [draft], brief=str(c.get("web") or ""), mine=mine, mentioned=True, topic=topic)
+
+        def ask(ctx: str) -> str:
+            return judge_prompt(ctx, [draft], brief=str(c.get("web") or ""), mine=mine, mentioned=True, topic=topic)
+        prompt = when_prompt(c, ask) if mode == "when" else ask("\n".join(f"{w}：{t}" for w, t, _ in c.get("msgs") or []))
 
         def is_bad(jc: dict) -> bool:
             return bool((jc.get("bad") and jc["bad"] not in STYLE_IDX) or float(jc.get("score", 5)) <= 2)
@@ -184,6 +229,23 @@ async def run_judge(llm, cases: list[dict], *, effort: str | None = None, conc: 
     return {**_summ(items, float(llm.stats().get("usd", 0) or 0) - before), "mode": mode}
 
 
+def _shown(conn, mid: int, k: int = 10) -> tuple[list, str]:
+    """45.0 她这句发出去之前，裁判看到的那几条（[名字, 内容, 比她那句早多少秒]）和她在回谁。库里没有了返回空。"""
+    try:
+        me = conn.execute("SELECT group_id, ts, qq_msg_id FROM qq_group_messages WHERE id=?", (mid,)).fetchone()
+        if not me:
+            return [], ""
+        rows = conn.execute("SELECT user_id, name, role, content, ts FROM qq_group_messages WHERE group_id=? AND id<? ORDER BY id DESC LIMIT ?",
+                            (me["group_id"], mid, k)).fetchall()[::-1]
+        e = conn.execute("SELECT target_uid FROM qq_reply_effect WHERE group_id=? AND her_ids LIKE ? ORDER BY id DESC LIMIT 1",
+                         (me["group_id"], f"%{me['qq_msg_id']}%")).fetchone()
+    except Exception:  # noqa: BLE001
+        return [], ""
+    uid = int(e["target_uid"] or 0) if e else 0
+    return ([["她" if r["role"] == "assistant" else r["name"], str(r["content"] or ""), me["ts"] - r["ts"]] for r in rows],
+            next((r["name"] for r in reversed(rows) if uid and r["user_id"] == uid), ""))
+
+
 def real_lines(conn, n: int = 100) -> list[dict]:
     """43.0 她真说过、每日复核打过分的话，当成用例给裁判看：最近 n 句 4～5 分的（不该拦），和最近 n 句 2 分以下、标了“没接住”那几类的（该认出）。
     固定用例是一条条攒的事故，这一批是平常的话：两样都看，才知道换一种尺度是认得准了，还是只会多拦。"""
@@ -192,8 +254,10 @@ def real_lines(conn, n: int = 100) -> list[dict]:
                              "AND said NOT LIKE '[%' ORDER BY msg_id DESC LIMIT 1500"):
         k = "good" if int(r["score"]) >= 4 else "miss" if int(r["score"]) <= 2 and miss.search(str(r["tags"] or "")) else ""
         if k and len(out[k]) < n:
-            msgs = [[*ln.split("：", 1), 0] for ln in str(r["context"]).splitlines() if "：" in ln]
-            out[k].append({"id": f"real-{r['msg_id']}", "expect": "none" if k == "good" else "critic", "msgs": msgs, "draft": str(r["said"])})
+            msgs, to = _shown(conn, int(r["msg_id"]))            # 45.0 照裁判当时看到的取，带真的时间
+            msgs = msgs or [[*ln.split("：", 1), 0] for ln in str(r["context"]).splitlines() if "：" in ln]
+            out[k].append({"id": f"real-{r['msg_id']}", "expect": "none" if k == "good" else "critic", "msgs": msgs, "draft": str(r["said"]),
+                           **({"target": to} if to else {})})
     return out["good"] + out["miss"]
 
 

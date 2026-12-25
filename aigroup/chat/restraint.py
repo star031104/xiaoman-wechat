@@ -18,6 +18,8 @@ import math
 import re
 import time
 
+from aigroup.core.safety import own_words
+
 log = logging.getLogger("aigroup.restraint")
 
 # P7 只有占位、不带内容（“我翻翻看，等我一下”“我翻翻手机哈”“稍等”）
@@ -388,7 +390,7 @@ class RestraintMixin:
         """有人冲她说“少说点 / 多说点”：接下来 3 小时（群主说的到明早）话痨度 ×0.5 / ×1.5。返回给她的一句提示。"""
         if not to_her or not self.gk(gid).get("talk_control", True):
             return ""
-        t = str(text or "")
+        t = own_words(text)                     # 45.0 只认他自己打的字：网页正文、引用的她的话里有“闭嘴”不算
         mult = 0.5 if self.QUIET.search(t) else (1.5 if self.MORE.search(t) else 0)
         if not mult:
             return ""

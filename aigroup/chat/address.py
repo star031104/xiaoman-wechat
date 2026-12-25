@@ -79,6 +79,54 @@ def likely_to_her(text: str, *, now: float, her_last_ts: float, attention: float
     return ""
 
 
+# 45.0 “去办件事”的那些动词
+_DO = r"(查|找|搜|翻|列|算|整理|推荐|挑|选|对比|盘点|写|看看|问问)"
+_NOT_DONE = r"(?!.{0,2}(了|过))"                       # “捋好了”“查过了”是已经做完的
+_FOR_ME = r"(?:^|(?<=[，。,！!？?\s你再先快能以烦那便就都来好行嗯]))(帮|给|替)(我们|我|咱们?)"      # “同事给我带的”“让别的 AI 帮我改”不算
+OFFER_ASK = re.compile(r"(要不要|需不需要|用不用|需要|要)我(?!说|看[，,]?).{0,14}?(帮|给|替|把|去|来|先)")
+OFFER_WILL = re.compile(rf"(帮|给|替)(你|你们|你俩|大家|咱们?|他|她)[^，。！？!?,]{{0,8}}{_DO}{_NOT_DONE}")
+DECLINE = re.compile(r"不用|不要|不需要|不必|别(?!的|人)|算了|免了|没必要|下次|以后|改天|先不|用不着|不查|不找")
+BY_OTHERS = re.compile(r"(让|叫|请|喊|找)[^，。,！？\s]{1,8}(帮|给|替)我")
+TAKE_DO = re.compile(rf"{_FOR_ME}[^，。！？!?,]{{0,6}}{_DO}{_NOT_DONE}|"
+                     rf"^(那|行|好|嗯|可以|要|快|赶紧|来|你|就|先|去|也|现在|[，,\s])*{_DO}(吧|呗|一下|下|查|找|啊|呀|嘛|我|\s)*[。！!~～]*$")
+TAKE_OK = re.compile(r"^(那|好|行|可以|要|嗯|ok|来|整|搞|冲|求|速|麻烦|谢谢|辛苦|[，,\s])+(啊|呀|吧|的|呗|来|了|你|一个|一下)*[。！!~～]*$", re.I)
+_TELL = r"(查|找|搜|翻|列|算|整理|推荐|挑)(一下|下|查|找|搜|翻|几个|吧|呗)"
+TELL = re.compile(rf"{_FOR_ME}[^，。！？!?,]{{0,4}}(查|找|搜|翻|列|算|整理|推荐|挑|看看|看一下){_NOT_DONE}|"
+                  rf"你(再|先|快|去|来|也|就|帮忙)*{_TELL}|你(再|先|快|来|帮忙)*去看(看|一下|下)|"
+                  r"^(帮忙|快|去|再|先)*(查|搜|找|推荐)(一下|下|几个|查|找|搜)")
+
+
+def _said(text: str) -> str:
+    """他自己打的那几个字：去掉开头的引用、@ 谁。"""
+    return re.sub(r"^\s*(\[[^\]]*\]\s*)+|@\S+", "", str(text or "")).strip()
+
+
+def offers(her: str) -> str:
+    """她这句是不是提出要帮忙：问的（“要不要我给你列个清单”）→ "ask"；说的（“我第一个帮你查房子”）→ "will"；不是 → ""。"""
+    t = str(her or "")
+    if OFFER_ASK.search(t):
+        return "ask"
+    return ("ask" if re.search(r"[?？]|[吗不]$", t) else "will") if OFFER_WILL.search(t) else ""
+
+
+def takes_up(her: str, text: str) -> str:
+    """她说了要帮忙（her），他这句是不是应了：“帮我查吧”“那你查查”→ "do"；光一个“好 / 要”→ "ok"
+    （她问的是“要不要我……”才算——“哪天……我帮你查”回个“好”，不是让她现在就去）；不是 → ""。"""
+    kind, t = offers(her), _said(text)
+    if not kind or not t or DECLINE.search(t) or BY_OTHERS.search(t):
+        return ""
+    if TAKE_DO.search(t):
+        return "do"
+    return "ok" if kind == "ask" and len(t) <= 8 and TAKE_OK.match(t) else ""
+
+
+def tells_her(text: str) -> bool:
+    """明明白白让她去做一件事（“你去找找”“你推荐一下”“查查周末有啥展”）。是不是冲她说的另算（likely_to_her）。
+    拿 10-20 以来群友的 5568 条消息数过：命中 9 条，7 条是冲她说的，另外 2 条是说给大家的（离她说话很远，likely_to_her 不会认）。"""
+    t = _said(text)
+    return bool(TELL.search(t)) and not DECLINE.search(t) and not BY_OTHERS.search(t)
+
+
 def _topic_overlap(text: str, hers: list[str]) -> bool:
     """两个字的、不太常见的词有没有重合（“稿子”“采访”）。"""
     def g2(x):

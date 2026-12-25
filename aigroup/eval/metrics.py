@@ -5,6 +5,9 @@
   而且之后 10 分钟里没让群友嫌（没进安静期；她自己说“先不说”的不算）
 的比例。复核打分会漂（换模型、换评分标准都会变），这个数只看群友的反应，最不会骗人。
 
+45.0 起“被接住”只当个数看，不当好坏：这个群本来就聊得乱，没人接多半和她说得好不好无关（2026-12-25 定的）。
+所以另外把这几句分成四种数出来：有人直接回她、顺着聊下去、大家在聊别的、当时没人说话。要看好坏，看“被嫌”和复核的分。
+
 qq_events：只追加的小事件（进安静期、复核没成功……），主指标里的“被嫌”就从这里看。
 """
 from __future__ import annotations
@@ -51,8 +54,9 @@ def _hushes(db, gid: int, a: float, z: float) -> list[float]:
 
 
 def main_metric(db, gid: int, a: float, z: float, window: float = WINDOW) -> dict:
-    """[a, z) 里她主动开口的那些：n 句、算完效果 done 句、被接住 engaged、被嫌 disliked、两样都好 good、比例和 95% 区间。"""
-    rows = db.conn.execute("SELECT ts, done, score FROM qq_reply_effect WHERE group_id=? AND mentioned=0 AND ts>=? AND ts<?",
+    """[a, z) 里她主动开口的那些：n 句、算完效果 done 句、被接住 engaged、被嫌 disliked、两样都好 good、比例和 95% 区间。
+    45.0 被接住的里面有人直接回她的 direct；没接的分两种：大家在聊别的 passed_by、当时没人说话 alone。"""
+    rows = db.conn.execute("SELECT ts, done, score, direct FROM qq_reply_effect WHERE group_id=? AND mentioned=0 AND ts>=? AND ts<?",
                            (gid, a, z)).fetchall()
     hs = _hushes(db, gid, a, z + window)
     done = [r for r in rows if r["done"]]
@@ -64,5 +68,7 @@ def main_metric(db, gid: int, a: float, z: float, window: float = WINDOW) -> dic
         dis += d
         good += e and not d
     lo, hi = wilson(good, len(done))
+    alone = sum(1 for r in done if float(r["score"] or 0) <= 0)
     return {"n": len(rows), "done": len(done), "engaged": eng, "disliked": dis, "good": good,
+            "direct": sum(1 for r in done if r["direct"]), "passed_by": len(done) - eng - alone, "alone": alone,
             "rate": round(good / len(done), 3) if done else None, "ci": [round(lo, 3), round(hi, 3)] if done else None}

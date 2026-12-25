@@ -10,6 +10,7 @@ import json
 import math
 import re
 
+from aigroup.chat.address import tells_her
 from aigroup.onebot import at_seg, text_seg
 
 
@@ -33,10 +34,8 @@ QUESTION_RE = re.compile(r"有没有人|有人|大家|谁(知道|会|有|去)|�
 REACT_RE = re.compile(r"[\[【]\s*回应\s*[:：]\s*([^\]】]{1,8})[\]】]")
 
 
-EMOJI_ONLY_RE = re.compile(r"^(\s|\[(图片|表情|表情包|动画表情)[^\]]*\]|[\U0001F000-\U0001FAFF\u2600-\u27BF])*$")
-
-
-PHOTO_RE = re.compile(r"\[图片")
+# 只发了表情 / 表情包。照片、截图（[图片…]）不算：那是在分享东西（23.0 门控这么认；45.0 写稿时他发来一张，也得看过再答）
+EMOJI_ONLY_RE = re.compile(r"^(\s|\[(表情|表情包|动画表情)[^\]]*\]|[\U0001F000-\U0001FAFF\u2600-\u27BF])*$")
 
 
 # 名字后面紧跟这些字，多半是别的词（小满足、小满意、小满月……），不算叫她
@@ -104,12 +103,13 @@ BARE_ANSWER = re.compile(r"^\s*(@\S+\s*)?(没有?|有|嗯+|对+|是+|不是|好+
 
 def asks_her(text: str) -> str:
     """这句是在问她（门控“在问她”那条路）：问号 / 句尾“吗呢”/ “你觉得 / 你怎么看”；
-    36.4 加：15 个字以内带“啥 / 什么 / 哪 / 谁 / 咋 / 几”的短问句（11-10“你买啥了”没认出是问句，被主动额度拦了没回）。"""
+    36.4 加：15 个字以内带“啥 / 什么 / 哪 / 谁 / 咋 / 几”的短问句（11-10“你买啥了”没认出是问句，被主动额度拦了没回）；
+    45.0 加：让她去做一件事（“你去找找”“你推荐一下”），没有问号也一样。"""
     from aigroup.chat.checks import ASK_RX
     t = re.sub(r"^\[回复[^\]]*\]\s*", "", str(text or "")).strip()
     if BARE_ANSWER.match(t):
         return ""
-    if ASK_RX.search(t) or "你觉得" in t or "你怎么看" in t:
+    if ASK_RX.search(t) or "你觉得" in t or "你怎么看" in t or tells_her(t):
         return "strong"
     body = re.sub(r"\[[^\]]*\]|@\S+", "", t).strip()
     return "weak" if body and len(body) <= 15 and re.search(r"啥|什么|哪(个|里|儿|家|款|支)|谁|咋|几(点|个|号|块)", body) else ""
@@ -142,9 +142,7 @@ def batch_features(texts: list, *, now: float, last_reply_ts: float, prev_msg_ts
         "at_other": 1.0 if any(m.get("at_other") for m in metas) else 0.0,
         "reply_other": 1.0 if any(m.get("reply_other") for m in metas) else 0.0,
         "question": 1.0 if QUESTION_RE.search(joined) or "?" in joined or "？" in joined else 0.0,
-        # 23.0 只有表情 / 表情包才算；晒照片、截图（[图片…]）是在分享东西，不当成“没内容”
-        "emoji_only": 1.0 if texts and all(EMOJI_ONLY_RE.match(t[2] or "") and not PHOTO_RE.search(t[2] or "")
-                                           for t in texts) else 0.0,
+        "emoji_only": 1.0 if texts and all(EMOJI_ONLY_RE.match(t[2] or "") for t in texts) else 0.0,
         "self_share": her5 / n5 if n5 else 0.0,
         "n5m": float(n5),
         "ln_gap": math.log1p(max(0.0, gap)),

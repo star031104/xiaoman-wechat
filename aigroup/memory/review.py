@@ -55,7 +55,7 @@ KINDS = {"fact": "fact", "pref": "fact", "event": "event", "plan": "plan", "expe
 SOURCES = {"self", "other", "guess", "said"}
 NOTE_KEYS = {"group_notes": "qq_group_notes_", "norms": "qq_group_norms_", "self_notes": "qq_self_notes_"}
 NOTE_CAPS = {"group_notes": (10, 60), "norms": (6, 50), "self_notes": (12, 60)}
-PROFILE_KEYS = ("印象", "称呼", "性格", "说话风格", "口头禅", "兴趣", "看法", "近况", "群里关系", "和你", "怎么聊", "他的反应",
+PROFILE_KEYS = ("印象", "称呼", "性格", "说话风格", "口头禅", "兴趣", "作品", "看法", "近况", "群里关系", "和你", "怎么聊", "他的反应",
                 "在意", "别碰", "记得的事")
 MARK = "mem_review_to_{}"
 DROP_WHY = {"玩笑", "琐碎", "记错", "重复", "过期", "隐私", "不是他的事", "被取代"}

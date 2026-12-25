@@ -17,7 +17,7 @@ import re
 import time
 
 from aigroup.core import chatlog
-from aigroup.core.safety import clean_external, clean_member_text
+from aigroup.core.safety import clean_external, clean_member_text, cut_text
 
 log = logging.getLogger("aigroup.net")
 
@@ -80,7 +80,7 @@ class NetMixin:
         if not self.g.get("read_links", True) or getattr(self, "links", None) is None:
             return ""
         try:
-            return clean_member_text(await self.links.enrich(text, links), 900)      # 42.1 要写进群友那条消息里的：和他打的字洗得一样
+            return cut_text(clean_member_text(await self.links.enrich(text, links), 4000), 900)      # 42.1 要写进群友那条消息里的：和他打的字洗得一样
         except Exception as e:  # noqa: BLE001
             log.info("读链接出错：%s", e)
             return ""

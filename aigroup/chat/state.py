@@ -29,6 +29,8 @@ class GroupState:
     last_repeat: str = ""          # 她上次跟着复读的那句（同一轮复读只跟一次）
     mentioned_since: float = 0.0   # 被叫到、还没回的时候从什么时候开始等
     mention_due: float = 0.0       # 18.1 被叫到后定下的回复时刻：后来的新消息只合进这一批，不再往后推
+    looking: dict = field(default_factory=dict)    # 45.0 正在看的图 / 视频 / 链接 / 语音：{记号: (谁发的, 什么时候开始看的)}
+    task: dict = field(default_factory=dict)       # 45.0 她说要帮忙、他应了的那件事：{uid, name, offer, text, ts}（用 taking() 拿）
     speaking: bool = False         # 正在“说”（问大模型、打字、发）：这时候来的新消息不打断她
     to_her_ts: float = 0.0         # 最近一次有人直接找她的时间（说到一半有人找她，剩下的就不发了）
     wait: dict | None = None       # 她在等谁开口：{"uid", "until"}
@@ -38,3 +40,7 @@ class GroupState:
     attention: Attention = field(default_factory=Attention)
     energy: Energy = field(default_factory=Energy)
     backoff: Backoff = field(default_factory=Backoff)
+
+    def taking(self, now: float) -> dict:
+        """45.0 她说要帮忙、他应了、她还没办的那件事（3 分钟内）；没有就是空的。说完一次就清掉（speak._batch_speak）。"""
+        return self.task if self.task and now - float(self.task["ts"]) < 180 else {}

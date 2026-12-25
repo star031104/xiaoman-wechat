@@ -4,6 +4,7 @@
     python scripts/feature_drill.py --home home/wechat --only file remind   只走这几样
     python scripts/feature_drill.py --home home/wechat --save               过了的记进线上库：小屋的功能台账写“演练过 12-24”
     python scripts/feature_drill.py --home home/wechat --link https://…  --video https://www.bilibili.com/video/BV…     文章、视频换成你给的
+    python scripts/feature_drill.py --home home/wechat --only look offer    45.0 接话时机上的两样（不算功能、台账里没有，点了名才走）：图没看完就问、她说要帮忙他应了
 
 像真的一样走：把群友的一条消息交给 on_event，等她这一轮（和后台看视频、查资料）都做完，看她说了什么、库里留了什么。
 不往群里发；库是临时拷的副本，每一样之前都恢复成同一份；钟拨到下午三点（半夜跑她会困）。
@@ -43,6 +44,21 @@ def tall_png(rows: int = 70) -> bytes:
     for i in range(rows):
         d.text((60, 60 + i * 74), f"{i + 1:02d}  {names[i % 7]}　数量 {i % 5 + 1}　小计 {12 + i * 3 % 47} 元", fill="black", font=f)
     d.text((60, 60 + rows * 74 - 14), f"取件码 {CODE}　请在今晚九点前取走", fill="black", font=f)
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
+def drawn_png() -> bytes:
+    """一张简笔画：蓝天、太阳、草地上一座红房子。"""
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (900, 600), (150, 205, 245))
+    d = ImageDraw.Draw(im)
+    d.ellipse((690, 50, 810, 170), fill=(255, 215, 60))
+    d.rectangle((0, 420, 900, 600), fill=(110, 180, 90))
+    d.rectangle((300, 260, 560, 470), fill=(205, 60, 50))
+    d.polygon([(270, 260), (430, 140), (590, 260)], fill=(120, 60, 40))
+    d.rectangle((400, 360, 460, 470), fill=(90, 55, 35))
     b = io.BytesIO()
     im.save(b, "PNG")
     return b.getvalue()
@@ -113,10 +129,11 @@ CHAT = """小王：周末那个徒步还去不去
 class Drill:
     def __init__(self, gc, gid: int, sent: list, a):
         self.gc, self.gid, self.sent, self.a = gc, gid, sent, a
-        self.mid, self.files, self.images, self.voices = 960000, {}, {}, {}
+        self.mid, self.files, self.images, self.voices, self.slow = 960000, {}, {}, {}, 0.0
         ob = gc.ob
 
         async def fetch_image(url, wait=0, wait_full=0):
+            await asyncio.sleep(self.slow)                 # 45.0 真群里图要等几秒才下得完
             return self.images.get(url)
 
         async def fetch_file(url, wait=0):
@@ -134,16 +151,23 @@ class Drill:
             if not [t for t in list(self.gc._bg) if not t.done()]:
                 return
 
-    async def hear(self, who, *segs, at: bool = True, limit: float = 60.0) -> list[str]:
-        """群友发一条（segs 里字符串 = 打的字），等她做完。返回她这一轮说的话。"""
+    def _event(self, who, segs, at: bool) -> dict:
         self.mid += 1
         ms = [{"type": "at", "data": {"qq": str(self.gc.ob.self_id or 0)}}] if at else []
         ms += [{"type": "text", "data": {"text": s}} if isinstance(s, str) else s for s in segs]
+        return {"post_type": "message", "message_type": "group", "group_id": self.gid, "user_id": who[0], "message_id": self.mid,
+                "sender": {"card": who[1]}, "message": ms}
+
+    async def hear(self, who, *segs, at: bool = True, limit: float = 60.0) -> list[str]:
+        """群友发一条（segs 里字符串 = 打的字），等她做完。返回她这一轮说的话。"""
         n = len(self.sent)
-        await self.gc.on_event({"post_type": "message", "message_type": "group", "group_id": self.gid, "user_id": who[0], "message_id": self.mid,
-                                "sender": {"card": who[1]}, "message": ms})
+        await self.gc.on_event(self._event(who, segs, at))
         await self.settle(limit)
         return self.said(n)
+
+    def tell(self, who, *segs, at: bool = False) -> None:
+        """群友发一条，不等她做完：和微信那边一样，每条消息各自处理。"""
+        self.gc._spawn(self.gc.on_event(self._event(who, segs, at)))
 
     def said(self, since: int = 0) -> list[str]:
         out = []
@@ -153,13 +177,19 @@ class Drill:
         return out
 
     def plant(self, lines: list[str], minutes: float = 40) -> None:
-        """往聊天记录里摆几句（“谁：说的话”），从 minutes 分钟以前开始。"""
+        """往聊天记录里摆几句（“谁：说的话”，她自己的写“她：”），从 minutes 分钟以前开始。"""
         now = time.time()
         for i, ln in enumerate(lines):
             who, _, t = ln.partition("：")
             self.mid += 1
-            uid = {A[1]: A[0], B[1]: B[0]}[who]
-            self.gc._record(self.gid, uid, who, t, self.mid, ts=now - 60 * minutes + i * 60 * minutes / (len(lines) + 1))
+            uid = {A[1]: A[0], B[1]: B[0], "她": int(self.gc.ob.self_id or 0)}[who]
+            self.gc._record(self.gid, uid, self.gc.brain.persona.name if who == "她" else who, t, self.mid,
+                            role="assistant" if who == "她" else "user", ts=now - 60 * minutes + i * 60 * minutes / (len(lines) + 1))
+
+    def rounds(self, since: int) -> list:
+        """第 since 轮以后她说出口的那几轮：[给模型看的那段]。"""
+        return [str(r[0]) for r in self.gc.db.conn.execute("SELECT messages FROM qq_trace WHERE group_id=? AND id>? AND length(sent)>2 ORDER BY id",
+                                                            (self.gid, since))]
 
     def one(self, sql: str, *args):
         r = self.gc.db.conn.execute(sql, args).fetchone()
@@ -304,7 +334,34 @@ class Drill:
         ok = bool(r1) and not r2 and any("叫停中" in x for x in r3) and bool(r4) and bool(r5)
         return ok, f"停：{' / '.join(r1)}；叫她：{' / '.join(r2) or '没应'}；状态：{' / '.join(r3)}；回来：{' / '.join(r4)}；再叫：{' / '.join(r5)}"
 
+    # ---------------- 45.0 接话时机：点了名才走 ----------------
+    async def look(self):
+        """图还没看完就 @ 她问“好看不” → 等看完，只答一次，答的是这张图"""
+        self.images["wximg:drill:drawn:0"], self.slow = drawn_png(), 6.0
+        n, t = len(self.sent), self.one("SELECT IFNULL(MAX(id), 0) FROM qq_trace")
+        self.tell(A, {"type": "image", "data": {"url": "wximg:drill:drawn:0", "file": "drawn"}})
+        await asyncio.sleep(1)
+        self.tell(A, "好看不", at=True)
+        await self.settle(90)
+        self.slow = 0.0
+        rs, said = self.rounds(t), " / ".join(self.said(n))
+        saw = [bool(re.search(r"房|屋|太阳|草", r.rsplit("好看不", 1)[0][-600:])) for r in rs]
+        return len(rs) == 1 and all(saw), f"说了 {len(rs)} 轮，开口时{'看得到图' if saw and all(saw) else '没看到图'}：{said or '没说话'}"
 
+    async def offer(self):
+        """她说要帮忙、他应了（没 @ 她） → 真去查，带着结果回来"""
+        self.plant([f"{B[1]}：房东说下个月涨五百", f"{B[1]}：早晚得搬", "她：哪天真想搬了我第一个帮你查房子"], 2)
+        n, t = len(self.sent), self.one("SELECT IFNULL(MAX(id), 0) FROM qq_trace")
+        self.tell(B, "帮我查吧")
+        await asyncio.sleep(8)
+        self.tell(B, "杭州的，离地铁近点，最近空着的")
+        await self.settle(300)
+        rs, said = self.rounds(t), " / ".join(self.said(n))
+        looked = any("你刚在手机上查了一下" in r for r in rs)
+        return looked and bool(said) and "当真" not in said, f"{'查了' if looked else '没查'}，说了 {len(rs)} 轮：{said or '没说话'}"
+
+
+BY_NAME = ("look", "offer")                                 # 45.0 接话时机上的两样：不算功能，台账里没有，点了名才走
 ITEMS = ("control", "mine", "erase", "optout", "tall", "file", "voice", "remind", "recap", "article", "yearly", "video", "deep")
 ALSO = {"video": ("relook",)}                               # 走这一样的时候顺带走到的
 COUNTED = {"yearly"}                                         # 你点了发到群里才记，演练里不发
@@ -316,7 +373,7 @@ NEEDS = {"voice": {"hear_voice": True, "voice_reply": True}, "file": {"file_read
 async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--home", default="home/wechat")
-    ap.add_argument("--only", nargs="*", default=[], help="、".join(ITEMS))
+    ap.add_argument("--only", nargs="*", default=[], help="、".join((*ITEMS, *BY_NAME)))
     ap.add_argument("--link", default="", help="文章；不给就拿群里最近分享过的一篇公众号")
     ap.add_argument("--video", default="https://www.bilibili.com/video/BV1GJ411x7h7")
     ap.add_argument("--save", action="store_true", help="过了的记进线上库（功能台账里写“演练过 哪天”）")
@@ -375,8 +432,9 @@ async def main() -> int:
     if a.save and good:
         from aigroup.core.store import Store
         db = Store(home / "data" / "group.db")
-        usage.drilled(db, [*good, *(x for k in good for x in ALSO.get(k, ()))])
-        print("记进台账了：", "、".join(good))
+        kept = [k for k in good if k in by_id]
+        usage.drilled(db, [*kept, *(x for k in kept for x in ALSO.get(k, ()))])
+        print("记进台账了：", "、".join(kept))
     return 0 if len(good) == len([r for r in rows if r["ok"] is not None]) else 1
 
 

@@ -9,6 +9,7 @@ import time
 from datetime import timedelta
 
 from aigroup.chat.plan import bigram_overlap
+from aigroup.core import rollout
 
 log = logging.getLogger("aigroup.group")
 
@@ -76,7 +77,10 @@ class FeedbackMixin:
 
     def reach(self, gid: int, now: float | None = None) -> tuple[float, int]:
         """31.0（陪伴插件“你越不回她越安静”，这里做成硬限制）：她没被叫到就开口，有没有人接 → 一个 0.2~1 的权重，
-        乘进插话门槛、冒泡概率和分享概率；连着没人接的次数拉长冒泡间隔。返回 (权重, 连着没人接几次)。"""
+        乘进插话门槛、冒泡概率和分享概率；连着没人接的次数拉长冒泡间隔。返回 (权重, 连着没人接几次)。
+        45.0 排期 unbothered：没人接不当回事，一直是平常那个数。"""
+        if rollout.on(self.cfg, "unbothered"):
+            return REACH_BASE, 0
         now = now or time.time()
         d = self.db.get(f"reach_{gid}") or {}
         w = float(d.get("w", REACH_BASE))
@@ -103,6 +107,7 @@ class FeedbackMixin:
         if lat.get("n", 0) >= 50:                               # 冷场判断按这个群自己的节奏：平均回复间隔的 10 倍（2~15 分钟）
             window = max(120.0, min(900.0, 10 * float(lat["mean"])))
         rows = self.db.conn.execute("SELECT * FROM qq_reply_effect WHERE done=0 AND ts<?", (now - window,)).fetchall()
+        calm = rollout.on(self.cfg, "unbothered")               # 45.0 排期：没人接只记数，不往心里去
         for r in rows:
             ids = set(json.loads(r["her_ids"] or "[]"))
             after = self.db.conn.execute(
@@ -113,11 +118,11 @@ class FeedbackMixin:
                                                    for x in after)
             topic = any(bigram_overlap(r["text"], x["content"]) >= 0.2 for x in after[:6])
             score = effect_score(direct, target, topic, len(after))
-            if score <= 0 and not r["mentioned"] and self.mood is not None:
+            if score <= 0 and not r["mentioned"] and not calm and self.mood is not None:
                 self.mood.on_ignored(int(r["group_id"]))
             self.db.conn.execute("UPDATE qq_reply_effect SET done=1, followups=?, direct=?, score=? WHERE id=?",
                                  (len(after), int(direct), score, r["id"]))
-            if not r["mentioned"]:                               # 31.0 主动说的才算进“有没有人接”的权重
+            if not r["mentioned"] and not calm:                  # 31.0 主动说的才算进“有没有人接”的权重
                 try:
                     self._reach_update(int(r["group_id"]), score, now)
                 except Exception as e:  # noqa: BLE001
@@ -271,7 +276,7 @@ class FeedbackMixin:
 
         from aigroup.chat.gate import refit
         try:
-            w = await asyncio.to_thread(refit, self.db, f"{now:%Y-%m-%d}")     # 几千条要算一两秒：别卡住聊天
+            w = await asyncio.to_thread(refit, self.db, f"{now:%Y-%m-%d}", calm=rollout.on(self.cfg, "unbothered"))     # 几千条要算一两秒：别卡住聊天
             last = self.db.get("gate_refit_last") or {}
             if w:
                 log.info("用自己的数据重新拟合了发言权重（验证集 logloss %s → %s）", last.get("old_loss"), last.get("new_loss"))

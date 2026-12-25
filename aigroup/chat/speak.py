@@ -18,8 +18,10 @@ from aigroup.chat.gate import likelihood, talk_factor, threshold_ex
 from aigroup.chat.articles import ARTICLE_BRIEF
 from aigroup.chat.files import FILE_BRIEF
 from aigroup.core import rollout
+from aigroup.core.safety import own_words
 from aigroup.chat.moment import Moment, read as read_moment
 from aigroup.chat.mood import Mood, turn_memory
+from aigroup.chat.pacing import points_at
 from aigroup.chat.plan import (
     admit_trim,
     AT_RE,
@@ -256,6 +258,7 @@ class SpeakMixin:
         try:                                             # 35.0 被叫到 1 秒、平时 2 秒、热闹 5 秒，一批最多 8 秒
             await asyncio.sleep(self.merge_wait(gid) if hasattr(self, "merge_wait")
                                 else float(self.gk(gid)["merge_wait_seconds"]))
+            await self.wait_looking(gid, self.look_who(gid), self._st(gid).batch_first_ts)     # 45.0 他发的图还没看完：看完一起接
             if hasattr(self, "wait_videos"):
                 await self.wait_videos(gid)                  # 39.1 被叫到、这一批里有正在点开看的视频：先看完再回
         except asyncio.CancelledError:
@@ -489,6 +492,8 @@ class SpeakMixin:
             except asyncio.CancelledError:
                 self._requeue(bt)
                 return False
+            if st.taking(bt.now):
+                bt.room = {**bt.room, "venting": ""}       # 45.0 他应了她要帮的忙：这会儿要的是结果，不是安慰
             rs, rn = self.room_verdict(gid, bt.room, mentioned=bt.mentioned, guess=bt.guess, now=bt.now, asked=bt.asked)
             if bt.ok and rs and not bt.corrected:
                 bt.ok, bt.why = False, rs
@@ -576,6 +581,11 @@ class SpeakMixin:
             note += self.offline_note(gid, bt.waited_for)
         if bt.busy and bt.activity:
             note = f"你现在正在：{bt.activity}。" + ("偷空看了眼手机，回一句就好。" if bt.mentioned else "抽空看了眼群。")
+        task = st.taking(bt.now)
+        if task:
+            note += (f"（45.0）你刚说过「{task['offer']}」，{task['name']}应了：「{task['text']}」。当真，现在就办，别当玩笑带过，也别反问他是不是当真："
+                     "把查到的直接给他（具体到名字、时间、去哪看），一两条说完；条件没说全就照你对他的了解先给几个，末尾问一句合不合适；"
+                     "没查到就照实说查了什么、没有合适的。别再许诺一遍“我帮你查”。")
         many = list(dict.fromkeys(n for n, _ in bt.callers))
         if len(many) >= 2:
             note += ("这一批里好几个人在叫你：" + "；".join(f"{n}：「{t}」" for n, t in bt.callers[-4:])
@@ -625,6 +635,8 @@ class SpeakMixin:
                                      query=bt.joined, last_is_sticker=bool(bt.texts and bt.texts[-1][3].get("sticker")),
                                      may_ignore=may_ignore, bid=bt.guess.startswith("bid:"),
                                      asked=bool(bt.asked or (bt.room or {}).get("ask_all")))
+                    if said:
+                        st.task = {}                                    # 45.0 应了的那件事办过了
                     if said and not bt.mentioned and hasattr(self, "note_media_comment"):
                         self.note_media_comment(gid, bt.texts)          # 36.0 A4 图 / 位置一小时主动点评一次
                     if bt.guess.startswith("bid:") and hasattr(self, "note_bid"):
@@ -740,19 +752,21 @@ class SpeakMixin:
     async def _speak_fresh(self, tn: Turn) -> bool | None:
         """写稿的时候群里又来了话：冒泡 / 分享就不说了；接话的带上新消息重新想（最多 rethink_max 次）。"""
         gid, st = tn.gid, tn.st
+        # 45.0 先说了话、图后发的：她写的时候图正在看，等看完带着图重新想，别没看到图就答、看完又答一遍
+        late = tn.why is None and await self.wait_looking(gid, None if points_at(tn.query) else set(tn.focus or []))
         fresh = self.db.conn.execute("SELECT COUNT(*) n, IFNULL(MAX(to_her), 0) h FROM qq_group_messages "
                                      "WHERE group_id=? AND role='user' AND id>?", (gid, tn.last_id)).fetchone()
         # 27.0 想的时候有人说了“别提了 / 压力很大 / 别问了”（10-27 11:39：“别提答辩了好吗我真的慌”之后她还是发了“祝你答辩老师温柔点”）：
         # 不管 rethink_max，重新想一次
         stop_new = bool(fresh["n"]) and self.gk(gid).get("rethink_on_stop", True) and any(
-            STOP_RX.search(str(r["content"] or "")) for r in self.db.conn.execute(
+            STOP_RX.search(own_words(r["content"])) for r in self.db.conn.execute(
                 "SELECT content FROM qq_group_messages WHERE group_id=? AND role='user' AND id>?", (gid, tn.last_id)))
-        if fresh["n"] and (fresh["h"] or stop_new or fresh["n"] >= int(self.gk(gid).get("rethink_min_new", 2))):
+        if fresh["n"] and (fresh["h"] or stop_new or late or fresh["n"] >= int(self.gk(gid).get("rethink_min_new", 2))):
             if tn.why is not None and not tn.mentioned and not tn.must:  # 冒泡、分享时群里突然热闹了：这句不说了，照常看新消息
                 log.info("群 %s：想说的时候群里来了 %d 条新消息，这句先不说", gid, fresh["n"])
                 self.gate.mark(tn.gate_id, spoke=False)
                 return False
-            if tn.rethink < max(int(self.gk(gid).get("rethink_max", 2)), 1 if stop_new else 0):
+            if tn.rethink < max(int(self.gk(gid).get("rethink_max", 2)), 1 if stop_new or late else 0):
                 # 13.0 想好了还没发、群里又说了几句（或者有人叫她）：带上新消息重新想（MaiBot 的“新消息打断重想”）
                 log.info("群 %s：还没发出去就来了 %d 条新消息，重新想一遍", gid, fresh["n"])
                 if st.batch_mentioned:

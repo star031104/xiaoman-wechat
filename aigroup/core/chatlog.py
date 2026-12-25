@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from aigroup.core.safety import cut_text
 from aigroup.core.store import ensure_columns
 
 SCHEMA = """
@@ -42,13 +43,13 @@ def add(db, gid: int, uid: int, name: str, role: str, text: str, ts: float, mid=
         reply_to: int | None = None) -> int:
     cur = db.conn.execute(
         "INSERT INTO qq_group_messages(ts, group_id, user_id, name, role, content, qq_msg_id, to_her, reply_to) "
-        "VALUES (?,?,?,?,?,?,?,?,?)", (ts, gid, uid, name, role, str(text)[:MAX_CHARS], mid, int(to_her), reply_to))
+        "VALUES (?,?,?,?,?,?,?,?,?)", (ts, gid, uid, name, role, cut_text(text, MAX_CHARS), mid, int(to_her), reply_to))
     return int(cur.lastrowid)
 
 
 def rewrite(db, row_id: int, text: str, like: str = "") -> int:
     """把一条消息换成 text（图、链接、文件看过以后把看到的写回去；撤回）。like：现在的内容是这个样子才换。返回换了几条。"""
-    sql, args = "UPDATE qq_group_messages SET content=? WHERE id=?", [str(text)[:MAX_CHARS], int(row_id)]
+    sql, args = "UPDATE qq_group_messages SET content=? WHERE id=?", [cut_text(text, MAX_CHARS), int(row_id)]
     if like:
         sql, args = sql + " AND content LIKE ?", [*args, like]
     return int(db.conn.execute(sql, args).rowcount or 0)

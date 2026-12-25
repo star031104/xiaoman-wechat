@@ -134,6 +134,55 @@ def test_joke_topic_scale_lets_the_judge_flag_a_joke_that_ignores_the_point():
     assert "20、21、24 条" in CRITIC_GUIDE_TOPIC and "20、21、24 条" not in CRITIC_GUIDE and "玩笑也得接着他刚说的那件事" in CRITIC_GUIDE_TOPIC
 
 
+def test_time_marks_in_the_chat():
+    """45.0 对比里的 when：聊天断开过 10 分钟以上的地方写出来，最后一条也不是刚说的就在末尾写明；没带时间的原样。"""
+    timed = fixedset.timed
+    assert timed([("老张：[图片：一人在打游戏]", 2837), ("她：小众枪游", 2792), ("小王：这是什么活动", 11), ("小王：[图片：卤味摊]", 6)]) == (
+        "老张：[图片：一人在打游戏]\n她：小众枪游\n（过了 46 分钟）\n小王：这是什么活动\n小王：[图片：卤味摊]")
+    assert timed([("小王：睡了", 26 * 3600), ("她：晚安", 2.5 * 3600)]) == "小王：睡了\n（过了 23 个多小时）\n她：晚安\n（最后这条是 2 个多小时前的）"
+    assert timed([("小王：考完了", 3 * 86400 + 60), ("小王：在吗", 30)]) == "小王：考完了\n（过了 3 天）\n小王：在吗"
+    assert timed([("小王：在吗", 0), ("她：在", 0)]) == "小王：在吗\n她：在" and timed([]) == ""
+
+
+def test_when_scale_shows_time_and_who_she_answers():
+    """对比里的 when：断开多久、她在回谁的哪一句都写进去；线上的尺子一个字不变。"""
+    from aigroup.chat.checks import CRITIC_GUIDE_TOPIC
+
+    class Seen(_LLM):
+        async def chat(self, messages, **kw):
+            self.asked = messages[-1]["content"]
+            return await super().chat(messages, **kw)
+    case = [{"id": "p", "expect": "critic", "target": "小王", "draft": "这枪打得挺准",
+             "msgs": [["老张", "[图片：一人在打游戏]", 2837], ["小王", "这是什么活动", 11], ["小王", "[图片：卤味摊]", 6]]}]
+    llm = Seen()
+    r = asyncio.run(fixedset.run_judge(llm, case, mode="when"))
+    assert r["mode"] == "when" and "（过了 47 分钟）" in llm.asked
+    assert CRITIC_GUIDE_TOPIC.rstrip("\n") + "\n" + fixedset.WHEN_RULES + "\n" in llm.asked
+    assert "# 她这几句在回哪一句\n小王刚说的「[图片：卤味摊]」" in llm.asked
+    asyncio.run(fixedset.run_judge(llm, case, mode="topic"))
+    assert "过了" not in llm.asked.split("# 最近的群聊")[1] and "在回哪一句" not in llm.asked
+    assert CRITIC_GUIDE_TOPIC in llm.asked and fixedset.WHEN_RULES not in llm.asked
+
+
+def test_real_lines_carry_real_times(tmp_path):
+    """她真说过的话：聊天从库里照裁判看到的样子取（最近 10 条、各是多久以前、她那句是回谁的）；库里没有了才用当时存的那几行。"""
+    import sqlite3
+    c = sqlite3.connect(tmp_path / "x.db")
+    c.row_factory = sqlite3.Row
+    c.execute("CREATE TABLE qq_human_score(msg_id INTEGER, said TEXT, context TEXT, score INTEGER, tags TEXT, src TEXT)")
+    c.execute("CREATE TABLE qq_group_messages(id INTEGER PRIMARY KEY, ts REAL, group_id INTEGER, user_id INTEGER, name TEXT, role TEXT, content TEXT, qq_msg_id INTEGER)")
+    c.execute("CREATE TABLE qq_reply_effect(id INTEGER PRIMARY KEY, group_id INTEGER, her_ids TEXT, target_uid INTEGER)")
+    c.executemany("INSERT INTO qq_group_messages VALUES (?,?,?,?,?,?,?,?)", [
+        (1, 1000.0, 9, 7, "老张", "user", "堵死了", 501), (2, 4000.0, 9, 8, "小王", "user", "猜我在哪家", 502),
+        (3, 4010.0, 8, 8, "小王", "user", "别的群", 503), (4, 4020.0, 9, 0, "小满", "assistant", "这得堵到几点", 504)])
+    c.execute("INSERT INTO qq_reply_effect VALUES (1, 9, '[504]', 8)")
+    c.executemany("INSERT INTO qq_human_score VALUES (?,?,?,?,?,?)", [
+        (4, "这得堵到几点", "小王：猜我在哪家", 2, "答非所问", "claude-review"), (99, "好看", "老张：我换了头像", 5, "好", "claude-review")])
+    good, miss = fixedset.real_lines(c, 10)
+    assert miss["msgs"] == [["老张", "堵死了", 3020.0], ["小王", "猜我在哪家", 20.0]] and miss["target"] == "小王"
+    assert good["msgs"] == [["老张", "我换了头像", 0]] and not good.get("target")
+
+
 def test_every_check_measures_the_scale_that_is_live():
     """43.1 发版闸门、每周对数、思考档对比量的都是线上正在用的那把尺子：joke_topic 开了，它们一起换；没开就还是原来的。"""
     assert fixedset.live_mode({}) == "json" and fixedset.live_mode({"rollout": {"joke_topic": "2999-01-01"}}) == "json"

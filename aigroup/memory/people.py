@@ -23,8 +23,56 @@ IMPRESSION_CHARS = 50
 PROFILE_MEMORIES = 8
 MEMORY_CHARS = 80
 
-PROFILE_FIELDS = ["称呼", "性格", "说话风格", "口头禅", "兴趣", "看法", "近况", "群里关系", "和你", "怎么聊", "他的反应", "在意",
+WORKS_CHARS = 400              # 45.0 “作品”一栏带网址，比别的长
+
+PROFILE_FIELDS = ["称呼", "性格", "说话风格", "口头禅", "兴趣", "作品", "看法", "近况", "群里关系", "和你", "怎么聊", "他的反应", "在意",
                   "别碰", "记得的事"]      # 14.0 加了“他的反应”（他的 if-then）和“在意”（他在群里图什么）
+
+
+def field_chars(k: str) -> int:
+    """画像里这一栏最多存多少字。"""
+    return IMPRESSION_CHARS if k == "印象" else WORKS_CHARS if k == "作品" else PROFILE_CHARS
+
+
+# ---------------- 45.0 自己做的东西：画像“作品”一栏，写成“名字（说明 网址）；名字（网址、网址）” ----------------
+SITE_RX = re.compile(r"(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[\w.\-]+)*)/?", re.I)
+HOMEMADE_RX = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:pages\.dev|github\.io|vercel\.app|netlify\.app|workers\.dev|streamlit\.app|hf\.space)(?:/|$)")
+
+
+def _site(url) -> str:
+    """网址 → 比较用的样子：不带 https://、www.、问号后面的。"""
+    return re.sub(r"^www\.", "", re.sub(r"^https?://", "", str(url or "").strip().lower())).split("?")[0].split("#")[0].rstrip("/")
+
+
+def works(v) -> list[tuple[str, str]]:
+    """“作品”一栏 → [(名字, 网址)]；一样东西几个网址就几行，没写网址的网址是空的。"""
+    out = []
+    for part in re.split(r"[；;\n]", str(v or "")):
+        name = re.split(r"[（(：:]", part.strip())[0].strip()
+        urls = [_site(u) for u in SITE_RX.findall(part)]
+        out += [(name or u, u) for u in urls or ([""] if name else [])]
+    return out
+
+
+def whose(made: dict, url: str) -> tuple[int, str] | None:
+    """这个网址是谁做的、叫什么。made：{群友编号: “作品”一栏}。写到仓库主人（github.com/某人）的，他名下的仓库都算；几条都对得上取最细的。"""
+    s, best = _site(url), None
+    for uid, v in made.items():
+        for name, u in works(v):
+            if u and (s == u or s.startswith(u + "/")) and (best is None or len(u) > best[0]):
+                best = (len(u), int(uid), name)
+    return best[1:] if best else None
+
+
+def homemade(url: str) -> bool:
+    """像是个人搭的站（pages.dev、github.io 这些）：没登记是谁做的，也别去网上查作者。"""
+    return bool(HOMEMADE_RX.match(_site(url)))
+
+
+def made_line(v) -> str:
+    """给她看的那一行：去掉网址，只留名字和说明。"""
+    t = re.sub(r"[、，,\s]*" + SITE_RX.pattern, "", str(v or ""), flags=re.I)
+    return _cut(re.sub(r"[（(][、，,\s]*[）)]", "", t).strip("；; "), FIELD_CHARS)
 
 
 def familiarity(msgs: int, mentions: int) -> str:
@@ -101,6 +149,8 @@ def profile_line(name: str, prof: dict, fam: str, when: str, owner_note: str = "
         bits.append((True, owner_note))
     if p.get("印象"):
         bits.append((True, _cut(p["印象"])))
+    if p.get("作品"):
+        bits.append((True, "自己做的：" + made_line(p["作品"])))
     for k in ("称呼", "性格", "说话风格", "口头禅", "兴趣", "看法", "近况", "群里关系", "和你", "怎么聊", "他的反应", "在意"):
         if p.get(k):
             bits.append((k in ("称呼", "近况", "和你"), f"{k}：{_cut(p[k])}"))

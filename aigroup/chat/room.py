@@ -23,7 +23,9 @@ import re
 import time
 from collections import Counter
 
-from aigroup.chat.address import shared_terms
+from aigroup.chat.address import shared_terms, takes_up
+from aigroup.core import rollout
+from aigroup.core.safety import own_words
 from aigroup.llm import schemas
 
 log = logging.getLogger("aigroup.room")
@@ -221,7 +223,7 @@ class RoomMixin:
                     and not to_other and not others_between):
                 # 36.6 只算紧跟在她后面、没引用 / @ 别人、中间也没别人插话的“？”（回别人的“？”不算嫌她）
                 d["about_her"], d["why"], d["src"] = "annoyed", f"{name}在你刚说完就只回了个「{body[:4]}」", "rule"
-            elif any(OLD_NEWS.search(str(r["content"] or "")) and float(r["ts"]) - her <= 90 for r in after):
+            elif any(OLD_NEWS.search(own_words(r["content"])) and float(r["ts"]) - her <= 90 for r in after):
                 d["about_her"], d["why"] = "correct", f"{name}说你提的是很久以前的事（翻旧账）"
         us = [r for r in rows if r["role"] == "user"]
         if us and str(d.get("mood") or "平常") in ("", "平常", "烦"):
@@ -387,7 +389,7 @@ class RoomMixin:
     def cold_gate(self, gid: int, p: float, thr: float, now: float | None = None) -> str:
         g = self.gk(gid)
         k = int(g.get("cold_streak_n", 2) or 0)
-        if not k:
+        if not k or rollout.on(self.cfg, "unbothered"):       # 45.0 排期：没人接不当回事，不因此抬门槛
             return ""
         n = self.cold_streak(gid, now)
         bump = float(g.get("cold_streak_bump", 0.15) or 0)
@@ -502,6 +504,20 @@ class RoomMixin:
                 if common:
                     done.add(h["id"])
                     return content
+        return ""
+
+    def takes_offer(self, gid: int, text: str, now: float | None = None) -> str:
+        """45.0 她刚说过要帮忙（最近两句、5 分钟内），他这句是不是应了：返回她那句（不是就空）。应了 = 在叫她，不过冷却、不看局面，当真去办。
+        光一个“好 / 要”得紧跟着她那句（中间没别人说话），免得把他回别人的“行”算进来。"""
+        if not self.gk(gid).get("bids", True) or not text:
+            return ""
+        now = now or time.time()
+        rows = self.db.conn.execute("SELECT role, content FROM qq_group_messages WHERE group_id=? AND ts>? ORDER BY id DESC LIMIT 30",
+                                    (gid, now - 300)).fetchall()
+        for k, r in [(k, r) for k, r in enumerate(rows) if r["role"] == "assistant"][:2]:
+            how = takes_up(r["content"], text)
+            if how == "do" or (how == "ok" and k == 0):
+                return str(r["content"])
         return ""
 
     def note_bid(self, gid: int, who: str, her: str, answered: bool | None = None):

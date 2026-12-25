@@ -19,8 +19,10 @@ import time
 from datetime import datetime
 
 from aigroup.chat import policy
+from aigroup.chat.empathy import ASKING_RX
 from aigroup.chat.plan import BUSY_RE, TRAIT_WORDS
 from aigroup.core import rollout
+from aigroup.core.safety import own_words
 
 log = logging.getLogger("aigroup.character")
 TIER_CLOSE_CALLS = 20        # 被这个人叫到过多少次以上才可能算“熟”（41.0 起是常量，以前是没人调过的开关 tier_close_calls）
@@ -44,6 +46,7 @@ ACT = {
     "困": "话含糊、短，像打字慢半拍",
 }
 LAUGH_RX = re.compile(r"哈哈|笑死|绷不住|没绷住|牛批|666|神了|^草$|^6+$")
+HELP_RX = re.compile(r"救命|帮(个|下)?忙|着急|急事|急急|出(事|问题|故障)|挂了|崩了")
 PRAISE_RX = re.compile(r"厉害|牛批|nb|NB|聪明|好智能|可以啊|真行|佩服|记性(真)?好")
 BLACKLIST = ("希望对你有帮助", "希望能帮到你", "作为一个AI", "作为一个 AI", "综上所述")
 
@@ -364,7 +367,7 @@ class CharacterMixin:
                     self.emo_set(gid, "开心", "刚才那句把人逗笑了", force=False)
                 return
         fav = self.fav_uid(gid)
-        if fav and now - float(self.db.get(f"v33_jealous_{gid}") or 0) > 6 * 3600:
+        if fav and now - float(self.db.get(f"v33_jealous_{gid}") or 0) > 6 * 3600 and not rollout.on(self.cfg, "unbothered"):
             fr = [r for r in rows if r["role"] == "user" and int(r["user_id"] or 0) == fav and now - float(r["ts"]) < 900]
             others = {int(r["user_id"] or 0) for r in rows if r["role"] == "user" and int(r["user_id"] or 0) != fav
                       and now - float(r["ts"]) < 900}
@@ -424,7 +427,12 @@ class CharacterMixin:
             self.db.set(f"v33_awake_{gid}", time.time() + 1800)
             return f"你本来在睡觉，被{self.fav_name(gid)}叫醒了：迷迷糊糊但还是理他，可以先嘟囔一句“干嘛…”再回"
         if mentioned:
-            return "你在睡觉，被吵醒了：迷迷糊糊回半句梦话（几个字，可以含糊不清），别认真答问题"
+            r = self.db.conn.execute("SELECT content FROM qq_group_messages WHERE group_id=? AND role='user' AND to_her=1 "
+                                     "ORDER BY id DESC LIMIT 1", (gid,)).fetchone()
+            said = own_words(r["content"]) if r else ""
+            if ASKING_RX.search(said) or HELP_RX.search(said):      # 45.0 人家半夜是来问事的：以前一律“别认真答问题”
+                return "你在睡觉，被吵醒了，人家是来问事的：可以先嘟囔半句，但把他问的答清楚，答完接着睡"
+            return "你在睡觉，被吵醒了：迷迷糊糊回半句梦话（几个字，可以含糊不清）"
         return ""
 
     def v33_burst_cap(self, gid, owner_spoke: bool) -> int:

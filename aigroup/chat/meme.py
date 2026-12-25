@@ -138,12 +138,14 @@ class MemeMixin:
         def who(r):
             return "你" if r["role"] == "assistant" else (lab.get(int(r["user_id"] or 0)) or names.get(str(r["user_id"]), r["name"]))
         ctx = "\n".join(f"{'▶ ' if int(r['id']) in ids else ''}{who(r)}：{TAG.sub('', str(r['content'] or ''))[:140]}" for r in rows)
+        task = self._st(gid).taking(time.time())          # 45.0 他应了她要帮的忙：别读成半开玩笑
+        took = (f"（你刚说过要帮忙：「{task['offer']}」，{task['name']}应了：「{task['text']}」——当真在让你去办，不是玩笑）\n\n" if task else "")
         prompt = (f"下面是一个朋友群的聊天记录（最后几条最新，“你”是群里的 AI 群友{self.brain.persona.name}）。"
                   "把标了 ▶ 的几句群友的话读懂：\n"
                   "- 每句：他实际想说什么（就是字面意思就写“字面意思”）、语气（认真 / 玩笑 / 反话 / 调侃 / 吐槽 / 抬杠 / 追问 / 夸张）\n"
                   "- ▶ 那几句里有网络梗、圈内黑话、外号、缩写、谐音、反话的词（只看 ▶ 的句子）：这个词在这里是什么意思、你有几成把握（0~1）。"
                   "不知道就老实写低把握，别编；普通词、人名、战队名不用列\n\n"
-                  f"{ctx}\n\n"
+                  f"{ctx}\n\n" + took +
                   '只输出 JSON：{"lines": [{"who": "谁", "text": "原话前十几个字", "means": "实际想说的", "tone": "语气"}], '
                   '"memes": [{"term": "词", "kind": "网络梗 / 圈内黑话 / 外号 / 缩写 / 谐音 / 反话 / 普通说法", "means": "在这里的意思", "sure": 0.5}]}')
         try:

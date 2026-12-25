@@ -40,6 +40,19 @@ def test_main_metric_counts_engaged_and_not_disliked(cfg, brain):
     assert m["done"] == 4 and m["engaged"] == 3 and m["disliked"] == 1 and m["good"] == 2 and m["rate"] == 0.5
 
 
+def test_unanswered_lines_are_counted_by_kind(cfg, brain):
+    """45.0 没人接的分开数：大家在聊别的、当时没人说话——不当好坏。"""
+    from aigroup.eval.metrics import main_metric
+    _gc(cfg, brain)
+    db, t0 = brain.db, time.time() - 3600
+    for k, (sc, direct) in enumerate([(1.0, 1), (0.6, 0), (0.6, 0), (0.2, 0), (0.0, 0), (0.0, 0)]):
+        db.conn.execute("INSERT INTO qq_reply_effect(ts, group_id, mentioned, her_ids, text, done, followups, direct, score) "
+                        "VALUES (?,?,0,'[]','x',1,1,?,?)", (t0 + 60 * k, GROUP, direct, sc))
+    db.conn.commit()
+    m = main_metric(db, GROUP, t0, time.time())
+    assert (m["done"], m["engaged"], m["direct"], m["passed_by"], m["alone"]) == (6, 3, 1, 1, 2)
+
+
 def test_hush_writes_event(cfg, brain):
     gc, _ = _gc(cfg, brain)
     gc.hush(GROUP, "有人叫她闭嘴")

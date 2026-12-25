@@ -101,6 +101,21 @@ def test_emotion_shown_once_then_fades(cfg, brain, tmp_path):
     assert gc.emo_line(GROUP) == ""
 
 
+def test_woken_up_for_a_real_question(cfg, brain):
+    """45.0 半夜被叫：闲叫还是半句梦话；人家是来问事、求救的，先嘟囔半句也要把事答了（以前一律“别认真答问题”）。"""
+    gc, _ = _gc(cfg, brain, sleep_hours="01:30-07:30")
+    night = datetime(2026, 12, 28, 3, 0)
+
+    def say(text, i):
+        gc._record(GROUP, FRIEND, "阿王", text, i, to_her=1)
+        return gc.sleep_line(GROUP, mentioned=True, owner_spoke=False, now_dt=night)
+    for i, idle in enumerate(["@小满 嘿嘿", "@小满", "@小满 你真行啊"]):
+        assert "梦话" in say(idle, 10 + i), idle
+    for i, real in enumerate(["@小满 明天几点的火车来着？", "@小满 救命", "@小满 服务器挂了怎么办", "@小满 帮我看看这个报错"]):
+        got = say(real, 20 + i)
+        assert "答清楚" in got and "别认真答" not in got, real
+
+
 def test_exit_clean_and_range():
     assert exit_clean("好的。") == "好的"
     assert exit_clean("嗯……") == "嗯……"

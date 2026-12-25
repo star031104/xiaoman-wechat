@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from aigroup.agent import prompts as P
 from aigroup.agent.loop import tool_loop
-from aigroup.core.safety import clean_external, material, outside_list
+from aigroup.core.safety import clean_external, material, outside_list, own_words
 
 log = logging.getLogger("aigroup.agent")
 tlog = logging.getLogger("aigroup.trace")
@@ -344,6 +344,24 @@ def verify_citations(d: dict, tool_text: str) -> int:
     return n
 
 
+# 45.0 “核实”类的研究目标；群友自己打的字里有没有在问真假、问出处（没人问就不去核实，见 _unasked_check）
+VERIFY_RX = re.compile(r"核实|属实|真假|是真是假|是不是真")
+DOUBT_RX = re.compile(r"真的假的|真假|真的[吗么嘛？?]|是真的|是真是假|真有|假的|是不是|有这[回种]?事|靠谱|可信|谣|[pP]的|出处|来源|原图|哪来的|哪里的|是哪|在哪|"
+                      r"谁[说发做拍画]的|是谁|[啥什]么?梗|[啥什]么?情况|怎么回事|查[查一下]|[？?]")
+DEBUNK = re.compile(r"辟谣|澄清|否认|不实|谣言|造谣|假消息")
+NOT_DEBUNK = re.compile(r"(未|没|没有|尚无|非|不是)[^，。；：]{0,10}(辟谣|澄清|否认)")
+
+
+def _debunk(x) -> bool:
+    return bool(DEBUNK.search(NOT_DEBUNK.sub("", str(x or ""))))
+
+
+def debunked(d: dict) -> bool:
+    """45.0 反证里真有人辟谣 / 否认了。“未查到明确辟谣”“数据和官方不符”这种是保留意见，不算——
+    11-01 以来 23 条反证里真有人否认的只有 1 条，以前一律让她“就说被辟谣了”。"""
+    return any(_debunk(x) for x in d.get("counter") or [])
+
+
 def _brief_say(d: dict) -> list[str]:
     """这份简报该怎么说：前提错了先纠、有判断就把判断说出来、说法不一样时两边都提、没查到就照实说……"""
     v = d.get("verdict") or {}
@@ -361,7 +379,7 @@ def _brief_say(d: dict) -> list[str]:
         if t in P.BRIEF_SAY and P.BRIEF_SAY[t] not in say:
             say.append(P.BRIEF_SAY[t])
     if d.get("counter"):
-        say.append(P.BRIEF_SAY["counter"])
+        say.append(P.BRIEF_SAY["counter" if debunked(d) else "caveat"])
     if d.get("single_major"):
         say.append(P.BRIEF_SAY["single"])
     if (str(d.get("confidence") or "") == "low" or (d.get("unknown") and d.get("answerable") is not False)) and not v:
@@ -407,7 +425,7 @@ def brief_block(goal: str, d: dict, fresh: bool = True, asked: bool = False) -> 
         if sides:
             lines.append(f"说法不一样（{c.get('type') or '口径不同'}）：{sides}")
     for x in d.get("counter") or []:
-        lines.append(f"辟谣 / 反证：{x}")
+        lines.append(f"{'辟谣 / 反证' if _debunk(x) else '要留神的'}：{x}")
     if d.get("unknown"):
         lines.append(f"没查到 / 不确定：{d['unknown']}")
     if d.get("followups"):
@@ -615,6 +633,8 @@ class AgentMixin:
             return True
         if not mentioned:
             return False
+        if self._st(gid).taking(time.time()):             # 45.0 他应了她要帮的忙：光一个“好”也得去办
+            return True
         ctx = [str(r["content"] or "") for r in self._rows(gid, 8) if r["role"] == "user"]
         return self.agent_needed(gid, ctx)
 
@@ -651,6 +671,11 @@ class AgentMixin:
             rec_txt = (self.deep_recent_text(gid) + "\n" + rec_txt).strip()
         focus = (f"{'有人在叫她，' if mentioned else '她想接一句，'}最新一条是 {asker['name']} 说的。"
                  f"说这句话的人（“我”）是：{asker['name']}")
+        task = self._st(gid).taking(time.time())
+        if task:                                          # 45.0 12-22 “帮我查吧”被当成半开玩笑，从头到尾没查
+            focus += (f"\n注意：她刚说过「{task['offer']}」，{task['name']}应了（「{task['text']}」）。这不是玩笑，是真的在让她去办："
+                      "上网查得到的（公司、招聘、价格、店、名单、流程……）就调 research，depth 用 deep，goal 把她说要帮的那件事和他前后说的条件都写进去；"
+                      "上网办不了的（替他投简历、替他打电话）才回“无”。")
         try:
             gname = await self.group_name(gid)
         except Exception:  # noqa: BLE001
@@ -666,7 +691,7 @@ class AgentMixin:
         except Exception as e:  # noqa: BLE001
             log.info("群 %s：判断要不要办事失败：%s", gid, e)
             return None
-        calls = m.get("tool_calls") or []
+        calls = [tc for tc in m.get("tool_calls") or [] if mentioned or not self._unasked_check(gid, tc, users)]
         if not calls:
             tlog.info("群 %s 想一想：不用办事（%.1fs）", gid, time.time() - t0)
             hit = self.deep_match(gid, str(asker["content"] or "")) if (reports and mentioned) else None
@@ -750,10 +775,24 @@ class AgentMixin:
             parts += [b for b in blocks if b]
         return "\n\n".join(parts)
 
+    def _unasked_check(self, gid: int, tc: dict, users: list) -> bool:
+        """45.0 没人叫她、也没人在问真假和出处，她自己想接一句时却要去“核实”：不查，看着什么就接什么。
+        12-20 群友晒刚考完那场的截图，没人问真假，她查了一圈回来说人家是编的。"""
+        from aigroup.agent.loop import parse_args
+        args = parse_args(tc["function"].get("arguments")) if tc["function"]["name"] == "research" else {}
+        goal = str(args.get("goal") or "")
+        if str(args.get("type") or "") != "source" and not VERIFY_RX.search(goal):
+            return False
+        if any(DOUBT_RX.search(own_words(r["content"])) for r in users[-4:]):
+            return False
+        tlog.info("群 %s 想一想：没人问真假，不去核实（%s）", gid, goal[:60])
+        return True
+
     # ---------------- 研究层 ----------------
     def _asker_note(self, gid: int, qtype: str) -> str:
-        """26.0 “该不该买 / 适不适合我”：把问的人画像里能用的几项给研究员（预算、用途、在意什么），按他来挑。"""
-        if qtype != "buy" or not self.gk(gid).get("agent_buy_profile", True) or not hasattr(self, "person"):
+        """26.0 “该不该买 / 适不适合我”：把问的人画像里能用的几项给研究员（预算、用途、在意什么），按他来挑。
+        45.0 她说要帮忙、他应了的那件事也一样（“帮我查吧”没说要什么样的，得靠对他的了解）。"""
+        if (qtype != "buy" and not self._st(gid).taking(time.time())) or not self.gk(gid).get("agent_buy_profile", True) or not hasattr(self, "person"):
             return ""
         row = next((r for r in reversed(list(self._rows(gid, 8))) if r["role"] == "user"), None)
         if not row:

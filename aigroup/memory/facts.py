@@ -19,6 +19,7 @@ from collections import Counter
 from datetime import datetime
 
 from aigroup.core.chatlog import BLANKS
+from aigroup.core.safety import own_words
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS qq_facts (
@@ -96,27 +97,6 @@ def single_attr(text: str) -> str:
         if rx.search(text or ""):
             return k
     return ""
-
-
-VOICE_NOTE = re.compile(r"\[语音[^\[\]：:]{0,40}[：:]([^\[\]]*)\]")
-NOTE = re.compile(r"\[[^\[\]]{0,600}\]")
-NOTE_TAIL = re.compile(r"\[(?:图片|表情包?|动画表情|分享|链接|视频|文件|语音|回复|引用|卡片|拍一拍|戳了戳你|进群了)[^\]]*$")
-
-
-def own_words(content: str) -> str:
-    """42.0 一条消息里他自己打的字（说的话）。
-    消息正文里夹着她自己写进去的东西：[图片：……「图上的字」]、[分享：……]、[链接：……你点开看过了，讲的是：……]、
-    [文件:……]、[回复你的「……」]、[表情包：……]。这些是她看到的，不是他说的，核对“原话”时不能算（不然截图上的字、
-    视频的概括会被记成他本人的事）。语音是他自己说的：[语音 8 秒，带笑：……] 冒号后面的转写留下。
-    一条消息最多存 500 字，结尾可能是半截没闭合的方括号，也一起去掉。"""
-    t = VOICE_NOTE.sub(lambda m: f" {m.group(1)} ", str(content or ""))
-    for _ in range(4):                                       # 方括号套方括号的（图上的字里带 [xx]）多剥几层
-        t2 = NOTE.sub(" ", t)
-        if t2 == t:
-            break
-        t = t2
-    t = NOTE_TAIL.sub(" ", t)
-    return re.sub(r"\s{2,}", " ", t).strip()
 
 
 def find_quote(quote: str, rows: list[dict], own: bool = True) -> dict | None:
